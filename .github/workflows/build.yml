@@ -1,1 +1,448 @@
+name: Build Pickup APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/build.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Create project files
+        run: |
+          mkdir -p $HOME/pickup && cd $HOME/pickup
+          mkdir -p app
+          cat > app/build.gradle.kts <<'PICKUP_EOF'
+          plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+          android {
+              namespace = "com.pickup.app"
+              compileSdk = 34
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 1; versionName = "1.0" }
+              compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies { implementation("androidx.core:core-ktx:1.13.1") }
+          PICKUP_EOF
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'PICKUP_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.READ_CONTACTS"/>
+              <uses-permission android:name="android.permission.SEND_SMS"/>
+              <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+              <queries>
+                  <intent><action android:name="android.speech.RecognitionService"/></intent>
+                  <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+              </queries>
+              <application android:label="Pickup" android:icon="@android:drawable/sym_action_call" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".CallScreener" android:exported="true"
+                      android:permission="android.permission.BIND_SCREENING_SERVICE">
+                      <intent-filter><action android:name="android.telecom.CallScreeningService"/></intent-filter>
+                  </service>
+                  <service android:name=".AssistantService" android:exported="false" android:foregroundServiceType="microphone"/>
+                  <receiver android:name=".ActionReceiver" android:exported="false"/>
+              </application>
+          </manifest>
+          PICKUP_EOF
+          mkdir -p app/src/main/java/com/pickup/app
+          cat > app/src/main/java/com/pickup/app/ActionReceiver.kt <<'PICKUP_EOF'
+          package com.pickup.app
 
+          import android.app.NotificationManager
+          import android.content.*
+          import androidx.core.app.NotificationCompat
+          import androidx.core.app.RemoteInput
+
+          /** Handles taps on the notification buttons (fallback to voice). */
+          class ActionReceiver : BroadcastReceiver() {
+              override fun onReceive(c: Context, i: Intent) {
+                  val number = i.getStringExtra("number") ?: return
+                  c.stopService(Intent(c, AssistantService::class.java))
+                  if (i.action == "REMIND") {
+                      val n = NotificationCompat.Builder(c, Notifier.CH).setSmallIcon(android.R.drawable.sym_action_call)
+                          .setContentTitle("Call back ${Notifier.name(c, number)}").setAutoCancel(true).build()
+                      c.getSystemService(NotificationManager::class.java).notify(number.hashCode(), n)
+                      return
+                  }
+                  val text = RemoteInput.getResultsFromIntent(i)?.getCharSequence("text")?.toString()
+                  Actions.run(c, i.action ?: return, number, text)
+              }
+          }
+          PICKUP_EOF
+          mkdir -p app/src/main/java/com/pickup/app
+          cat > app/src/main/java/com/pickup/app/Actions.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.app.*
+          import android.content.*
+          import android.os.Build
+          import android.telecom.TelecomManager
+          import android.telephony.SmsManager
+
+          object Actions {
+              @Suppress("DEPRECATION")
+              fun run(c: Context, action: String, number: String, text: String? = null) {
+                  val tm = c.getSystemService(TelecomManager::class.java)
+                  try {
+                      when (action) {
+                          "ANSWER" -> tm.acceptRingingCall()
+                          "DECLINE" -> tm.endCall()
+                          "LATER" -> { sms(c, number, text ?: "Hey, I can't talk right now. I'll call you later."); tm.endCall(); remind(c, number) }
+                          "MEETING" -> { sms(c, number, text ?: "I'm in a meeting right now. I'll call you back soon."); tm.endCall() }
+                          "DRIVING" -> { sms(c, number, text ?: "I'm driving at the moment. I'll call you when I park."); tm.endCall() }
+                          "CUSTOM" -> if (!text.isNullOrBlank()) { sms(c, number, text); tm.endCall() }
+                      }
+                  } catch (e: SecurityException) { }
+                  c.getSystemService(NotificationManager::class.java).cancel(Notifier.NID)
+              }
+
+              fun sms(c: Context, to: String, text: String) {
+                  val m = if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java) else SmsManager.getDefault()
+                  m.sendMultipartTextMessage(to, null, m.divideMessage(text), null, null)
+              }
+
+              fun remind(c: Context, number: String) {
+                  val am = c.getSystemService(AlarmManager::class.java)
+                  val p = PendingIntent.getBroadcast(c, number.hashCode(),
+                      Intent(c, ActionReceiver::class.java).setAction("REMIND").putExtra("number", number),
+                      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                  am.set(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 60 * 60 * 1000, p)
+              }
+          }
+          PICKUP_EOF
+          mkdir -p app/src/main/java/com/pickup/app
+          cat > app/src/main/java/com/pickup/app/Ai.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          /** Asks Claude to understand what you said and to word the text message nicely. Returns null on any failure. */
+          object Ai {
+              private val ACTIONS = setOf("ANSWER", "DECLINE", "LATER", "MEETING", "DRIVING", "CUSTOM", "UNCLEAR")
+
+              fun interpret(key: String, who: String, me: String, heard: String): Pair<String, String?>? {
+                  val prompt = """You are the brain of a voice call assistant on the user's phone.
+          The phone asked the user out loud: "$who is calling. Should I answer?"
+          The user replied (speech-to-text, may contain errors): "$heard"
+          The user's name is "$me".
+          Reply with ONLY a JSON object, no other text:
+          {"action":"ANSWER|DECLINE|LATER|MEETING|DRIVING|CUSTOM|UNCLEAR","message":"..."}
+          - ANSWER: user wants to take the call.
+          - DECLINE: reject silently, no text.
+          - LATER, MEETING, DRIVING, CUSTOM: reject the call and text the caller. Put the text in "message": first person as the user, warm, natural, under 160 characters, same language the user spoke, no emojis unless the user used them. For LATER, MEETING and DRIVING write a fitting message; for CUSTOM follow exactly what the user wants to tell the caller.
+          - UNCLEAR: you cannot tell what the user wants."""
+                  val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 200)
+                      .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+                  val con = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
+                  con.requestMethod = "POST"; con.connectTimeout = 6000; con.readTimeout = 9000; con.doOutput = true
+                  con.setRequestProperty("x-api-key", key)
+                  con.setRequestProperty("anthropic-version", "2023-06-01")
+                  con.setRequestProperty("content-type", "application/json")
+                  con.outputStream.use { it.write(body.toString().toByteArray()) }
+                  if (con.responseCode != 200) return null
+                  val txt = JSONObject(con.inputStream.bufferedReader().readText())
+                      .getJSONArray("content").getJSONObject(0).getString("text")
+                  val j = JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1))
+                  val a = j.optString("action", "UNCLEAR").uppercase()
+                  if (a !in ACTIONS) return null
+                  return Pair(a, j.optString("message", "").ifBlank { null })
+              }
+          }
+          PICKUP_EOF
+          mkdir -p app/src/main/java/com/pickup/app
+          cat > app/src/main/java/com/pickup/app/AssistantService.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.app.Service
+          import android.content.Intent
+          import android.content.pm.ServiceInfo
+          import android.media.AudioAttributes
+          import android.os.*
+          import android.speech.*
+          import android.speech.tts.TextToSpeech
+          import android.speech.tts.UtteranceProgressListener
+          import androidx.core.app.NotificationCompat
+
+          /** Speaks "Dad is calling. Should I answer?", listens to your voice, then acts. No touching the phone. */
+          class AssistantService : Service(), TextToSpeech.OnInitListener {
+              private var tts: TextToSpeech? = null
+              private var sr: SpeechRecognizer? = null
+              private val h = Handler(Looper.getMainLooper())
+              private var number = ""; private var who = ""; private var tries = 0; private var finished = false
+
+              override fun onBind(i: Intent?): IBinder? = null
+
+              override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
+                  number = i?.getStringExtra("number") ?: ""
+                  who = Notifier.name(this, number)
+                  Notifier.channel(this)
+                  val n = NotificationCompat.Builder(this, Notifier.CH).setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                      .setContentTitle("Pickup is listening").build()
+                  startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                  tts = TextToSpeech(this, this)
+                  h.postDelayed({ stopSelf() }, 60_000)
+                  return START_NOT_STICKY
+              }
+
+              override fun onInit(status: Int) {
+                  tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                      .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                  tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                      override fun onStart(u: String?) {}
+                      override fun onError(u: String?) {}
+                      override fun onDone(u: String?) {
+                          if (u == "q") h.post { listen() } else if (u == "ack") h.post { stopSelf() }
+                      }
+                  })
+                  ask()
+              }
+
+              private fun say(t: String, id: String) { tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, id) }
+              private fun ask() = say(
+                  if (tries == 0) "$who is calling. Should I answer?" else "Sorry, I didn't catch that. Answer, call later, or decline?", "q")
+
+              private fun listen() {
+                  if (finished) return
+                  sr?.destroy()
+                  sr = SpeechRecognizer.createSpeechRecognizer(this)
+                  sr?.setRecognitionListener(object : RecognitionListener {
+                      override fun onResults(r: Bundle?) {
+                          handle(r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: "")
+                      }
+                      override fun onError(e: Int) { retry() }
+                      override fun onReadyForSpeech(p: Bundle?) {}
+                      override fun onBeginningOfSpeech() {}
+                      override fun onRmsChanged(v: Float) {}
+                      override fun onBufferReceived(b: ByteArray?) {}
+                      override fun onEndOfSpeech() {}
+                      override fun onPartialResults(p: Bundle?) {}
+                      override fun onEvent(t: Int, p: Bundle?) {}
+                  })
+                  sr?.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                      .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+              }
+
+              private fun retry() { if (finished) return; if (tries++ < 2) ask() else stopSelf() }
+
+              /** With an API key, Claude understands any phrasing and writes the SMS. Without it (or offline), simple keywords. */
+              private fun handle(raw: String) {
+                  val sp = getSharedPreferences("pickup", 0)
+                  val key = sp.getString("key", "") ?: ""
+                  if (key.isBlank()) return local(raw)
+                  val me = sp.getString("name", "") ?: ""
+                  Thread {
+                      val r = try { Ai.interpret(key, who, me, raw) } catch (e: Exception) { null }
+                      h.post {
+                          when {
+                              r == null -> local(raw)
+                              r.first == "UNCLEAR" -> retry()
+                              else -> finish(r.first, r.second)
+                          }
+                      }
+                  }.start()
+              }
+
+              private fun local(raw: String) {
+                  val t = raw.lowercase()
+                  val tell = Regex("tell (him|her|them|\\w+) (.+)").find(t)
+                  when {
+                      tell != null -> finish("CUSTOM", tell.groupValues[2].replaceFirstChar { it.uppercase() })
+                      "later" in t -> finish("LATER", null)
+                      "meeting" in t -> finish("MEETING", null)
+                      "driving" in t -> finish("DRIVING", null)
+                      Regex("\\b(no|decline|reject|ignore|don't)\\b").containsMatchIn(t) -> finish("DECLINE", null)
+                      Regex("\\b(yes|yeah|answer|pick|sure|okay|ok)\\b").containsMatchIn(t) -> finish("ANSWER", null)
+                      else -> retry()
+                  }
+              }
+
+              private fun finish(action: String, text: String?) {
+                  if (finished) return
+                  finished = true
+                  Actions.run(this, action, number, text)
+                  val ack = when (action) {
+                      "ANSWER" -> ""
+                      "DECLINE" -> "Okay, declined."
+                      else -> "Okay, I texted $who."
+                  }
+                  if (ack.isEmpty()) stopSelf() else say(ack, "ack")
+              }
+
+              override fun onDestroy() { finished = true; sr?.destroy(); tts?.shutdown(); h.removeCallbacksAndMessages(null) }
+          }
+          PICKUP_EOF
+          mkdir -p app/src/main/java/com/pickup/app
+          cat > app/src/main/java/com/pickup/app/CallScreener.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.content.Intent
+          import android.telecom.Call
+          import android.telecom.CallScreeningService
+          import androidx.core.content.ContextCompat
+
+          /** On every incoming call: silence the ring, show buttons as a fallback, and start the voice assistant. */
+          class CallScreener : CallScreeningService() {
+              override fun onScreenCall(details: Call.Details) {
+                  if (details.callDirection != Call.Details.DIRECTION_INCOMING) return
+                  val number = details.handle?.schemeSpecificPart ?: "Unknown"
+                  respondToCall(details, CallResponse.Builder().setSilenceCall(true).build())
+                  Notifier.ask(this, number)
+                  try {
+                      ContextCompat.startForegroundService(this,
+                          Intent(this, AssistantService::class.java).putExtra("number", number))
+                  } catch (e: Exception) { /* voice not allowed right now: notification buttons still work */ }
+              }
+          }
+          PICKUP_EOF
+          mkdir -p app/src/main/java/com/pickup/app
+          cat > app/src/main/java/com/pickup/app/MainActivity.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.app.role.RoleManager
+          import android.content.Intent
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.text.InputType
+          import android.widget.*
+
+          class MainActivity : Activity() {
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val sp = getSharedPreferences("pickup", 0)
+                  val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48) }
+                  fun tv(t: String, s: Float) = TextView(this).apply { text = t; textSize = s }
+                  fun btn(t: String, a: () -> Unit) = Button(this).apply { text = t; setOnClickListener { a() } }
+                  col.addView(tv("Pickup", 30f))
+                  col.addView(tv("Your voice-controlled call assistant. Do these steps once.\n", 15f))
+                  col.addView(btn("1. Grant permissions") {
+                      requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
+                          Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.POST_NOTIFICATIONS,
+                          Manifest.permission.RECORD_AUDIO), 1)
+                  })
+                  col.addView(btn("2. Set as call screening app") {
+                      startActivityForResult(getSystemService(RoleManager::class.java)
+                          .createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING), 2)
+                  })
+                  col.addView(btn("3. Battery: set Pickup to Unrestricted") {
+                      startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                  })
+                  col.addView(tv("\nOptional: AI mode (understands any phrasing and writes your texts)", 15f))
+                  val name = EditText(this).apply { hint = "Your name"; setText(sp.getString("name", "")) }
+                  val key = EditText(this).apply {
+                      hint = "Anthropic API key (sk-ant-...)"; setText(sp.getString("key", ""))
+                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                  }
+                  col.addView(name); col.addView(key)
+                  col.addView(btn("Save") {
+                      sp.edit().putString("name", name.text.toString().trim()).putString("key", key.text.toString().trim()).apply()
+                      Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
+                  })
+                  col.addView(tv("\nWhen someone calls, Pickup says \"Dad is calling. Should I answer?\" Reply out loud: yes, I'll call later, in a meeting, no, or \"tell him I'll be there in 10 minutes\".", 14f))
+                  setContentView(ScrollView(this).apply { addView(col) })
+              }
+          }
+          PICKUP_EOF
+          mkdir -p app/src/main/java/com/pickup/app
+          cat > app/src/main/java/com/pickup/app/Notifier.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.app.*
+          import android.content.*
+          import android.net.Uri
+          import android.provider.ContactsContract
+          import androidx.core.app.NotificationCompat
+          import androidx.core.app.RemoteInput
+
+          object Notifier {
+              const val CH = "pickup_calls"
+              const val NID = 4242
+
+              fun name(c: Context, number: String): String = try {
+                  val u = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+                  c.contentResolver.query(u, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)
+                      ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: number
+              } catch (e: Exception) { number }
+
+              private fun pi(c: Context, action: String, number: String, code: Int, mutable: Boolean = false): PendingIntent {
+                  val i = Intent(c, ActionReceiver::class.java).setAction(action).putExtra("number", number)
+                  val flag = PendingIntent.FLAG_UPDATE_CURRENT or (if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE)
+                  return PendingIntent.getBroadcast(c, code, i, flag)
+              }
+
+              fun channel(c: Context) = c.getSystemService(NotificationManager::class.java)
+                  .createNotificationChannel(NotificationChannel(CH, "Call assistant", NotificationManager.IMPORTANCE_HIGH))
+
+              fun ask(c: Context, number: String) {
+                  val nm = c.getSystemService(NotificationManager::class.java)
+                  channel(c)
+                  val who = name(c, number)
+                  val reply = NotificationCompat.Action.Builder(android.R.drawable.ic_menu_edit, "Custom reply",
+                      pi(c, "CUSTOM", number, 5, true)).addRemoteInput(RemoteInput.Builder("text").setLabel("Message").build()).build()
+                  val n = NotificationCompat.Builder(c, CH)
+                      .setSmallIcon(android.R.drawable.sym_action_call)
+                      .setContentTitle("$who is calling")
+                      .setContentText("What should I do?")
+                      .setPriority(NotificationCompat.PRIORITY_MAX)
+                      .setCategory(NotificationCompat.CATEGORY_CALL)
+                      .setOngoing(true)
+                      .addAction(0, "Answer", pi(c, "ANSWER", number, 1))
+                      .addAction(0, "I'll call later", pi(c, "LATER", number, 2))
+                      .addAction(0, "In a meeting", pi(c, "MEETING", number, 3))
+                      .addAction(0, "Decline", pi(c, "DECLINE", number, 4))
+                      .addAction(reply)
+                      .build()
+                  nm.notify(NID, n)
+              }
+          }
+          PICKUP_EOF
+          cat > build.gradle.kts <<'PICKUP_EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          PICKUP_EOF
+          cat > gradle.properties <<'PICKUP_EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          PICKUP_EOF
+          cat > settings.gradle.kts <<'PICKUP_EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "Pickup"
+          include(":app")
+          PICKUP_EOF
+      - name: Build APK
+        run: |
+          cd $HOME/pickup
+          gradle assembleDebug --no-daemon
+      - name: Publish APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pickup-${{ github.run_number }}
+          name: Pickup APK ${{ github.run_number }}
+          files: /home/runner/pickup/app/build/outputs/apk/debug/app-debug.apk
