@@ -25,7 +25,7 @@ jobs:
           android {
               namespace = "com.pickup.app"
               compileSdk = 34
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 4; versionName = "1.3" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 5; versionName = "1.3.1" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -78,6 +78,10 @@ jobs:
           class ActionReceiver : BroadcastReceiver() {
               override fun onReceive(c: Context, i: Intent) {
                   val number = i.getStringExtra("number") ?: return
+                  if (i.action == "SMS_SENT") {
+                      Store.log(c, if (resultCode == android.app.Activity.RESULT_OK) "SMS sent to $number" else "SMS FAILED (code $resultCode) to $number")
+                      return
+                  }
                   c.stopService(Intent(c, AssistantService::class.java))
                   if (i.action == "REMIND") {
                       val n = NotificationCompat.Builder(c, Notifier.CH).setSmallIcon(android.R.drawable.sym_action_call)
@@ -173,7 +177,7 @@ jobs:
                   } catch (e: Exception) { }
               }
 
-              /** Sends from the SIM that received the call (dual SIM) when known, otherwise the default SIM. */
+              /** Sends from the SIM that received the call (dual SIM) when known, otherwise the default SIM. Logs the result. */
               @Suppress("DEPRECATION")
               fun sms(c: Context, to: String, text: String) {
                   try {
@@ -181,8 +185,17 @@ jobs:
                       val m = if (sub != null) SmsManager.getSmsManagerForSubscriptionId(sub)
                           else if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java)
                           else SmsManager.getDefault()
-                      m.sendMultipartTextMessage(to, null, m.divideMessage(text), null, null)
-                  } catch (e: Exception) { /* private number or no SMS permission */ }
+                      val parts = m.divideMessage(text)
+                      val sent = ArrayList<PendingIntent>()
+                      for (i in parts.indices) {
+                          sent.add(PendingIntent.getBroadcast(c, to.hashCode() + i,
+                              Intent(c, ActionReceiver::class.java).setAction("SMS_SENT").putExtra("number", to),
+                              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                      }
+                      m.sendMultipartTextMessage(to, null, parts, sent, null)
+                  } catch (e: Exception) {
+                      Store.log(c, "SMS error to $to: ${e.javaClass.simpleName}")
+                  }
               }
 
               fun remind(c: Context, number: String, minutes: Int = 60) {
@@ -477,6 +490,7 @@ jobs:
           cat > app/src/main/java/com/pickup/app/CallScreener.kt <<'PICKUP_EOF'
           package com.pickup.app
 
+          import android.app.NotificationManager
           import android.content.Intent
           import android.os.Build
           import android.telecom.Call
@@ -488,6 +502,14 @@ jobs:
 
           /** On every incoming call: VIP / repeat callers ring through, schedules auto-reply, others are handled by voice. */
           class CallScreener : CallScreeningService() {
+              private var responded = false
+
+              private fun respond(d: Call.Details, r: CallResponse) {
+                  if (responded) return
+                  responded = true
+                  respondToCall(d, r)
+              }
+
               private fun subId(h: PhoneAccountHandle?): Int? = try {
                   if (h == null || Build.VERSION.SDK_INT < 30) null
                   else getSystemService(TelephonyManager::class.java).createForPhoneAccountHandle(h)?.subscriptionId
@@ -495,46 +517,68 @@ jobs:
               } catch (e: Exception) { null }
 
               override fun onScreenCall(details: Call.Details) {
+                  responded = false
+                  try {
+                      screen(details)
+                  } catch (e: Exception) {
+                      Store.log(this, "Screening error: ${e.javaClass.simpleName} ${e.message ?: ""}")
+                      try { respond(details, CallResponse.Builder().build()) } catch (e2: Exception) { }
+                  }
+              }
+
+              private fun screen(details: Call.Details) {
                   val allow = CallResponse.Builder().build()
-                  if (details.callDirection != Call.Details.DIRECTION_INCOMING || !Store.flag(this, "enabled", true)) {
-                      respondToCall(details, allow); return
+                  if (details.callDirection != Call.Details.DIRECTION_INCOMING) { respond(details, allow); return }
+                  if (!Store.flag(this, "enabled", true)) {
+                      Store.log(this, "Incoming call ignored: Pickup is switched OFF")
+                      respond(details, allow); return
                   }
                   val number = details.handle?.schemeSpecificPart ?: "Unknown"
+                  Store.log(this, "Incoming call from ${Notifier.name(this, number)}")
                   val k = Store.key(number)
                   val seen = Store.seenRecently(this, k, 180_000L)
                   val sub = subId(details.accountHandle)
                   if (sub != null) Store.rememberSub(this, k, sub)
 
                   if (Store.flag(this, "vipring", true) && Store.isVip(this, number)) {
-                      Store.log(this, "${Notifier.name(this, number)}: VIP, rang normally")
-                      respondToCall(details, allow); return
+                      Store.log(this, "  -> VIP, rang normally")
+                      respond(details, allow); return
                   }
                   if (Store.flag(this, "repeat", true) && seen) {
-                      Store.log(this, "${Notifier.name(this, number)}: called again, rang normally")
-                      respondToCall(details, allow); return
+                      Store.log(this, "  -> called again within 3 min, rang normally")
+                      respond(details, allow); return
                   }
                   val sch = Store.activeSchedule(this)
                   if (sch != null) {
                       if (Store.flag(this, "s${sch}_text", true)) {
                           Actions.sms(this, number, Store.text(this, "s${sch}_msg", if (sch == 1) Strings.sleeping(this) else Strings.working(this)))
                       }
-                      Store.log(this, "${Notifier.name(this, number)}: auto-handled (schedule $sch)")
-                      respondToCall(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).build())
+                      Store.log(this, "  -> auto-handled by schedule $sch")
+                      respond(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).build())
                       return
                   }
                   if (Store.flag(this, "blockunknown", false) && Notifier.hasContactAccess(this) && Notifier.lookup(this, number) == null) {
-                      Store.log(this, "$number: auto-declined (not in contacts)")
-                      respondToCall(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).setSkipNotification(true).build())
+                      Store.log(this, "  -> auto-declined (not in contacts)")
+                      respond(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).setSkipNotification(true).build())
                       return
                   }
 
-                  respondToCall(details, CallResponse.Builder().setSilenceCall(true).build())
-                  Notifier.ask(this, number)
+                  respond(details, CallResponse.Builder().setSilenceCall(true).build())
+                  Store.log(this, "  -> silenced, asking you")
+                  try {
+                      Notifier.ask(this, number)
+                      if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
+                          Store.log(this, "  ! Notifications are OFF for Pickup (allow them in app settings)")
+                      }
+                  } catch (e: Exception) {
+                      Store.log(this, "  ! Notification failed: ${e.javaClass.simpleName}")
+                  }
                   try {
                       ContextCompat.startForegroundService(this,
                           Intent(this, AssistantService::class.java).putExtra("number", number))
                   } catch (e: Exception) {
                       Store.sp(this).edit().putString("voice_last", "blocked: ${e.javaClass.simpleName}").apply()
+                      Store.log(this, "  ! Voice could not start: ${e.javaClass.simpleName}")
                   }
               }
           }
@@ -663,6 +707,20 @@ jobs:
                   statusView = tv("", 14f)
                   col.addView(statusView)
                   col.addView(btn("Test voice assistant") { voiceRun("test") })
+                  col.addView(btn("Refresh status & activity") {
+                      logView.text = Store.logText(this).ifBlank { "Nothing yet." }
+                      statusView.text = status()
+                  })
+                  col.addView(tv("After reinstalling, permissions and the screening role reset: redo steps 1 and 2. If Send SMS stays \u2717, open App settings, tap the three dots, choose Allow restricted settings, then grant again.", 13f))
+                  val testNum = field("Test SMS number (your other phone)", "test_number")
+                  col.addView(testNum)
+                  col.addView(btn("Send test SMS") {
+                      saveAll()
+                      val tn = testNum.text.toString().trim()
+                      if (tn.isEmpty()) Toast.makeText(this, "Enter a number first", Toast.LENGTH_SHORT).show()
+                      else { Actions.sms(this, tn, "Pickup test message"); Toast.makeText(this, "Sending... tap Refresh in a few seconds", Toast.LENGTH_LONG).show() }
+                  })
+                  col.addView(btn("Test notification") { Notifier.ask(this, "9999999999") })
 
                   col.addView(tv("\nVIP contacts", 20f))
                   vipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
