@@ -27,7 +27,7 @@ jobs:
               namespace = "com.pickup.app"
               signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
               compileSdk = 34
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 7; versionName = "1.3.3" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 9; versionName = "1.3.5" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -155,7 +155,7 @@ jobs:
                           "ASK" -> { sms(c, number, text ?: Strings.ask(c)); tm.endCall(); Store.log(c, "$who: asked who/why") }
                           "CUSTOM" -> if (!text.isNullOrBlank()) { sms(c, number, text); tm.endCall(); Store.log(c, "$who: texted custom reply") }
                       }
-                  } catch (e: Exception) { }
+                  } catch (e: Exception) { Store.log(c, "$who: $action failed (${e.javaClass.simpleName})") }
                   c.getSystemService(NotificationManager::class.java).cancel(Notifier.NID)
               }
 
@@ -187,6 +187,8 @@ jobs:
               @Suppress("DEPRECATION")
               fun sms(c: Context, to: String, text: String) {
                   try {
+                      if (to.none { it.isDigit() }) { Store.log(c, "Not texting: caller has no number"); return }
+                      if (Store.flag(c, "notextunknown", false) && Notifier.hasContactAccess(c) && Notifier.lookup(c, to) == null) { Store.log(c, "Not texting $to (not a saved contact)"); return }
                       val sub = if (Store.flag(c, "simreply2", false)) Store.subFor(c, to) else null
                       val dflt = SubscriptionManager.getDefaultSmsSubscriptionId().takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
                       val subToUse = sub ?: dflt
@@ -233,7 +235,7 @@ jobs:
               fun interpret(key: String, who: String, me: String, heard: String): Decision? {
                   val prompt = """You are the brain of a voice call assistant on the user's phone.
           The phone asked the user out loud: "$who is calling. Should I answer?"
-          The user replied (speech-to-text, may contain errors): "$heard"
+          The user replied (speech-to-text, may contain errors; alternative transcriptions are separated by " / "): "$heard"
           The user's name is "$me".
           Reply with ONLY a JSON object, no other text:
           {"action":"ANSWER|DECLINE|LATER|MEETING|DRIVING|ASK|CUSTOM|UNCLEAR","message":"...","minutes":0}
@@ -277,6 +279,11 @@ jobs:
           import android.speech.*
           import android.speech.tts.TextToSpeech
           import android.speech.tts.UtteranceProgressListener
+          import android.app.NotificationManager
+          import android.media.ToneGenerator
+          import android.telephony.PhoneStateListener
+          import android.telephony.TelephonyCallback
+          import android.telephony.TelephonyManager
           import androidx.core.app.NotificationCompat
           import java.io.File
           import java.util.Locale
@@ -288,6 +295,10 @@ jobs:
               private var mp: MediaPlayer? = null
               private val h = Handler(Looper.getMainLooper())
               private var number = ""; private var who = ""; private var tries = 0; private var finished = false
+              private var known = true
+              private var quiet = 0; private var useLang = true; private var sawRinging = false
+              private var startAt = 0L; private var tcb: Any? = null
+              private val yesRun = Runnable { finish("ANSWER", null, null) }
               private var vip = false; private var test = false; private var preview = false
               private var eff = ""; private var destroyed = false
 
@@ -299,6 +310,7 @@ jobs:
                   val demo = test || preview
                   number = i?.getStringExtra("number") ?: ""
                   who = if (preview) "Dad" else if (test) "Test caller" else Notifier.name(this, number)
+                  known = demo || Notifier.lookup(this, number) != null
                   vip = !demo && Store.isVip(this, number)
                   Notifier.channel(this)
                   val n = NotificationCompat.Builder(this, Notifier.CH).setSmallIcon(android.R.drawable.ic_btn_speak_now)
@@ -312,6 +324,8 @@ jobs:
                       Store.log(this, "Foreground mode refused (${e.javaClass.simpleName}); announcing anyway")
                   }
                   if (!demo && fg) Store.sp(this).edit().putString("voice_last", "ok").apply()
+                  startAt = android.os.SystemClock.elapsedRealtime()
+                  if (!demo) watchCall()
                   tts = TextToSpeech(this, this)
                   h.postDelayed({ stopSelf() }, 60_000)
                   return START_NOT_STICKY
@@ -338,7 +352,7 @@ jobs:
                   tts?.setPitch(sp.getInt("pitch", 100) / 100f)
                   tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                       override fun onStart(u: String?) {}
-                      override fun onError(u: String?) {}
+                      override fun onError(u: String?) { h.post { done(u) } }
                       override fun onDone(u: String?) { h.post { done(u) } }
                   })
                   ask()
@@ -349,6 +363,9 @@ jobs:
                   val sp = Store.sp(this)
                   return if ((sp.getString("tts_provider", "builtin") ?: "builtin") == "builtin") eff else (sp.getString("lang", "") ?: "")
               }
+
+              /** What the voice says for the caller: the contact name, or "Unknown number" (never reads out digits). */
+              private fun spoken() = if (known) who else Strings.unknown(sl())
 
               private fun done(id: String?) {
                   if (destroyed) return
@@ -401,47 +418,106 @@ jobs:
                   }
               }
 
-              private fun ask() = say(if (tries == 0) Strings.prompt(sl(), vip, who) else Strings.retry(sl()), "q")
+              private fun ask() { quiet = 0; say(if (tries == 0) Strings.prompt(sl(), vip, spoken()) else Strings.retry(sl()), "q") }
 
               private fun listen() {
-                  if (finished) return
-                  sr?.destroy()
-                  sr = SpeechRecognizer.createSpeechRecognizer(this)
-                  sr?.setRecognitionListener(object : RecognitionListener {
-                      override fun onResults(r: Bundle?) {
-                          handle(r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: "")
+                  if (finished || destroyed) return
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                      Store.log(this, "No speech recognition service on this phone")
+                      finished = true; say("Voice listening is not available. Please use the notification buttons.", "ack"); return
+                  }
+                  // short beep = "I am listening now"
+                  try {
+                      val tg = ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 70)
+                      tg.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                      h.postDelayed({ try { tg.release() } catch (e: Exception) { } }, 400)
+                  } catch (e: Exception) { }
+                  h.postDelayed({ startRecognizer() }, 450)
+              }
+
+              private fun startRecognizer() {
+                  if (finished || destroyed) return
+                  try { sr?.destroy() } catch (e: Exception) { }
+                  val r = SpeechRecognizer.createSpeechRecognizer(this)
+                  sr = r
+                  r.setRecognitionListener(object : RecognitionListener {
+                      override fun onResults(res: Bundle?) {
+                          val list = res?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { it.isNotBlank() } ?: emptyList()
+                          if (list.isEmpty()) onListenError(SpeechRecognizer.ERROR_NO_MATCH) else handle(list)
                       }
-                      override fun onError(e: Int) {
-                          if (test) { finished = true; say("Voice listening failed, error code $e.", "ack") } else retry()
+                      override fun onError(e: Int) { onListenError(e) }
+                      override fun onPartialResults(p: Bundle?) {
+                          val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                          h.removeCallbacks(yesRun)
+                          if (quickYes(t)) h.postDelayed(yesRun, 900)
                       }
                       override fun onReadyForSpeech(p: Bundle?) {}
                       override fun onBeginningOfSpeech() {}
                       override fun onRmsChanged(v: Float) {}
                       override fun onBufferReceived(b: ByteArray?) {}
                       override fun onEndOfSpeech() {}
-                      override fun onPartialResults(p: Bundle?) {}
                       override fun onEvent(t: Int, p: Bundle?) {}
                   })
                   val lang = Store.sp(this).getString("lang", "") ?: ""
                   val ri = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                       .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                  if (lang.isNotEmpty()) ri.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-                  sr?.startListening(ri)
+                      .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                      .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                      .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                      .putStringArrayListExtra("android.speech.extra.BIASING_STRINGS",
+                          arrayListOf("yes", "no", "answer", "pick up", "later", "meeting", "driving", "decline", "who is it"))
+                  if (useLang && lang.isNotEmpty()) {
+                      ri.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                      if (!lang.startsWith("en")) ri.putExtra("android.speech.extra.ADDITIONAL_LANGUAGES", arrayOf("en-IN"))
+                  }
+                  try { r.startListening(ri) } catch (e: Exception) { onListenError(SpeechRecognizer.ERROR_CLIENT) }
+              }
+
+              /** "yes" / "answer" heard early: act after a short pause unless the person keeps talking (e.g. "yes, but tell him...") */
+              private fun quickYes(raw: String): Boolean {
+                  val t = raw.lowercase()
+                  if (Regex("\\b(no|not|don't|dont|later|meeting|driving|wait|tell|who|ask|decline|reject|ignore|cut|but)\\b").containsMatchIn(t)) return false
+                  return Regex("\\b(yes|yeah|yep|yup|answer|accept|pick up|pickup)\\b").containsMatchIn(t)
+              }
+
+              private fun errName(e: Int) = when (e) {
+                  1 -> "network timeout"; 2 -> "network"; 3 -> "audio"; 4 -> "server"; 5 -> "client"; 6 -> "no speech heard"
+                  7 -> "no match"; 8 -> "recognizer busy"; 9 -> "no microphone permission"; 10 -> "too many requests"
+                  11 -> "server disconnected"; 12 -> "language not supported"; 13 -> "language unavailable"; else -> "unknown"
+              }
+
+              /** Quiet retries first (no repeated speech), the full question again only if that keeps failing. */
+              private fun onListenError(e: Int) {
+                  if (finished || destroyed) return
+                  Store.log(this, "Listening error $e (${errName(e)})")
+                  if (test) { finished = true; say("Voice listening failed, error code $e.", "ack"); return }
+                  when (e) {
+                      9 -> { finished = true; say("I cannot use the microphone right now. Please use the notification buttons.", "ack") }
+                      12, 13 -> { if (useLang) { useLang = false; h.postDelayed({ startRecognizer() }, 300) } else retry() }
+                      8 -> if (quiet++ < 3) h.postDelayed({ startRecognizer() }, 800) else retry()
+                      else -> if (quiet++ < 2) h.postDelayed({ startRecognizer() }, 350) else retry()
+                  }
               }
 
               private fun retry() { if (finished) return; if (tries++ < 2) ask() else { finished = true; say("I could not hear you. Please use the notification buttons.", "ack") } }
 
               /** With an API key, Claude understands any phrasing and writes the SMS. Without it (or offline), simple keywords. */
-              private fun handle(raw: String) {
+              private fun handle(list: List<String>) {
+                  h.removeCallbacks(yesRun)
+                  Store.log(this, "Heard: ${list.first()}")
                   val sp = getSharedPreferences("pickup", 0)
                   val key = sp.getString("key", "") ?: ""
-                  if (key.isBlank()) return local(raw)
+                  if (key.isBlank()) return local(list)
                   val me = sp.getString("name", "") ?: ""
+                  val sw = spoken()
+                  val heard = list.take(3).joinToString(" / ")
                   Thread {
-                      val r = try { Ai.interpret(key, who, me, raw) } catch (e: Exception) { null }
+                      val r = try { Ai.interpret(key, sw, me, heard) } catch (e: Exception) { null }
                       h.post {
                           when {
-                              r == null -> local(raw)
+                              r == null -> local(list)
                               r.action == "UNCLEAR" -> retry()
                               else -> finish(r.action, r.message, r.minutes)
                           }
@@ -451,29 +527,71 @@ jobs:
 
               private fun has(t: String, vararg w: String) = w.any { it in t }
 
-              private fun local(raw: String) {
+              private fun classify(raw: String): Decision? {
                   val t = raw.lowercase()
                   val mins = Actions.parseMinutes(t)
                   val tell = Regex("tell (him|her|them|\\w+) (.+)").find(t)
-                  when {
-                      tell != null -> finish("CUSTOM", tell.groupValues[2].replaceFirstChar { it.uppercase() }, null)
+                  return when {
+                      tell != null -> Decision("CUSTOM", tell.groupValues[2].replaceFirstChar { it.uppercase() }, null)
                       Regex("\\bwho('s| is| are)\\b|what('s| is) it about|\\bask\\b").containsMatchIn(t) ||
-                          has(t, "कौन", "kaun", "ఎవరు", "ಯಾರು", "யார்") -> finish("ASK", null, null)
+                          has(t, "कौन", "kaun", "ఎవరు", "ಯಾರು", "யார்") -> Decision("ASK", null, null)
                       "later" in t || has(t, "baad", "बाद", "తర్వాత", "తరువాత", "ನಂತರ", "பிறகு", "அப்புறம்") ||
-                          (mins != null && ("call" in t || "back" in t)) -> finish("LATER", null, mins)
-                      has(t, "meeting", "मीटिंग", "మీటింగ్", "ಮೀಟಿಂಗ್", "மீட்டிங்") -> finish("MEETING", null, null)
-                      has(t, "driving", "drive", "gaadi", "गाड़ी", "ड्राइव", "డ్రైవింగ్", "డ్రైవ్", "ಡ್ರೈವ್", "ಡ್ರೈವಿಂಗ್", "ட்ரைவ்", "ட்ரைவிங்", "வண்டி") -> finish("DRIVING", null, null)
+                          (mins != null && ("call" in t || "back" in t)) -> Decision("LATER", null, mins)
+                      has(t, "meeting", "मीटिंग", "మీటింగ్", "ಮೀಟಿಂಗ್", "மீட்டிங்") -> Decision("MEETING", null, null)
+                      has(t, "driving", "drive", "gaadi", "गाड़ी", "ड्राइव", "డ్రైవింగ్", "డ్రైవ్", "ಡ್ರೈವ್", "ಡ್ರೈವಿಂಗ್", "ட்ரைவ்", "ட்ரைவிங்", "வண்டி") -> Decision("DRIVING", null, null)
                       Regex("\\b(no|decline|reject|ignore|don't)\\b").containsMatchIn(t) ||
-                          has(t, "nahi", "nahin", "नहीं", "नही", "काट", "kaat", "వద్దు", "కాదు", "లేదు", "కట్", "ಬೇಡ", "ಇಲ್ಲ", "ಕಟ್", "வேண்டாம்", "இல்லை", "கட்") -> finish("DECLINE", null, null)
-                      Regex("\\b(yes|yeah|answer|pick|sure|okay|ok)\\b").containsMatchIn(t) ||
-                          has(t, "haan", "हाँ", "हां", "उठा", "uthao", "utha", "అవును", "ఎత్తు", "ಹೌದು", "ಎತ್ತು", "ஆம்", "எடு") -> finish("ANSWER", null, null)
-                      else -> retry()
+                          has(t, "nahi", "nahin", "नहीं", "नही", "काट", "kaat", "వద్దు", "కాదు", "లేదు", "కట్", "ಬೇಡ", "ಇಲ್ಲ", "ಕಟ್", "வேண்டாம்", "இல்லை", "கட்") -> Decision("DECLINE", null, null)
+                      Regex("\\b(yes|yeah|yep|yup|answer|pick|accept|receive|connect|sure|okay|ok)\\b").containsMatchIn(t) ||
+                          has(t, "haan", "हाँ", "हां", "उठा", "uthao", "utha", "అవును", "ఎత్తు", "ಹೌದು", "ಎತ್ತು", "ஆம்", "எடு") -> Decision("ANSWER", null, null)
+                      else -> null
                   }
+              }
+
+              private fun local(list: List<String>) {
+                  for (raw in list) {
+                      val d = classify(raw)
+                      if (d != null) { finish(d.action, d.message, d.minutes); return }
+                  }
+                  retry()
+              }
+
+              /** Stop talking the moment the call is answered (by hand or by voice) or ends. */
+              private fun watchCall() {
+                  try {
+                      val tm = getSystemService(TelephonyManager::class.java)
+                      if (Build.VERSION.SDK_INT >= 31) {
+                          val c = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                              override fun onCallStateChanged(state: Int) { h.post { callState(state) } }
+                          }
+                          tm.registerTelephonyCallback(mainExecutor, c); tcb = c
+                      } else {
+                          @Suppress("DEPRECATION")
+                          val l = object : PhoneStateListener() {
+                              override fun onCallStateChanged(state: Int, number: String?) { h.post { callState(state) } }
+                          }
+                          @Suppress("DEPRECATION")
+                          tm.listen(l, PhoneStateListener.LISTEN_CALL_STATE); tcb = l
+                      }
+                  } catch (e: Throwable) { Store.log(this, "Call watching unavailable: ${e.javaClass.simpleName}") }
+              }
+
+              private fun callState(state: Int) {
+                  if (finished || destroyed) return
+                  if (state == TelephonyManager.CALL_STATE_RINGING) { sawRinging = true; return }
+                  // ignore a bogus first "idle" report right at start; after that any non-ringing state means answered/ended
+                  if (!sawRinging && android.os.SystemClock.elapsedRealtime() - startAt < 2500) return
+                  Store.log(this, "Call answered or ended - voice stopped")
+                  finished = true
+                  h.removeCallbacksAndMessages(null)
+                  try { tts?.stop(); mp?.stop(); sr?.cancel() } catch (e: Exception) { }
+                  try { getSystemService(NotificationManager::class.java).cancel(Notifier.NID) } catch (e: Exception) { }
+                  stopSelf()
               }
 
               private fun finish(action: String, text: String?, minutes: Int?) {
                   if (finished) return
                   finished = true
+                  h.removeCallbacks(yesRun); try { sr?.cancel() } catch (e: Exception) { }
                   if (test) {
                       Store.log(this, "Test: understood $action")
                       say("Test works. I understood $action.", "ack")
@@ -483,7 +601,7 @@ jobs:
                   val ack = when (action) {
                       "ANSWER" -> ""
                       "DECLINE" -> Strings.declined(sl())
-                      else -> Strings.texted(sl(), who)
+                      else -> Strings.texted(sl(), spoken())
                   }
                   if (ack.isEmpty()) { if (Store.flag(this, "speaker", true)) h.postDelayed({ stopSelf() }, 6000) else stopSelf() } else say(ack, "ack")
               }
@@ -491,6 +609,12 @@ jobs:
               override fun onDestroy() {
                   destroyed = true; finished = true
                   sr?.destroy(); tts?.shutdown(); mp?.release(); h.removeCallbacksAndMessages(null)
+                  try {
+                      val c = tcb
+                      val tm = getSystemService(TelephonyManager::class.java)
+                      if (c != null && Build.VERSION.SDK_INT >= 31 && c is TelephonyCallback) tm.unregisterTelephonyCallback(c)
+                      else if (c is PhoneStateListener) @Suppress("DEPRECATION") tm.listen(c, PhoneStateListener.LISTEN_NONE)
+                  } catch (e: Throwable) { }
               }
           }
           PICKUP_EOF
@@ -556,12 +680,19 @@ jobs:
                       Store.log(this, "  -> called again within 3 min, rang normally")
                       respond(details, allow); return
                   }
+                  if (Store.busyUntil(this) > System.currentTimeMillis()) {
+                      Actions.sms(this, number, Store.text(this, "busy_msg", Strings.working(this)))
+                      Store.log(this, "  -> busy mode: declined and texted")
+                      respond(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).build())
+                      return
+                  }
                   val sch = Store.activeSchedule(this)
                   if (sch != null) {
                       if (Store.flag(this, "s${sch}_text", true)) {
                           Actions.sms(this, number, Store.text(this, "s${sch}_msg", if (sch == 1) Strings.sleeping(this) else Strings.working(this)))
                       }
-                      Store.log(this, "  -> auto-handled by schedule $sch")
+                      val sn = Store.sp(this).getString("s${sch}_name", "")?.takeIf { it.isNotBlank() } ?: "schedule $sch"
+                      Store.log(this, "  -> auto-handled by $sn")
                       respond(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).build())
                       return
                   }
@@ -664,11 +795,25 @@ jobs:
                       }
                       return bt
                   }
-                  fun schedule(i: Int, title: String, defStart: Int, defEnd: Int, msgHint: String) {
+                  fun schedule(i: Int, title: String, msgHint: String) {
                       col.addView(tv("\n$title", 18f))
-                      col.addView(sw("$title active", "s${i}_on", false))
-                      col.addView(timeBtn("From", "s${i}_start", defStart))
-                      col.addView(timeBtn("Until", "s${i}_end", defEnd))
+                      col.addView(field("Name (optional, e.g. Night shift)", "s${i}_name"))
+                      col.addView(sw("Active", "s${i}_on", false))
+                      val dayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                      val dn = listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+                      for (d in 0..6) {
+                          val cb = CheckBox(this)
+                          cb.text = dn[d]; cb.textSize = 11f
+                          cb.isChecked = ((sp.getInt("s${i}_days", 127) shr d) and 1) == 1
+                          cb.setOnCheckedChangeListener { _, v ->
+                              val cur = sp.getInt("s${i}_days", 127)
+                              sp.edit().putInt("s${i}_days", if (v) cur or (1 shl d) else cur and (1 shl d).inv()).apply()
+                          }
+                          dayRow.addView(cb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                      }
+                      col.addView(dayRow)
+                      col.addView(timeBtn("From", "s${i}_start", Store.defStart[i]))
+                      col.addView(timeBtn("Until", "s${i}_end", Store.defEnd[i]))
                       col.addView(sw("Text the caller (otherwise just decline)", "s${i}_text", true))
                       col.addView(field(msgHint, "s${i}_msg"))
                   }
@@ -746,12 +891,33 @@ jobs:
                   col.addView(sw("VIP calls ring normally (skip voice assistant)", "vipring", true))
                   col.addView(sw("Ring through if someone calls twice within 3 minutes", "repeat", true))
                   col.addView(sw("Auto-decline callers not in my contacts", "blockunknown", false))
+                  col.addView(sw("Never text numbers that are not saved contacts", "notextunknown", false))
                   col.addView(sw("Auto loudspeaker when I answer (not with headsets)", "speaker", true))
                   col.addView(sw("Reply from the SIM that got the call (off = phone's default SMS SIM)", "simreply2", false))
 
-                  col.addView(tv("\nSchedules (VIPs and repeat callers still ring)", 20f))
-                  schedule(1, "Sleeping", 23 * 60, 7 * 60, "Sleeping message (empty = default)")
-                  schedule(2, "Working", 10 * 60, 18 * 60, "Working message (empty = default)")
+                  col.addView(tv("\nBusy mode (handle every call for a while)", 20f))
+                  val busyInfo = tv("", 14f)
+                  fun busyText(): String {
+                      val u = sp.getLong("busy_until", 0L)
+                      return if (u > System.currentTimeMillis()) "Busy until " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date(u)) else "Busy mode is off"
+                  }
+                  busyInfo.text = busyText()
+                  val busyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  for (h in listOf(1, 2, 4)) {
+                      busyRow.addView(btn("${h}h") { sp.edit().putLong("busy_until", System.currentTimeMillis() + h * 3_600_000L).apply(); busyInfo.text = busyText() },
+                          LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                  }
+                  busyRow.addView(btn("Off") { sp.edit().putLong("busy_until", 0L).apply(); busyInfo.text = busyText() },
+                      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                  col.addView(busyInfo); col.addView(busyRow)
+                  col.addView(field("Busy message (empty = default)", "busy_msg"))
+
+                  col.addView(tv("\nWeekly schedules (choose days + hours; VIPs and repeat callers still ring)", 20f))
+                  schedule(1, "Schedule 1: Sleeping", "Message (empty = default sleeping text)")
+                  schedule(2, "Schedule 2: Shift A", "Message (empty = default working text)")
+                  schedule(3, "Schedule 3: Shift B", "Message (empty = default working text)")
+                  schedule(4, "Schedule 4: Shift C (overnight)", "Message (empty = default working text)")
+                  schedule(5, "Schedule 5: Custom", "Message (empty = default working text)")
 
                   col.addView(tv("\nLanguage", 20f))
                   val langs = listOf("" to "Phone default", "en-IN" to "English (India)", "en-US" to "English (US)",
@@ -976,6 +1142,7 @@ jobs:
                       .setPriority(NotificationCompat.PRIORITY_MAX)
                       .setCategory(NotificationCompat.CATEGORY_CALL)
                       .setOngoing(true)
+                      .setTimeoutAfter(45_000)
                       .addAction(0, "Answer", pi(c, "ANSWER", number, 1))
                       .addAction(0, "I'll call later", pi(c, "LATER", number, 2))
                       .addAction(0, "In a meeting", pi(c, "MEETING", number, 3))
@@ -1047,15 +1214,24 @@ jobs:
                   return if (k.isNotEmpty() && s.startsWith("$k:")) s.substringAfter(":").toIntOrNull() else null
               }
 
-              /** Number (1 or 2) of the schedule that is active right now, or null. */
+              val defStart = intArrayOf(0, 23 * 60, 6 * 60, 14 * 60, 22 * 60, 10 * 60)
+              val defEnd = intArrayOf(0, 7 * 60, 14 * 60, 22 * 60, 6 * 60, 18 * 60)
+              fun busyUntil(c: Context): Long = sp(c).getLong("busy_until", 0L)
+
+              /** Number (1..5) of the weekly schedule active right now (day + time window, overnight windows supported), or null. */
               fun activeSchedule(c: Context): Int? {
                   val cal = Calendar.getInstance()
                   val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-                  for (i in 1..2) {
+                  val today = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7   // Monday = 0 ... Sunday = 6
+                  val yesterday = (today + 6) % 7
+                  for (i in 1..5) {
                       if (!flag(c, "s${i}_on", false)) continue
-                      val s = sp(c).getInt("s${i}_start", if (i == 1) 23 * 60 else 10 * 60)
-                      val e = sp(c).getInt("s${i}_end", if (i == 1) 7 * 60 else 18 * 60)
-                      val inside = if (s <= e) (now >= s && now < e) else (now >= s || now < e)
+                      val days = sp(c).getInt("s${i}_days", 127)
+                      val s = sp(c).getInt("s${i}_start", defStart[i])
+                      val e = sp(c).getInt("s${i}_end", defEnd[i])
+                      val onToday = ((days shr today) and 1) == 1
+                      val onYesterday = ((days shr yesterday) and 1) == 1
+                      val inside = if (s <= e) (onToday && now >= s && now < e) else ((onToday && now >= s) || (onYesterday && now < e))
                       if (inside) return i
                   }
                   return null
@@ -1108,6 +1284,7 @@ jobs:
                   "${vipTag(vip)}$who నుండి కాల్ వస్తోంది. ఎత్తాలా?",
                   "${vipTag(vip)}$who ಕರೆ ಮಾಡುತ್ತಿದ್ದಾರೆ. ಎತ್ತಬೇಕೇ?",
                   "${vipTag(vip)}$who அழைக்கிறார். எடுக்கவா?")
+              fun unknown(lang: String) = pick(lang, "Unknown number", "अज्ञात नंबर", "తెలియని నంబర్", "ಅಪರಿಚಿತ ಸಂಖ್ಯೆ", "தெரியாத எண்")
               fun retry(lang: String) = pick(lang,
                   "Sorry, I didn't catch that. Answer, call later, decline, or ask who it is?",
                   "माफ़ कीजिए, समझ नहीं आया। उठाएँ, बाद में कॉल करें, काटें, या पूछें कौन है?",
