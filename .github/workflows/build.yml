@@ -25,7 +25,7 @@ jobs:
           android {
               namespace = "com.pickup.app"
               compileSdk = 34
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 3; versionName = "1.2" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 4; versionName = "1.3" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -108,11 +108,11 @@ jobs:
               /** "in 30 minutes", "in 2 hours", "half an hour", "an hour" (also Hindi units) -> minutes */
               fun parseMinutes(t: String): Int? {
                   val l = t.lowercase()
-                  val m = Regex("(\\d+)\\s*(minute|min|hour|hr|मिनट|घंटे|घंटा|ghante|ghanta)").find(l)
+                  val m = Regex("(\\d+)\\s*(minute|min|hour|hr|मिनट|घंटे|घंटा|ghante|ghanta|నిమిష\\S*|గంట\\S*|ನಿಮಿಷ\\S*|ಗಂಟೆ\\S*|நிமிட\\S*|மணி\\S*)").find(l)
                   if (m != null) {
                       val n = m.groupValues[1].toIntOrNull()
                       val u = m.groupValues[2]
-                      val hours = u.startsWith("h") || u.startsWith("घंट") || u.startsWith("ghant")
+                      val hours = u.startsWith("h") || u.startsWith("घंट") || u.startsWith("ghant") || u.startsWith("గంట") || u.startsWith("ಗಂಟೆ") || u.startsWith("மணி")
                       if (n != null && n > 0) return if (hours) n.coerceAtMost(24) * 60 else n.coerceAtMost(1440)
                   }
                   return when {
@@ -251,67 +251,136 @@ jobs:
           import android.content.Intent
           import android.content.pm.ServiceInfo
           import android.media.AudioAttributes
+          import android.media.MediaPlayer
           import android.os.*
           import android.speech.*
           import android.speech.tts.TextToSpeech
           import android.speech.tts.UtteranceProgressListener
           import androidx.core.app.NotificationCompat
+          import java.io.File
           import java.util.Locale
 
           /** Speaks "Dad is calling. Should I answer?", listens to your voice, then acts. No touching the phone. */
           class AssistantService : Service(), TextToSpeech.OnInitListener {
               private var tts: TextToSpeech? = null
               private var sr: SpeechRecognizer? = null
+              private var mp: MediaPlayer? = null
               private val h = Handler(Looper.getMainLooper())
               private var number = ""; private var who = ""; private var tries = 0; private var finished = false
-              private var vip = false; private var test = false; private var hi = false
+              private var vip = false; private var test = false; private var preview = false
+              private var eff = ""; private var destroyed = false
 
               override fun onBind(i: Intent?): IBinder? = null
 
               override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
                   test = i?.getBooleanExtra("test", false) ?: false
+                  preview = i?.getBooleanExtra("preview", false) ?: false
+                  val demo = test || preview
                   number = i?.getStringExtra("number") ?: ""
-                  who = if (test) "Test caller" else Notifier.name(this, number)
-                  vip = !test && Store.isVip(this, number)
+                  who = if (preview) "Dad" else if (test) "Test caller" else Notifier.name(this, number)
+                  vip = !demo && Store.isVip(this, number)
                   Notifier.channel(this)
                   val n = NotificationCompat.Builder(this, Notifier.CH).setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setContentTitle("Pickup is listening").build()
                   try {
                       startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                   } catch (e: Exception) {
-                      if (!test) Store.sp(this).edit().putString("voice_last", "blocked: ${e.javaClass.simpleName}").apply()
+                      if (!demo) Store.sp(this).edit().putString("voice_last", "blocked: ${e.javaClass.simpleName}").apply()
                       Store.log(this, "Voice could not start (${e.javaClass.simpleName}). Use the notification buttons.")
                       stopSelf()
                       return START_NOT_STICKY
                   }
-                  if (!test) Store.sp(this).edit().putString("voice_last", "ok").apply()
+                  if (!demo) Store.sp(this).edit().putString("voice_last", "ok").apply()
                   tts = TextToSpeech(this, this)
                   h.postDelayed({ stopSelf() }, 60_000)
                   return START_NOT_STICKY
               }
 
               override fun onInit(status: Int) {
+                  val sp = Store.sp(this)
                   tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
                       .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                  val lang = Store.sp(this).getString("lang", "") ?: ""
+                  val lang = sp.getString("lang", "") ?: ""
+                  eff = lang
                   if (lang.isNotEmpty()) {
                       val r = tts?.setLanguage(Locale.forLanguageTag(lang))
                       val missing = r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED
-                      hi = lang == "hi-IN" && !missing
-                      if (missing) tts?.setLanguage(Locale.US)
+                      if (missing) { tts?.setLanguage(Locale.US); eff = "" }
                   }
+                  val want = if (lang.isEmpty()) Locale.getDefault().language else Locale.forLanguageTag(lang).language
+                  val vn = sp.getString("voice", "") ?: ""
+                  if (vn.isNotEmpty()) {
+                      val v = try { tts?.voices?.firstOrNull { it.name == vn && it.locale.language == want } } catch (e: Exception) { null }
+                      if (v != null) tts?.voice = v
+                  }
+                  tts?.setSpeechRate(sp.getInt("rate", 100) / 100f)
+                  tts?.setPitch(sp.getInt("pitch", 100) / 100f)
                   tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                       override fun onStart(u: String?) {}
                       override fun onError(u: String?) {}
-                      override fun onDone(u: String?) {
-                          if (u == "q") h.post { listen() } else if (u == "ack") h.post { stopSelf() }
-                      }
+                      override fun onDone(u: String?) { h.post { done(u) } }
                   })
                   ask()
               }
 
-              private fun say(t: String, id: String) { tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, id) }
-              private fun ask() = say(if (tries == 0) Strings.prompt(hi, vip, who) else Strings.retry(hi), "q")
+              /** Language the spoken text is written in. */
+              private fun sl(): String {
+                  val sp = Store.sp(this)
+                  return if ((sp.getString("tts_provider", "builtin") ?: "builtin") == "builtin") eff else (sp.getString("lang", "") ?: "")
+              }
+
+              private fun done(id: String?) {
+                  if (destroyed) return
+                  if (id == "q") { if (preview) stopSelf() else listen() } else if (id == "ack") stopSelf()
+              }
+
+              /** Cloud voice if selected (falls back to the built-in voice on any problem), else the built-in voice. */
+              private fun say(t: String, id: String) {
+                  val sp = Store.sp(this)
+                  val provider = sp.getString("tts_provider", "builtin") ?: "builtin"
+                  if (provider == "builtin") { speakTts(t, id); return }
+                  val lang = sp.getString("lang", "") ?: ""
+                  Thread {
+                      val f = try { Cloud.fetch(this, provider, t, lang) } catch (e: Exception) { null }
+                      h.post {
+                          if (destroyed) { f?.delete(); return@post }
+                          if (f == null) speakTts(t, id) else play(f, t, id)
+                      }
+                  }.start()
+              }
+
+              private fun play(f: File, text: String, id: String) {
+                  try {
+                      mp?.release()
+                      val m = MediaPlayer()
+                      mp = m
+                      m.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                      m.setDataSource(f.absolutePath)
+                      m.setOnCompletionListener { f.delete(); done(id) }
+                      m.setOnErrorListener { _, _, _ -> f.delete(); speakTts(text, id); true }
+                      m.setOnPreparedListener { it.start() }
+                      m.prepareAsync()
+                  } catch (e: Exception) { f.delete(); speakTts(text, id) }
+              }
+
+              /** Built-in voice, with real pauses between sentences and clauses so it doesn't read as one straight sentence. */
+              private fun speakTts(text: String, id: String) {
+                  val t = tts ?: return
+                  val base = 100 + Store.sp(this).getInt("pause", 50) * 8
+                  val parts = text.split(Regex("(?<=[.!?।,;:])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+                  if (parts.isEmpty()) { done(id); return }
+                  parts.forEachIndexed { i, p ->
+                      val last = i == parts.lastIndex
+                      t.speak(p, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, if (last) id else "p$i")
+                      if (!last) {
+                          val strong = p.last() in ".!?।"
+                          t.playSilentUtterance(if (strong) base.toLong() else (base / 2).toLong(), TextToSpeech.QUEUE_ADD, "s$i")
+                      }
+                  }
+              }
+
+              private fun ask() = say(if (tries == 0) Strings.prompt(sl(), vip, who) else Strings.retry(sl()), "q")
 
               private fun listen() {
                   if (finished) return
@@ -367,12 +436,16 @@ jobs:
                   val tell = Regex("tell (him|her|them|\\w+) (.+)").find(t)
                   when {
                       tell != null -> finish("CUSTOM", tell.groupValues[2].replaceFirstChar { it.uppercase() }, null)
-                      Regex("\\bwho('s| is| are)\\b|what('s| is) it about|\\bask\\b").containsMatchIn(t) || has(t, "कौन", "kaun") -> finish("ASK", null, null)
-                      "later" in t || has(t, "baad", "बाद") || (mins != null && ("call" in t || "back" in t)) -> finish("LATER", null, mins)
-                      has(t, "meeting", "मीटिंग") -> finish("MEETING", null, null)
-                      has(t, "driving", "drive", "gaadi", "गाड़ी", "ड्राइव") -> finish("DRIVING", null, null)
-                      Regex("\\b(no|decline|reject|ignore|don't)\\b").containsMatchIn(t) || has(t, "nahi", "nahin", "नहीं", "नही", "काट", "kaat") -> finish("DECLINE", null, null)
-                      Regex("\\b(yes|yeah|answer|pick|sure|okay|ok)\\b").containsMatchIn(t) || has(t, "haan", "हाँ", "हां", "उठा", "uthao", "utha") -> finish("ANSWER", null, null)
+                      Regex("\\bwho('s| is| are)\\b|what('s| is) it about|\\bask\\b").containsMatchIn(t) ||
+                          has(t, "कौन", "kaun", "ఎవరు", "ಯಾರು", "யார்") -> finish("ASK", null, null)
+                      "later" in t || has(t, "baad", "बाद", "తర్వాత", "తరువాత", "ನಂತರ", "பிறகு", "அப்புறம்") ||
+                          (mins != null && ("call" in t || "back" in t)) -> finish("LATER", null, mins)
+                      has(t, "meeting", "मीटिंग", "మీటింగ్", "ಮೀಟಿಂಗ್", "மீட்டிங்") -> finish("MEETING", null, null)
+                      has(t, "driving", "drive", "gaadi", "गाड़ी", "ड्राइव", "డ్రైవింగ్", "డ్రైవ్", "ಡ್ರೈವ್", "ಡ್ರೈವಿಂಗ್", "ட்ரைவ்", "ட்ரைவிங்", "வண்டி") -> finish("DRIVING", null, null)
+                      Regex("\\b(no|decline|reject|ignore|don't)\\b").containsMatchIn(t) ||
+                          has(t, "nahi", "nahin", "नहीं", "नही", "काट", "kaat", "వద్దు", "కాదు", "లేదు", "కట్", "ಬೇಡ", "ಇಲ್ಲ", "ಕಟ್", "வேண்டாம்", "இல்லை", "கட்") -> finish("DECLINE", null, null)
+                      Regex("\\b(yes|yeah|answer|pick|sure|okay|ok)\\b").containsMatchIn(t) ||
+                          has(t, "haan", "हाँ", "हां", "उठा", "uthao", "utha", "అవును", "ఎత్తు", "ಹೌದು", "ಎತ್ತು", "ஆம்", "எடு") -> finish("ANSWER", null, null)
                       else -> retry()
                   }
               }
@@ -388,13 +461,16 @@ jobs:
                   Actions.run(this, action, number, text, minutes)
                   val ack = when (action) {
                       "ANSWER" -> ""
-                      "DECLINE" -> Strings.declined(hi)
-                      else -> Strings.texted(hi, who)
+                      "DECLINE" -> Strings.declined(sl())
+                      else -> Strings.texted(sl(), who)
                   }
                   if (ack.isEmpty()) { if (Store.flag(this, "speaker", true)) h.postDelayed({ stopSelf() }, 6000) else stopSelf() } else say(ack, "ack")
               }
 
-              override fun onDestroy() { finished = true; sr?.destroy(); tts?.shutdown(); h.removeCallbacksAndMessages(null) }
+              override fun onDestroy() {
+                  destroyed = true; finished = true
+                  sr?.destroy(); tts?.shutdown(); mp?.release(); h.removeCallbacksAndMessages(null)
+              }
           }
           PICKUP_EOF
           mkdir -p app/src/main/java/com/pickup/app
@@ -478,22 +554,28 @@ jobs:
           import android.os.PowerManager
           import android.provider.ContactsContract
           import android.provider.Settings
+          import android.speech.tts.TextToSpeech
+          import android.speech.tts.Voice
           import android.text.InputType
           import android.view.Gravity
           import android.view.View
           import android.view.ViewGroup
           import android.widget.*
+          import java.util.Locale
 
           class MainActivity : Activity() {
               private lateinit var vipBox: LinearLayout
+              private lateinit var voiceBox: LinearLayout
               private lateinit var logView: TextView
               private lateinit var statusView: TextView
+              private var tts: TextToSpeech? = null
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
                   val sp = Store.sp(this)
                   val fields = mutableListOf<Pair<String, EditText>>()
                   val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48) }
+                  voiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                   fun tv(t: String, s: Float) = TextView(this).apply { text = t; textSize = s }
                   fun btn(t: String, a: () -> Unit) = Button(this).apply { text = t; setOnClickListener { a() } }
                   fun sw(t: String, k: String, def: Boolean) = Switch(this).apply {
@@ -505,6 +587,16 @@ jobs:
                       e.hint = hintText; e.setText(sp.getString(k, "")); e.setSingleLine(false)
                       fields.add(k to e)
                       return e
+                  }
+                  fun secret(hintText: String, k: String): EditText {
+                      val e = field(hintText, k)
+                      e.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                      return e
+                  }
+                  fun saveAll() {
+                      val ed = sp.edit()
+                      for ((k, e) in fields) ed.putString(k, e.text.toString().trim())
+                      ed.apply()
                   }
                   fun fmt(m: Int) = String.format("%02d:%02d", m / 60, m % 60)
                   fun timeBtn(label: String, k: String, def: Int): Button {
@@ -524,6 +616,28 @@ jobs:
                       col.addView(timeBtn("Until", "s${i}_end", defEnd))
                       col.addView(sw("Text the caller (otherwise just decline)", "s${i}_text", true))
                       col.addView(field(msgHint, "s${i}_msg"))
+                  }
+                  fun slider(label: String, k: String, min: Int, max: Int, def: Int) {
+                      val t = tv("$label: ${sp.getInt(k, def)}", 14f)
+                      val s = SeekBar(this)
+                      s.max = max - min; s.progress = sp.getInt(k, def) - min
+                      s.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                          override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                              t.text = "$label: ${p + min}"
+                              if (fromUser) sp.edit().putInt(k, p + min).apply()
+                          }
+                          override fun onStartTrackingTouch(sb: SeekBar?) {}
+                          override fun onStopTrackingTouch(sb: SeekBar?) {}
+                      })
+                      col.addView(t); col.addView(s)
+                  }
+                  fun voiceRun(extra: String) {
+                      saveAll()
+                      if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                          startForegroundService(Intent(this, AssistantService::class.java).putExtra(extra, true))
+                      } else {
+                          Toast.makeText(this, "Grant permissions first", Toast.LENGTH_SHORT).show()
+                      }
                   }
 
                   col.addView(tv("Pickup", 30f))
@@ -548,13 +662,7 @@ jobs:
                   col.addView(tv("\nStatus", 20f))
                   statusView = tv("", 14f)
                   col.addView(statusView)
-                  col.addView(btn("Test voice assistant") {
-                      if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                          startForegroundService(Intent(this, AssistantService::class.java).putExtra("test", true))
-                      } else {
-                          Toast.makeText(this, "Grant permissions first", Toast.LENGTH_SHORT).show()
-                      }
-                  })
+                  col.addView(btn("Test voice assistant") { voiceRun("test") })
 
                   col.addView(tv("\nVIP contacts", 20f))
                   vipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -572,18 +680,54 @@ jobs:
                   schedule(1, "Sleeping", 23 * 60, 7 * 60, "Sleeping message (empty = default)")
                   schedule(2, "Working", 10 * 60, 18 * 60, "Working message (empty = default)")
 
-                  col.addView(tv("\nVoice language", 20f))
-                  val langs = listOf("" to "Phone default", "en-IN" to "English (India)", "en-US" to "English (US)", "hi-IN" to "Hindi")
+                  col.addView(tv("\nLanguage", 20f))
+                  val langs = listOf("" to "Phone default", "en-IN" to "English (India)", "en-US" to "English (US)",
+                      "hi-IN" to "Hindi", "te-IN" to "Telugu", "kn-IN" to "Kannada", "ta-IN" to "Tamil")
                   val spin = Spinner(this)
                   spin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs.map { it.second })
                   spin.setSelection(langs.indexOfFirst { it.first == sp.getString("lang", "") }.coerceAtLeast(0))
                   spin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                       override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                           sp.edit().putString("lang", langs[pos].first).apply()
+                          refreshVoices()
                       }
                       override fun onNothingSelected(p: AdapterView<*>?) {}
                   }
                   col.addView(spin)
+
+                  col.addView(tv("\nVoice", 20f))
+                  val provs = listOf("builtin" to "Built-in voice (free, offline)", "sarvam" to "Sarvam AI (natural, Indian languages, online)",
+                      "eleven" to "ElevenLabs (natural, online: English, Hindi, Tamil)")
+                  val pSpin = Spinner(this)
+                  pSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, provs.map { it.second })
+                  pSpin.setSelection(provs.indexOfFirst { it.first == sp.getString("tts_provider", "builtin") }.coerceAtLeast(0))
+                  pSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                      override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                          sp.edit().putString("tts_provider", provs[pos].first).apply()
+                      }
+                      override fun onNothingSelected(p: AdapterView<*>?) {}
+                  }
+                  col.addView(pSpin)
+                  col.addView(tv("Cloud voices need internet during the call and fall back to the built-in voice if anything fails.", 13f))
+                  col.addView(secret("Sarvam API key", "sarvam_key"))
+                  col.addView(field("Sarvam speaker (default: shubh)", "sarvam_speaker"))
+                  col.addView(secret("ElevenLabs API key", "eleven_key"))
+                  col.addView(field("ElevenLabs voice ID (default: Rachel)", "eleven_voice"))
+
+                  col.addView(tv("\nBuilt-in voice", 16f))
+                  col.addView(voiceBox)
+                  slider("Speed %", "rate", 50, 150, 100)
+                  slider("Pitch %", "pitch", 50, 150, 100)
+                  slider("Pause between phrases", "pause", 0, 100, 50)
+                  col.addView(btn("Install voice data (Telugu, Kannada, Tamil...)") {
+                      try { startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }
+                      catch (e: Exception) { Toast.makeText(this, "Open Settings > Text-to-speech", Toast.LENGTH_LONG).show() }
+                  })
+                  col.addView(btn("Text-to-speech settings") {
+                      try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+                      catch (e: Exception) { Toast.makeText(this, "Open Settings > Text-to-speech", Toast.LENGTH_LONG).show() }
+                  })
+                  col.addView(btn("Preview voice") { voiceRun("preview") })
 
                   col.addView(tv("\nYour text replies (leave empty for defaults)", 20f))
                   col.addView(field("I'll call later", "msg_later"))
@@ -592,13 +736,10 @@ jobs:
 
                   col.addView(tv("\nOptional: AI mode (understands any phrasing and writes your texts)", 15f))
                   val name = field("Your name", "name")
-                  val key = field("Anthropic API key (sk-ant-...)", "key")
-                  key.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                  val key = secret("Anthropic API key (sk-ant-...)", "key")
                   col.addView(name); col.addView(key)
                   col.addView(btn("Save") {
-                      val ed = sp.edit()
-                      for ((k, e) in fields) ed.putString(k, e.text.toString().trim())
-                      ed.apply()
+                      saveAll()
                       Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
                   })
 
@@ -609,12 +750,50 @@ jobs:
                   col.addView(tv("\nVoice replies: \"yes\", \"no\", \"I'll call later\", \"call back in 30 minutes\", \"in a meeting\", \"I'm driving\", \"ask who it is\", or \"tell him I'll be there in 10 minutes\".", 14f))
                   setContentView(ScrollView(this).apply { addView(col) })
                   refreshVips()
+                  tts = TextToSpeech(this) { s -> if (s == TextToSpeech.SUCCESS) refreshVoices() }
               }
 
               override fun onResume() {
                   super.onResume()
                   logView.text = Store.logText(this).ifBlank { "Nothing yet." }
                   statusView.text = status()
+              }
+
+              override fun onDestroy() {
+                  tts?.shutdown()
+                  super.onDestroy()
+              }
+
+              private fun refreshVoices() {
+                  val t = tts ?: return
+                  val sp = Store.sp(this)
+                  val lang = sp.getString("lang", "") ?: ""
+                  val want = if (lang.isEmpty()) Locale.getDefault().language else Locale.forLanguageTag(lang).language
+                  val list: List<Voice> = try {
+                      (t.voices ?: emptySet<Voice>()).filter { it.locale.language == want }
+                          .sortedWith(compareByDescending<Voice> { it.quality }.thenBy { it.name })
+                  } catch (e: Exception) { emptyList() }
+                  voiceBox.removeAllViews()
+                  if (list.isEmpty()) {
+                      voiceBox.addView(TextView(this).apply {
+                          text = "No voices installed for this language. Tap \"Install voice data\" below."; textSize = 14f
+                      })
+                      return
+                  }
+                  val names = listOf("Auto (best available)") + list.map {
+                      "${it.locale.displayName} - ${it.name}${if (it.isNetworkConnectionRequired) " (online)" else ""}"
+                  }
+                  val s = Spinner(this)
+                  s.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
+                  val cur = sp.getString("voice", "") ?: ""
+                  s.setSelection(list.indexOfFirst { it.name == cur } + 1)
+                  s.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                      override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                          sp.edit().putString("voice", if (pos == 0) "" else list[pos - 1].name).apply()
+                      }
+                      override fun onNothingSelected(p: AdapterView<*>?) {}
+                  }
+                  voiceBox.addView(s)
               }
 
               private fun status(): String {
@@ -823,28 +1002,154 @@ jobs:
 
           import android.content.Context
 
-          /** Spoken prompts and default SMS texts, English and Hindi. */
+          /** Spoken prompts and default SMS texts: English, Hindi, Telugu, Kannada, Tamil. */
           object Strings {
-              private fun hindi(c: Context) = Store.sp(c).getString("lang", "") == "hi-IN"
+              private fun cur(c: Context) = Store.sp(c).getString("lang", "") ?: ""
               private fun vipTag(vip: Boolean) = if (vip) "VIP " else ""
 
-              fun prompt(hi: Boolean, vip: Boolean, who: String) =
-                  if (hi) "${vipTag(vip)}$who का कॉल आ रहा है। उठाऊँ?" else "${vipTag(vip)}$who is calling. Should I answer?"
-              fun retry(hi: Boolean) =
-                  if (hi) "माफ़ कीजिए, समझ नहीं आया। उठाएँ, बाद में कॉल करें, काटें, या पूछें कौन है?"
-                  else "Sorry, I didn't catch that. Answer, call later, decline, or ask who it is?"
-              fun declined(hi: Boolean) = if (hi) "ठीक है, कॉल काट दी।" else "Okay, declined."
-              fun texted(hi: Boolean, who: String) = if (hi) "ठीक है, $who को मैसेज भेज दिया।" else "Okay, I texted $who."
+              private fun pick(lang: String, en: String, hi: String, te: String, kn: String, ta: String) = when (lang) {
+                  "hi-IN" -> hi
+                  "te-IN" -> te
+                  "kn-IN" -> kn
+                  "ta-IN" -> ta
+                  else -> en
+              }
 
-              fun later(c: Context) = if (hindi(c)) "अभी बात नहीं कर सकता। मैं आपको बाद में कॉल करूँगा।" else "Hey, I can't talk right now. I'll call you later."
-              fun meeting(c: Context) = if (hindi(c)) "मैं अभी मीटिंग में हूँ। जल्दी ही आपको कॉल करूँगा।" else "I'm in a meeting right now. I'll call you back soon."
-              fun driving(c: Context) = if (hindi(c)) "मैं अभी गाड़ी चला रहा हूँ। रुकते ही आपको कॉल करूँगा।" else "I'm driving at the moment. I'll call you when I park."
-              fun ask(c: Context) = if (hindi(c)) "नमस्ते, मैं अभी फ़ोन नहीं उठा सकता। आप कौन हैं और क्या काम है?" else "Hi, I can't pick up right now. Who is this and what's it about?"
-              fun sleeping(c: Context) = if (hindi(c)) "मैं अभी सो रहा हूँ। सुबह आपको कॉल करूँगा।" else "I'm asleep right now. I'll call you back in the morning."
-              fun working(c: Context) = if (hindi(c)) "मैं अभी काम में हूँ। जल्दी ही आपको कॉल करूँगा।" else "I'm at work right now. I'll call you back soon."
-              fun callback(c: Context, m: Int) =
-                  if (hindi(c)) "अभी बात नहीं कर सकता। मैं आपको ${if (m >= 60 && m % 60 == 0) "${m / 60} घंटे" else "$m मिनट"} में कॉल करूँगा।"
-                  else "Hey, I can't talk right now. I'll call you back in ${Actions.human(m)}."
+              private fun span(lang: String, m: Int): String {
+                  val hours = m >= 60 && m % 60 == 0
+                  val n = if (hours) m / 60 else m
+                  return when (lang) {
+                      "hi-IN" -> if (hours) "$n घंटे" else "$n मिनट"
+                      "te-IN" -> if (hours) "$n గంటలు" else "$n నిమిషాలు"
+                      "kn-IN" -> if (hours) "$n ಗಂಟೆ" else "$n ನಿಮಿಷ"
+                      "ta-IN" -> if (hours) "$n மணி நேரம்" else "$n நிமிடங்கள்"
+                      else -> Actions.human(m)
+                  }
+              }
+
+              // Spoken (lang = language the voice will speak)
+              fun prompt(lang: String, vip: Boolean, who: String) = pick(lang,
+                  "${vipTag(vip)}$who is calling. Should I answer?",
+                  "${vipTag(vip)}$who का कॉल आ रहा है। उठाऊँ?",
+                  "${vipTag(vip)}$who నుండి కాల్ వస్తోంది. ఎత్తాలా?",
+                  "${vipTag(vip)}$who ಕರೆ ಮಾಡುತ್ತಿದ್ದಾರೆ. ಎತ್ತಬೇಕೇ?",
+                  "${vipTag(vip)}$who அழைக்கிறார். எடுக்கவா?")
+              fun retry(lang: String) = pick(lang,
+                  "Sorry, I didn't catch that. Answer, call later, decline, or ask who it is?",
+                  "माफ़ कीजिए, समझ नहीं आया। उठाएँ, बाद में कॉल करें, काटें, या पूछें कौन है?",
+                  "క్షమించండి, అర్థం కాలేదు. ఎత్తాలా, తర్వాత కాల్ చేయాలా, కట్ చేయాలా, లేదా ఎవరని అడగాలా?",
+                  "ಕ್ಷಮಿಸಿ, ಅರ್ಥವಾಗಲಿಲ್ಲ. ಎತ್ತಬೇಕೇ, ನಂತರ ಕರೆ ಮಾಡಬೇಕೇ, ಕಟ್ ಮಾಡಬೇಕೇ, ಅಥವಾ ಯಾರೆಂದು ಕೇಳಬೇಕೇ?",
+                  "மன்னிக்கவும், புரியவில்லை. எடுக்கவா, பிறகு அழைக்கவா, கட் செய்யவா, அல்லது யார் என்று கேட்கவா?")
+              fun declined(lang: String) = pick(lang,
+                  "Okay, declined.", "ठीक है, कॉल काट दी।", "సరే, కాల్ కట్ చేశాను.", "ಸರಿ, ಕರೆ ಕಟ್ ಮಾಡಿದೆ.", "சரி, அழைப்பைத் துண்டித்தேன்.")
+              fun texted(lang: String, who: String) = pick(lang,
+                  "Okay, I texted $who.", "ठीक है, $who को मैसेज भेज दिया।", "సరే, $who కి మెసేజ్ పంపాను.",
+                  "ಸರಿ, $who ಅವರಿಗೆ ಸಂದೇಶ ಕಳುಹಿಸಿದೆ.", "சரி, $who க்கு செய்தி அனுப்பினேன்.")
+
+              // Default SMS texts (language chosen in settings)
+              fun later(c: Context) = pick(cur(c),
+                  "Hey, I can't talk right now. I'll call you later.",
+                  "अभी बात नहीं कर सकता। मैं आपको बाद में कॉल करूँगा।",
+                  "ఇప్పుడు మాట్లాడలేను. తర్వాత మీకు కాల్ చేస్తాను.",
+                  "ಈಗ ಮಾತನಾಡಲು ಆಗುವುದಿಲ್ಲ. ನಂತರ ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
+                  "இப்போது பேச முடியாது. பிறகு உங்களை அழைக்கிறேன்.")
+              fun meeting(c: Context) = pick(cur(c),
+                  "I'm in a meeting right now. I'll call you back soon.",
+                  "मैं अभी मीटिंग में हूँ। जल्दी ही आपको कॉल करूँगा।",
+                  "నేను ఇప్పుడు మీటింగ్‌లో ఉన్నాను. త్వరలో మీకు కాల్ చేస్తాను.",
+                  "ನಾನು ಈಗ ಮೀಟಿಂಗ್‌ನಲ್ಲಿ ಇದ್ದೇನೆ. ಸ್ವಲ್ಪ ಸಮಯದಲ್ಲಿ ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
+                  "நான் இப்போது மீட்டிங்கில் இருக்கிறேன். சீக்கிரம் உங்களை அழைக்கிறேன்.")
+              fun driving(c: Context) = pick(cur(c),
+                  "I'm driving at the moment. I'll call you when I park.",
+                  "मैं अभी गाड़ी चला रहा हूँ। रुकते ही आपको कॉल करूँगा।",
+                  "నేను ఇప్పుడు డ్రైవింగ్ చేస్తున్నాను. ఆగిన వెంటనే మీకు కాల్ చేస్తాను.",
+                  "ನಾನು ಈಗ ಡ್ರೈವ್ ಮಾಡುತ್ತಿದ್ದೇನೆ. ನಿಲ್ಲಿಸಿದ ತಕ್ಷಣ ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
+                  "நான் இப்போது வாகனம் ஓட்டுகிறேன். நிறுத்தியவுடன் உங்களை அழைக்கிறேன்.")
+              fun ask(c: Context) = pick(cur(c),
+                  "Hi, I can't pick up right now. Who is this and what's it about?",
+                  "नमस्ते, मैं अभी फ़ोन नहीं उठा सकता। आप कौन हैं और क्या काम है?",
+                  "నమస్తే, నేను ఇప్పుడు ఫోన్ ఎత్తలేను. మీరు ఎవరు, ఏ విషయం?",
+                  "ನಮಸ್ಕಾರ, ನಾನು ಈಗ ಕರೆ ಎತ್ತಲು ಆಗುತ್ತಿಲ್ಲ. ನೀವು ಯಾರು, ಏನು ವಿಷಯ?",
+                  "வணக்கம், நான் இப்போது அழைப்பை எடுக்க முடியாது. நீங்கள் யார், என்ன விஷயம்?")
+              fun sleeping(c: Context) = pick(cur(c),
+                  "I'm asleep right now. I'll call you back in the morning.",
+                  "मैं अभी सो रहा हूँ। सुबह आपको कॉल करूँगा।",
+                  "నేను ఇప్పుడు నిద్రపోతున్నాను. ఉదయం మీకు కాల్ చేస్తాను.",
+                  "ನಾನು ಈಗ ಮಲಗಿದ್ದೇನೆ. ಬೆಳಿಗ್ಗೆ ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
+                  "நான் இப்போது தூங்குகிறேன். காலையில் உங்களை அழைக்கிறேன்.")
+              fun working(c: Context) = pick(cur(c),
+                  "I'm at work right now. I'll call you back soon.",
+                  "मैं अभी काम में हूँ। जल्दी ही आपको कॉल करूँगा।",
+                  "నేను ఇప్పుడు పనిలో ఉన్నాను. త్వరలో మీకు కాల్ చేస్తాను.",
+                  "ನಾನು ಈಗ ಕೆಲಸದಲ್ಲಿ ಇದ್ದೇನೆ. ಸ್ವಲ್ಪ ಸಮಯದಲ್ಲಿ ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
+                  "நான் இப்போது வேலையில் இருக்கிறேன். சீக்கிரம் உங்களை அழைக்கிறேன்.")
+              fun callback(c: Context, m: Int): String {
+                  val l = cur(c)
+                  val t = span(l, m)
+                  return pick(l,
+                      "Hey, I can't talk right now. I'll call you back in $t.",
+                      "अभी बात नहीं कर सकता। मैं आपको $t में कॉल करूँगा।",
+                      "ఇప్పుడు మాట్లాడలేను. $t తర్వాత మీకు కాల్ చేస్తాను.",
+                      "ಈಗ ಮಾತನಾಡಲು ಆಗುವುದಿಲ್ಲ. $t ನಂತರ ನಿಮಗೆ ಕರೆ ಮಾಡುತ್ತೇನೆ.",
+                      "இப்போது பேச முடியாது. $t கழித்து உங்களை அழைக்கிறேன்.")
+              }
+          }
+          PICKUP_EOF
+          mkdir -p app/src/main/java/com/pickup/app
+          cat > app/src/main/java/com/pickup/app/Cloud.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.content.Context
+          import android.util.Base64
+          import org.json.JSONObject
+          import java.io.File
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          /** Optional natural cloud voices. Returns an audio file, or null on any failure (caller falls back to the built-in voice). */
+          object Cloud {
+              private fun open(url: String): HttpURLConnection {
+                  val con = URL(url).openConnection() as HttpURLConnection
+                  con.requestMethod = "POST"; con.connectTimeout = 5000; con.readTimeout = 8000; con.doOutput = true
+                  con.setRequestProperty("content-type", "application/json")
+                  return con
+              }
+
+              private fun save(c: Context, bytes: ByteArray, ext: String): File {
+                  val f = File.createTempFile("pickup_tts", ".$ext", c.cacheDir)
+                  f.writeBytes(bytes)
+                  return f
+              }
+
+              fun fetch(c: Context, provider: String, text: String, lang: String): File? {
+                  val sp = Store.sp(c)
+                  if (provider == "sarvam") {
+                      val key = (sp.getString("sarvam_key", "") ?: "").trim()
+                      if (key.isEmpty()) return null
+                      val code = if (lang in setOf("hi-IN", "te-IN", "kn-IN", "ta-IN")) lang else "en-IN"
+                      val speaker = (sp.getString("sarvam_speaker", "") ?: "").trim().ifEmpty { "shubh" }
+                      val body = JSONObject().put("text", text).put("language_code", code).put("model", "bulbul:v3")
+                          .put("speaker", speaker).put("output_audio_codec", "mp3").put("speech_sample_rate", 24000)
+                      val con = open("https://api.sarvam.ai/text-to-speech")
+                      con.setRequestProperty("api-subscription-key", key)
+                      con.outputStream.use { it.write(body.toString().toByteArray()) }
+                      if (con.responseCode != 200) return null
+                      val j = JSONObject(con.inputStream.bufferedReader().readText())
+                      return save(c, Base64.decode(j.getJSONArray("audios").getString(0), Base64.DEFAULT), "mp3")
+                  }
+                  if (provider == "eleven") {
+                      val key = (sp.getString("eleven_key", "") ?: "").trim()
+                      if (key.isEmpty()) return null
+                      val voice = (sp.getString("eleven_voice", "") ?: "").trim().ifEmpty { "21m00Tcm4TlvDq8ikWAM" }
+                      val body = JSONObject().put("text", text).put("model_id", "eleven_multilingual_v2")
+                      val con = open("https://api.elevenlabs.io/v1/text-to-speech/$voice?output_format=mp3_44100_128")
+                      con.setRequestProperty("xi-api-key", key)
+                      con.outputStream.use { it.write(body.toString().toByteArray()) }
+                      if (con.responseCode != 200) return null
+                      return save(c, con.inputStream.readBytes(), "mp3")
+                  }
+                  return null
+              }
           }
           PICKUP_EOF
           cat > build.gradle.kts <<'PICKUP_EOF'
