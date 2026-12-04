@@ -25,7 +25,7 @@ jobs:
           android {
               namespace = "com.pickup.app"
               compileSdk = 34
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 5; versionName = "1.3.1" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 6; versionName = "1.3.2" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -42,6 +42,9 @@ jobs:
               <uses-permission android:name="android.permission.RECORD_AUDIO"/>
           <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
           <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
+          <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+          <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+          <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
@@ -295,15 +298,15 @@ jobs:
                   Notifier.channel(this)
                   val n = NotificationCompat.Builder(this, Notifier.CH).setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setContentTitle("Pickup is listening").build()
+                  var fg = true
                   try {
                       startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                   } catch (e: Exception) {
-                      if (!demo) Store.sp(this).edit().putString("voice_last", "blocked: ${e.javaClass.simpleName}").apply()
-                      Store.log(this, "Voice could not start (${e.javaClass.simpleName}). Use the notification buttons.")
-                      stopSelf()
-                      return START_NOT_STICKY
+                          fg = false
+                      if (!demo) Store.sp(this).edit().putString("voice_last", "foreground refused (${e.javaClass.simpleName}), announcing anyway").apply()
+                      Store.log(this, "Foreground mode refused (${e.javaClass.simpleName}); announcing anyway")
                   }
-                  if (!demo) Store.sp(this).edit().putString("voice_last", "ok").apply()
+                  if (!demo && fg) Store.sp(this).edit().putString("voice_last", "ok").apply()
                   tts = TextToSpeech(this, this)
                   h.postDelayed({ stopSelf() }, 60_000)
                   return START_NOT_STICKY
@@ -421,7 +424,7 @@ jobs:
                   sr?.startListening(ri)
               }
 
-              private fun retry() { if (finished) return; if (tries++ < 2) ask() else stopSelf() }
+              private fun retry() { if (finished) return; if (tries++ < 2) ask() else { finished = true; say("I could not hear you. Please use the notification buttons.", "ack") } }
 
               /** With an API key, Claude understands any phrasing and writes the SMS. Without it (or offline), simple keywords. */
               private fun handle(raw: String) {
@@ -563,6 +566,16 @@ jobs:
                       return
                   }
 
+                  // Start the voice assistant FIRST. If Android refuses, ring normally instead of leaving the call silent.
+                  try {
+                      val svc = Intent(this, AssistantService::class.java).putExtra("number", number)
+                      try { ContextCompat.startForegroundService(this, svc) }
+                      catch (e0: Exception) { Store.log(this, "  ! Foreground start refused (${e0.javaClass.simpleName}), trying plain start"); startService(svc) }
+                  } catch (e: Exception) {
+                      Store.sp(this).edit().putString("voice_last", "blocked: ${e.javaClass.simpleName}").apply()
+                      Store.log(this, "  ! Voice could not start (${e.javaClass.simpleName}); ringing normally")
+                      respond(details, allow); return
+                  }
                   respond(details, CallResponse.Builder().setSilenceCall(true).build())
                   Store.log(this, "  -> silenced, asking you")
                   try {
@@ -572,13 +585,6 @@ jobs:
                       }
                   } catch (e: Exception) {
                       Store.log(this, "  ! Notification failed: ${e.javaClass.simpleName}")
-                  }
-                  try {
-                      ContextCompat.startForegroundService(this,
-                          Intent(this, AssistantService::class.java).putExtra("number", number))
-                  } catch (e: Exception) {
-                      Store.sp(this).edit().putString("voice_last", "blocked: ${e.javaClass.simpleName}").apply()
-                      Store.log(this, "  ! Voice could not start: ${e.javaClass.simpleName}")
                   }
               }
           }
@@ -697,7 +703,11 @@ jobs:
                           .createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING), 2)
                   })
                   col.addView(btn("3. Battery: set Pickup to Unrestricted") {
-                      startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                      try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+                      catch (e: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                  })
+                  col.addView(btn("5. Allow display over other apps (needed for voice during calls)") {
+                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                   })
                   col.addView(btn("4. App settings (Realme: allow auto-launch)") {
                       startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -872,6 +882,7 @@ jobs:
                       ok(perm(Manifest.permission.POST_NOTIFICATIONS), "Notifications"),
                       ok(getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING), "Call screening app"),
                       ok(getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName), "Battery unrestricted"),
+                      ok(Settings.canDrawOverlays(this), "Display over other apps"),
                       voiceLine
                   ).joinToString("\n")
               }
