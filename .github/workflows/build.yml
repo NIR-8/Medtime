@@ -27,7 +27,7 @@ jobs:
               namespace = "com.pickup.app"
               signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
               compileSdk = 36
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 13; versionName = "1.4.3" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 14; versionName = "1.4.4" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -798,13 +798,22 @@ jobs:
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
+                  try { build() } catch (e: Throwable) { showCrash(e) }
+              }
+
+              /** If building the screen ever fails, show the error instead of silently closing. */
+              private fun showCrash(e: Throwable) {
+                  val tvv = TextView(this).apply {
+                      text = "Pickup could not draw its screen. Please send a screenshot of this:\n\n" + android.util.Log.getStackTraceString(e)
+                      textSize = 12f; setTextIsSelectable(true); setPadding(dp(16), dp(48), dp(16), dp(16))
+                  }
+                  setContentView(ScrollView(this).apply { addView(tvv) })
+              }
+
+              private fun build() {
                   val sp = Store.sp(this)
                   window.statusBarColor = cBg
                   window.navigationBarColor = cBg
-                  if (android.os.Build.VERSION.SDK_INT >= 30) {
-                      val f = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                      window.insetsController?.setSystemBarsAppearance(f, f)
-                  }
 
                   val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(32)) }
                   voiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1173,14 +1182,22 @@ jobs:
                       ins
                   }
                   setContentView(scroll)
+                  try {
+                      if (android.os.Build.VERSION.SDK_INT >= 30) {
+                          val f = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                          window.insetsController?.setSystemBarsAppearance(f, f)
+                      }
+                  } catch (e: Throwable) { }
                   refreshVips()
                   tts = TextToSpeech(this) { s -> if (s == TextToSpeech.SUCCESS) refreshVoices() }
               }
 
               override fun onResume() {
                   super.onResume()
-                  logView.text = Store.logText(this).ifBlank { "Nothing yet." }
-                  refreshStatus(); busyRefresh()
+                  try {
+                      logView.text = Store.logText(this).ifBlank { "Nothing yet." }
+                      refreshStatus(); busyRefresh()
+                  } catch (e: Throwable) { }
               }
 
               override fun onPause() {
