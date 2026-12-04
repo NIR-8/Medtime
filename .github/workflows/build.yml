@@ -15,7 +15,7 @@ jobs:
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.7
+          gradle-version: 8.11.1
       - name: Create project files
         run: |
           mkdir -p $HOME/pickup && cd $HOME/pickup
@@ -26,8 +26,8 @@ jobs:
           android {
               namespace = "com.pickup.app"
               signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
-              compileSdk = 34
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 10; versionName = "1.4.0" }
+              compileSdk = 36
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 13; versionName = "1.4.3" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -189,9 +189,19 @@ jobs:
                   try {
                       if (to.none { it.isDigit() }) { Store.log(c, "Not texting: caller has no number"); return }
                       if (Store.flag(c, "notextunknown", false) && Notifier.hasContactAccess(c) && Notifier.lookup(c, to) == null) { Store.log(c, "Not texting $to (not a saved contact)"); return }
-                      val sub = if (Store.flag(c, "simreply2", false)) Store.subFor(c, to) else null
-                      val dflt = SubscriptionManager.getDefaultSmsSubscriptionId().takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
-                      val subToUse = sub ?: dflt
+                      val sp = Store.sp(c)
+                      val mode = sp.getInt("sms_sim", if (Store.flag(c, "simreply2", false)) 1 else 0)
+                      val sm = c.getSystemService(SubscriptionManager::class.java)
+                      val infos = try { sm.activeSubscriptionInfoList ?: emptyList() } catch (e: Exception) { emptyList() }
+                      fun slotSub(slot: Int): Int? = infos.firstOrNull { it.simSlotIndex == slot }?.subscriptionId
+                      val invalid = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                      // Device default: SMS default first, then voice default (when the phone is set to "ask every time")
+                      val dflt = listOf(SubscriptionManager.getDefaultSmsSubscriptionId(), SubscriptionManager.getDefaultVoiceSubscriptionId())
+                          .firstOrNull { it != invalid && infos.any { i -> i.subscriptionId == it } }
+                      val chosen = when (mode) { 1 -> Store.subFor(c, to); 2 -> slotSub(0); 3 -> slotSub(1); else -> null }
+                      val subToUse = chosen ?: dflt
+                      val slotTxt = infos.firstOrNull { it.subscriptionId == subToUse }?.let { "SIM ${it.simSlotIndex + 1}" } ?: "system default"
+                      Store.log(c, "SMS to $to via $slotTxt")
                       val m = if (subToUse != null) SmsManager.getSmsManagerForSubscriptionId(subToUse)
                           else if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java)
                           else SmsManager.getDefault()
@@ -789,8 +799,12 @@ jobs:
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
                   val sp = Store.sp(this)
-                  window.statusBarColor = cPrimaryDark
+                  window.statusBarColor = cBg
                   window.navigationBarColor = cBg
+                  if (android.os.Build.VERSION.SDK_INT >= 30) {
+                      val f = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                      window.insetsController?.setSystemBarsAppearance(f, f)
+                  }
 
                   val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(32)) }
                   voiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -1047,7 +1061,11 @@ jobs:
                   rules.addView(sw("Auto-decline unknown callers", "blockunknown", false, "Numbers not in your contacts"))
                   rules.addView(sw("Never text unknown numbers", "notextunknown", false, "Only reply to saved contacts"))
                   rules.addView(sw("Auto loudspeaker on answer", "speaker", true, "Skipped when a headset is connected"))
-                  rules.addView(sw("Reply from the SIM that got the call", "simreply2", false, "Off = phone's default SMS SIM"))
+                  rules.addView(tv("SMS reply SIM", 13f, cMuted), lp(t = 8))
+                  val simOpts = listOf("Phone default SIM", "Same SIM that got the call", "Always SIM 1", "Always SIM 2")
+                  rules.addView(spinner(simOpts, sp.getInt("sms_sim", if (sp.getBoolean("simreply2", false)) 1 else 0)) {
+                      sp.edit().putInt("sms_sim", it).apply()
+                  }, lp(t = 4))
 
                   // ---------- busy ----------
                   val busy = card("Busy mode", "Handle every call for a while")
@@ -1149,6 +1167,11 @@ jobs:
                   act.addView(btn("Clear activity") { sp.edit().remove("log").apply(); onResume() }, lp(t = 8))
 
                   val scroll = ScrollView(this).apply { setBackgroundColor(cBg); isFillViewport = true; clipToPadding = false; addView(col) }
+                  scroll.setOnApplyWindowInsetsListener { v, ins ->
+                      @Suppress("DEPRECATION")
+                      v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom)
+                      ins
+                  }
                   setContentView(scroll)
                   refreshVips()
                   tts = TextToSpeech(this) { s -> if (s == TextToSpeech.SUCCESS) refreshVoices() }
@@ -1587,7 +1610,7 @@ jobs:
           PICKUP_EOF
           cat > build.gradle.kts <<'PICKUP_EOF'
           plugins {
-              id("com.android.application") version "8.5.2" apply false
+              id("com.android.application") version "8.9.1" apply false
               id("org.jetbrains.kotlin.android") version "1.9.24" apply false
           }
           PICKUP_EOF
