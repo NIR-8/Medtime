@@ -27,7 +27,7 @@ jobs:
               namespace = "com.pickup.app"
               signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
               compileSdk = 34
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 9; versionName = "1.3.5" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 10; versionName = "1.4.0" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -55,7 +55,7 @@ jobs:
                   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
               </queries>
               <application android:label="Pickup" android:icon="@android:drawable/sym_action_call" android:theme="@android:style/Theme.Material.Light.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true">
+                  <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
@@ -333,7 +333,7 @@ jobs:
 
               override fun onInit(status: Int) {
                   val sp = Store.sp(this)
-                  tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                  tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                       .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                   val lang = sp.getString("lang", "") ?: ""
                   eff = lang
@@ -392,7 +392,7 @@ jobs:
                       mp?.release()
                       val m = MediaPlayer()
                       mp = m
-                      m.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                      m.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                           .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                       m.setDataSource(f.absolutePath)
                       m.setOnCompletionListener { f.delete(); done(id) }
@@ -428,7 +428,7 @@ jobs:
                   }
                   // short beep = "I am listening now"
                   try {
-                      val tg = ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 70)
+                      val tg = ToneGenerator(android.media.AudioManager.STREAM_RING, 70)
                       tg.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                       h.postDelayed({ try { tg.release() } catch (e: Exception) { } }, 400)
                   } catch (e: Exception) { }
@@ -734,7 +734,11 @@ jobs:
           import android.app.TimePickerDialog
           import android.app.role.RoleManager
           import android.content.Intent
+          import android.content.res.ColorStateList
           import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Bundle
           import android.os.PowerManager
@@ -742,7 +746,9 @@ jobs:
           import android.provider.Settings
           import android.speech.tts.TextToSpeech
           import android.speech.tts.Voice
+          import android.text.Editable
           import android.text.InputType
+          import android.text.TextWatcher
           import android.view.Gravity
           import android.view.View
           import android.view.ViewGroup
@@ -753,241 +759,397 @@ jobs:
               private lateinit var vipBox: LinearLayout
               private lateinit var voiceBox: LinearLayout
               private lateinit var logView: TextView
-              private lateinit var statusView: TextView
+              private lateinit var statusBox: LinearLayout
+              private lateinit var readyPill: TextView
+              private lateinit var busyRefresh: () -> Unit
+              private val fields = mutableListOf<Pair<String, EditText>>()
               private var tts: TextToSpeech? = null
+
+              // ---- palette ----
+              private val cPrimary = Color.parseColor("#00796B")
+              private val cPrimaryDark = Color.parseColor("#004D40")
+              private val cTint = Color.parseColor("#E0F2F1")
+              private val cBg = Color.parseColor("#F4F6F6")
+              private val cCard = Color.WHITE
+              private val cText = Color.parseColor("#1C2B2A")
+              private val cMuted = Color.parseColor("#5F6F6E")
+              private val cLine = Color.parseColor("#D5DDDC")
+              private val cOk = Color.parseColor("#2E7D32")
+              private val cBad = Color.parseColor("#C62828")
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
+              private fun shape(fill: Int, radius: Int, stroke: Int = 0, strokeColor: Int = cLine) = GradientDrawable().apply {
+                  setColor(fill); cornerRadius = dp(radius).toFloat()
+                  if (stroke > 0) setStroke(dp(stroke), strokeColor)
+              }
+              private fun lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT,
+                             l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0, wt: Float = 0f) =
+                  LinearLayout.LayoutParams(w, h, wt).apply { setMargins(dp(l), dp(t), dp(r), dp(b)) }
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
                   val sp = Store.sp(this)
-                  val fields = mutableListOf<Pair<String, EditText>>()
-                  val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 96, 48, 48) }
+                  window.statusBarColor = cPrimaryDark
+                  window.navigationBarColor = cBg
+
+                  val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(32)) }
                   voiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  fun tv(t: String, s: Float) = TextView(this).apply { text = t; textSize = s }
-                  fun btn(t: String, a: () -> Unit) = Button(this).apply { text = t; setOnClickListener { a() } }
-                  fun sw(t: String, k: String, def: Boolean) = Switch(this).apply {
-                      text = t; isChecked = sp.getBoolean(k, def); setPadding(0, 16, 0, 16)
-                      setOnCheckedChangeListener { _, v -> sp.edit().putBoolean(k, v).apply() }
+
+                  // ---------- small builders ----------
+                  fun tv(t: String, s: Float = 14f, color: Int = cText, bold: Boolean = false) = TextView(this).apply {
+                      text = t; textSize = s; setTextColor(color)
+                      typeface = Typeface.create("sans-serif" + if (bold) "-medium" else "", Typeface.NORMAL)
                   }
-                  fun field(hintText: String, k: String): EditText {
-                      val e = EditText(this)
-                      e.hint = hintText; e.setText(sp.getString(k, "")); e.setSingleLine(false)
+                  fun card(title: String, subtitle: String? = null): LinearLayout {
+                      val c = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL; background = shape(cCard, 16, 1)
+                          setPadding(dp(16), dp(14), dp(16), dp(14)); elevation = dp(1).toFloat()
+                      }
+                      c.addView(tv(title, 17f, cText, true))
+                      if (subtitle != null) c.addView(tv(subtitle, 13f, cMuted), lp(t = 2))
+                      col.addView(c, lp(t = 14))
+                      return c
+                  }
+                  fun space(c: LinearLayout, h: Int = 10) = c.addView(View(this), lp(h = h))
+                  fun btn(t: String, primary: Boolean = false, a: () -> Unit) = Button(this).apply {
+                      text = t; isAllCaps = false; textSize = 14f; stateListAnimator = null
+                      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                      setTextColor(if (primary) Color.WHITE else cPrimary)
+                      background = if (primary) shape(cPrimary, 12) else shape(cCard, 12, 1, cPrimary)
+                      minHeight = dp(46); minimumHeight = dp(46)
+                      setOnClickListener { a() }
+                  }
+                  fun tint(s: Switch) {
+                      val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                      s.thumbTintList = ColorStateList(states, intArrayOf(cPrimary, Color.parseColor("#ECEFEF")))
+                      s.trackTintList = ColorStateList(states, intArrayOf(Color.parseColor("#80CBC4"), Color.parseColor("#B0BEC5")))
+                  }
+                  fun sw(t: String, k: String, def: Boolean, sub: String? = null, onChange: ((Boolean) -> Unit)? = null): View {
+                      val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(52) }
+                      val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                      tx.addView(tv(t, 15f))
+                      if (sub != null) tx.addView(tv(sub, 12f, cMuted))
+                      val s = Switch(this).apply {
+                          isChecked = sp.getBoolean(k, def); tint(this)
+                          setOnCheckedChangeListener { _, v -> sp.edit().putBoolean(k, v).apply(); onChange?.invoke(v) }
+                      }
+                      row.addView(tx, lp(0, wt = 1f, r = 12)); row.addView(s)
+                      row.setOnClickListener { s.toggle() }
+                      return row
+                  }
+                  fun field(hintText: String, k: String, multiline: Boolean = true): EditText {
+                      val e = EditText(this).apply {
+                          hint = hintText; setText(sp.getString(k, "")); textSize = 14f
+                          setTextColor(cText); setHintTextColor(Color.parseColor("#8A9695"))
+                          background = shape(Color.parseColor("#F8FAFA"), 10, 1)
+                          setPadding(dp(12), dp(10), dp(12), dp(10))
+                          if (multiline) { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; minLines = 2; gravity = Gravity.TOP }
+                          else setSingleLine(true)
+                          addTextChangedListener(object : TextWatcher {
+                              override fun afterTextChanged(s: Editable?) { sp.edit().putString(k, s.toString().trim()).apply() }
+                              override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                              override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                          })
+                      }
                       fields.add(k to e)
                       return e
                   }
-                  fun secret(hintText: String, k: String): EditText {
-                      val e = field(hintText, k)
-                      e.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                      return e
+                  fun secret(hintText: String, k: String): EditText = field(hintText, k, false).also {
+                      it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                   }
                   fun saveAll() {
                       val ed = sp.edit()
                       for ((k, e) in fields) ed.putString(k, e.text.toString().trim())
                       ed.apply()
                   }
-                  fun fmt(m: Int) = String.format("%02d:%02d", m / 60, m % 60)
-                  fun timeBtn(label: String, k: String, def: Int): Button {
-                      val bt = Button(this)
-                      fun upd() { bt.text = "$label ${fmt(sp.getInt(k, def))}" }
-                      upd()
-                      bt.setOnClickListener {
+                  val is24 = android.text.format.DateFormat.is24HourFormat(this)
+                  fun fmt(m: Int): String = if (is24) String.format("%02d:%02d", m / 60, m % 60)
+                      else String.format("%d:%02d %s", if (m / 60 % 12 == 0) 12 else m / 60 % 12, m % 60, if (m / 60 < 12) "AM" else "PM")
+                  fun timePill(label: String, k: String, def: Int, onChange: () -> Unit): LinearLayout {
+                      val box = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                          background = shape(cTint, 12); setPadding(dp(8), dp(8), dp(8), dp(8))
+                      }
+                      box.addView(tv(label, 11f, cMuted))
+                      val v = tv("", 20f, cPrimaryDark, true)
+                      fun upd() { v.text = fmt(sp.getInt(k, def)) }
+                      upd(); box.addView(v)
+                      box.setOnClickListener {
                           val cur = sp.getInt(k, def)
-                          TimePickerDialog(this, { _, hh, mm -> sp.edit().putInt(k, hh * 60 + mm).apply(); upd() }, cur / 60, cur % 60, true).show()
+                          TimePickerDialog(this, { _, hh, mm -> sp.edit().putInt(k, hh * 60 + mm).apply(); upd(); onChange() }, cur / 60, cur % 60, is24).show()
                       }
-                      return bt
+                      return box
                   }
-                  fun schedule(i: Int, title: String, msgHint: String) {
-                      col.addView(tv("\n$title", 18f))
-                      col.addView(field("Name (optional, e.g. Night shift)", "s${i}_name"))
-                      col.addView(sw("Active", "s${i}_on", false))
+                  fun schedule(host: LinearLayout, i: Int, title: String, msgHint: String) {
+                      val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                      val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                      head.addView(tv(title, 15f, cPrimaryDark, true), lp(0, wt = 1f))
+                      val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                      val summary = tv("", 12f, cMuted)
+                      val dn = listOf("M", "T", "W", "T", "F", "S", "S")
+                      val dnFull = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+                      fun refreshSummary() {
+                          val days = sp.getInt("s${i}_days", 127)
+                          val sel = (0..6).filter { (days shr it) and 1 == 1 }
+                          val dTxt = when { sel.size == 7 -> "Every day"; sel.isEmpty() -> "No days selected"
+                              sel == listOf(0, 1, 2, 3, 4) -> "Mon-Fri"; sel == listOf(5, 6) -> "Weekends"
+                              else -> sel.joinToString(", ") { dnFull[it] } }
+                          val s = sp.getInt("s${i}_start", Store.defStart[i]); val e = sp.getInt("s${i}_end", Store.defEnd[i])
+                          summary.text = "$dTxt  |  ${fmt(s)} to ${fmt(e)}" + if (s > e) " (next day)" else if (s == e) "  (empty window!)" else ""
+                          summary.setTextColor(if (days == 0 || s == e) cBad else cMuted)
+                      }
+                      fun applyActive(a: Boolean) { details.visibility = if (a) View.VISIBLE else View.GONE }
+                      val on = Switch(this).apply {
+                          isChecked = sp.getBoolean("s${i}_on", false); tint(this)
+                          setOnCheckedChangeListener { _, v -> sp.edit().putBoolean("s${i}_on", v).apply(); applyActive(v) }
+                      }
+                      head.addView(on)
+                      box.addView(head)
+                      box.addView(summary, lp(t = 2))
+
+                      details.addView(field("Name (optional, e.g. Night shift)", "s${i}_name", false), lp(t = 10))
                       val dayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                      val dn = listOf("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
                       for (d in 0..6) {
-                          val cb = CheckBox(this)
-                          cb.text = dn[d]; cb.textSize = 11f
-                          cb.isChecked = ((sp.getInt("s${i}_days", 127) shr d) and 1) == 1
-                          cb.setOnCheckedChangeListener { _, v ->
-                              val cur = sp.getInt("s${i}_days", 127)
-                              sp.edit().putInt("s${i}_days", if (v) cur or (1 shl d) else cur and (1 shl d).inv()).apply()
+                          val chip = TextView(this).apply {
+                              text = dn[d]; gravity = Gravity.CENTER; textSize = 14f
+                              typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                              contentDescription = dnFull[d]
                           }
-                          dayRow.addView(cb, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                          fun paint() {
+                              val sel = ((sp.getInt("s${i}_days", 127) shr d) and 1) == 1
+                              chip.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (sel) cPrimary else cTint) }
+                              chip.setTextColor(if (sel) Color.WHITE else cMuted)
+                          }
+                          paint()
+                          chip.setOnClickListener {
+                              sp.edit().putInt("s${i}_days", sp.getInt("s${i}_days", 127) xor (1 shl d)).apply(); paint(); refreshSummary()
+                          }
+                          dayRow.addView(chip, LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
                       }
-                      col.addView(dayRow)
-                      col.addView(timeBtn("From", "s${i}_start", Store.defStart[i]))
-                      col.addView(timeBtn("Until", "s${i}_end", Store.defEnd[i]))
-                      col.addView(sw("Text the caller (otherwise just decline)", "s${i}_text", true))
-                      col.addView(field(msgHint, "s${i}_msg"))
+                      details.addView(dayRow, lp(t = 12))
+                      val times = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                      times.addView(timePill("FROM", "s${i}_start", Store.defStart[i]) { refreshSummary() }, lp(0, wt = 1f, r = 6))
+                      times.addView(timePill("UNTIL", "s${i}_end", Store.defEnd[i]) { refreshSummary() }, lp(0, wt = 1f, l = 6))
+                      details.addView(times, lp(t = 12))
+                      details.addView(sw("Text the caller", "s${i}_text", true, "Off = just decline silently"), lp(t = 4))
+                      details.addView(field(msgHint, "s${i}_msg"), lp(t = 2))
+                      box.addView(details)
+                      applyActive(on.isChecked); refreshSummary()
+                      host.addView(box)
+                      if (i < 5) host.addView(View(this).apply { setBackgroundColor(cLine) }, lp(h = 1, t = 14, b = 14))
                   }
-                  fun slider(label: String, k: String, min: Int, max: Int, def: Int) {
-                      val t = tv("$label: ${sp.getInt(k, def)}", 14f)
+                  fun slider(host: LinearLayout, label: String, k: String, min: Int, max: Int, def: Int, unit: String) {
+                      val t = tv("$label: ${sp.getInt(k, def)}$unit", 14f)
                       val s = SeekBar(this)
                       s.max = max - min; s.progress = sp.getInt(k, def) - min
+                      s.progressTintList = ColorStateList.valueOf(cPrimary); s.thumbTintList = ColorStateList.valueOf(cPrimary)
                       s.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                           override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                              t.text = "$label: ${p + min}"
+                              t.text = "$label: ${p + min}$unit"
                               if (fromUser) sp.edit().putInt(k, p + min).apply()
                           }
                           override fun onStartTrackingTouch(sb: SeekBar?) {}
                           override fun onStopTrackingTouch(sb: SeekBar?) {}
                       })
-                      col.addView(t); col.addView(s)
+                      host.addView(t, lp(t = 8)); host.addView(s)
+                  }
+                  fun spinner(items: List<String>, sel: Int, onPick: (Int) -> Unit): Spinner {
+                      val s = Spinner(this)
+                      s.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
+                      s.background = shape(Color.parseColor("#F8FAFA"), 10, 1)
+                      s.setPadding(dp(8), dp(6), dp(8), dp(6))
+                      s.setSelection(sel)
+                      s.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                          override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) { onPick(pos) }
+                          override fun onNothingSelected(p: AdapterView<*>?) {}
+                      }
+                      return s
                   }
                   fun voiceRun(extra: String) {
                       saveAll()
                       if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                           startForegroundService(Intent(this, AssistantService::class.java).putExtra(extra, true))
-                      } else {
-                          Toast.makeText(this, "Grant permissions first", Toast.LENGTH_SHORT).show()
-                      }
+                      } else Toast.makeText(this, "Grant permissions first (Setup, step 1)", Toast.LENGTH_SHORT).show()
+                  }
+                  fun two(a: View, b: View, host: LinearLayout) {
+                      val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                      r.addView(a, lp(0, wt = 1f, r = 5)); r.addView(b, lp(0, wt = 1f, l = 5))
+                      host.addView(r, lp(t = 8))
                   }
 
-                  col.addView(tv("Pickup", 30f))
-                  col.addView(tv("Your voice-controlled call assistant. Do these steps once.\n", 15f))
-                  col.addView(sw("Pickup is ON", "enabled", true))
-                  col.addView(btn("1. Grant permissions") {
-                      requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
-                          Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.POST_NOTIFICATIONS,
-                          Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE), 1)
-                  })
-                  col.addView(btn("2. Set as call screening app") {
-                      startActivityForResult(getSystemService(RoleManager::class.java)
-                          .createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING), 2)
-                  })
-                  col.addView(btn("3. Battery: set Pickup to Unrestricted") {
-                      try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
-                      catch (e: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-                  })
-                  col.addView(btn("5. Allow display over other apps (needed for voice during calls)") {
-                      startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                  })
-                  col.addView(btn("4. App settings (Realme: allow auto-launch)") {
-                      startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-                  })
+                  // ---------- header ----------
+                  val header = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL; background = shape(cPrimary, 20)
+                      setPadding(dp(20), dp(18), dp(20), dp(16))
+                  }
+                  header.addView(tv("Pickup", 28f, Color.WHITE, true))
+                  header.addView(tv("Your voice-controlled call assistant", 13f, Color.parseColor("#B2DFDB")))
+                  readyPill = tv("", 12f, Color.WHITE, true).apply { setPadding(dp(10), dp(4), dp(10), dp(4)) }
+                  header.addView(readyPill, lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, t = 10))
+                  val master = sw("Pickup is ON", "enabled", true, "Turn off to let every call ring normally")
+                  ((master as LinearLayout).getChildAt(0) as LinearLayout).let {
+                      (it.getChildAt(0) as TextView).setTextColor(Color.WHITE); (it.getChildAt(1) as TextView).setTextColor(Color.parseColor("#B2DFDB"))
+                  }
+                  header.addView(master, lp(t = 6))
+                  col.addView(header, lp(t = 8))
 
-                  col.addView(tv("\nStatus", 20f))
-                  statusView = tv("", 14f)
-                  col.addView(statusView)
-                  col.addView(btn("Test voice assistant") { voiceRun("test") })
-                  col.addView(btn("Refresh status & activity") {
-                      logView.text = Store.logText(this).ifBlank { "Nothing yet." }
-                      statusView.text = status()
-                  })
-                  col.addView(tv("After reinstalling, permissions and the screening role reset: redo steps 1 and 2. If Send SMS stays \u2717, open App settings, tap the three dots, choose Allow restricted settings, then grant again.", 13f))
-                  val testNum = field("Test SMS number (your other phone)", "test_number")
-                  col.addView(testNum)
-                  col.addView(btn("Send test SMS") {
+                  // ---------- setup ----------
+                  val setup = card("Setup", "Do these once. After reinstalling, redo steps 1 and 2.")
+                  space(setup, 6)
+                  val steps = listOf<Pair<String, () -> Unit>>(
+                      "1. Grant permissions" to {
+                          requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
+                              Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.POST_NOTIFICATIONS,
+                              Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE), 1)
+                      },
+                      "2. Set as call screening app" to {
+                          startActivityForResult(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING), 2)
+                      },
+                      "3. Battery: set Pickup to Unrestricted" to {
+                          try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+                          catch (e: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                      },
+                      "4. Allow display over other apps" to {
+                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      },
+                      "5. App settings (allow auto-launch)" to {
+                          startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                      })
+                  steps.forEach { (t, a) -> setup.addView(btn(t, false, a), lp(t = 6)) }
+                  setup.addView(tv("If Send SMS stays red: open App settings, tap the three dots, choose Allow restricted settings, then grant again.", 12f, cMuted), lp(t = 10))
+
+                  // ---------- status ----------
+                  val st = card("Status")
+                  statusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  st.addView(statusBox, lp(t = 6))
+                  two(btn("Test voice", true) { voiceRun("test") },
+                      btn("Refresh") { onResume() }, st)
+                  val testNum = field("Test SMS number (your other phone)", "test_number", false).apply { inputType = InputType.TYPE_CLASS_PHONE }
+                  st.addView(testNum, lp(t = 12))
+                  two(btn("Send test SMS") {
                       saveAll()
                       val tn = testNum.text.toString().trim()
                       if (tn.isEmpty()) Toast.makeText(this, "Enter a number first", Toast.LENGTH_SHORT).show()
                       else { Actions.sms(this, tn, "Pickup test message"); Toast.makeText(this, "Sending... tap Refresh in a few seconds", Toast.LENGTH_LONG).show() }
-                  })
-                  col.addView(btn("Test notification") { Notifier.ask(this, "9999999999") })
+                  }, btn("Test notification") { Notifier.ask(this, "9999999999") }, st)
 
-                  col.addView(tv("\nVIP contacts", 20f))
+                  // ---------- call rules ----------
+                  val rules = card("Call rules")
                   vipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  col.addView(vipBox)
-                  col.addView(btn("Add VIP contact") {
+                  rules.addView(tv("VIP contacts", 14f, cPrimaryDark, true), lp(t = 8))
+                  rules.addView(vipBox)
+                  rules.addView(btn("+ Add VIP contact") {
                       startActivityForResult(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI), 3)
-                  })
-                  col.addView(sw("VIP calls ring normally (skip voice assistant)", "vipring", true))
-                  col.addView(sw("Ring through if someone calls twice within 3 minutes", "repeat", true))
-                  col.addView(sw("Auto-decline callers not in my contacts", "blockunknown", false))
-                  col.addView(sw("Never text numbers that are not saved contacts", "notextunknown", false))
-                  col.addView(sw("Auto loudspeaker when I answer (not with headsets)", "speaker", true))
-                  col.addView(sw("Reply from the SIM that got the call (off = phone's default SMS SIM)", "simreply2", false))
+                  }, lp(t = 6))
+                  space(rules, 6)
+                  rules.addView(sw("VIP calls ring normally", "vipring", true, "Skips the voice assistant"))
+                  rules.addView(sw("Repeat callers ring through", "repeat", true, "Same person calls twice within 3 minutes"))
+                  rules.addView(sw("Auto-decline unknown callers", "blockunknown", false, "Numbers not in your contacts"))
+                  rules.addView(sw("Never text unknown numbers", "notextunknown", false, "Only reply to saved contacts"))
+                  rules.addView(sw("Auto loudspeaker on answer", "speaker", true, "Skipped when a headset is connected"))
+                  rules.addView(sw("Reply from the SIM that got the call", "simreply2", false, "Off = phone's default SMS SIM"))
 
-                  col.addView(tv("\nBusy mode (handle every call for a while)", 20f))
-                  val busyInfo = tv("", 14f)
-                  fun busyText(): String {
-                      val u = sp.getLong("busy_until", 0L)
-                      return if (u > System.currentTimeMillis()) "Busy until " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date(u)) else "Busy mode is off"
-                  }
-                  busyInfo.text = busyText()
+                  // ---------- busy ----------
+                  val busy = card("Busy mode", "Handle every call for a while")
+                  val busyInfo = tv("", 14f, cMuted)
+                  busy.addView(busyInfo, lp(t = 8))
                   val busyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                  for (h in listOf(1, 2, 4)) {
-                      busyRow.addView(btn("${h}h") { sp.edit().putLong("busy_until", System.currentTimeMillis() + h * 3_600_000L).apply(); busyInfo.text = busyText() },
-                          LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                  val busyBtns = mutableListOf<Pair<Button, Int>>()
+                  fun busyActive() = sp.getLong("busy_until", 0L) > System.currentTimeMillis()
+                  busyRefresh = {
+                      val u = sp.getLong("busy_until", 0L)
+                      val chosen = if (busyActive()) sp.getInt("busy_h", 0) else 0
+                      busyInfo.text = if (busyActive()) "Busy until " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date(u)) else "Busy mode is off"
+                      busyInfo.setTextColor(if (busyActive()) cPrimaryDark else cMuted)
+                      busyBtns.forEach { (bt, h) ->
+                          val sel = h == chosen
+                          bt.background = if (sel) shape(cPrimary, 12) else shape(cCard, 12, 1, cPrimary)
+                          bt.setTextColor(if (sel) Color.WHITE else cPrimary)
+                      }
                   }
-                  busyRow.addView(btn("Off") { sp.edit().putLong("busy_until", 0L).apply(); busyInfo.text = busyText() },
-                      LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                  col.addView(busyInfo); col.addView(busyRow)
-                  col.addView(field("Busy message (empty = default)", "busy_msg"))
+                  for (h in listOf(1, 2, 4, 0)) {
+                      val bt = btn(if (h == 0) "Off" else "${h}h") {
+                          sp.edit().putLong("busy_until", if (h == 0) 0L else System.currentTimeMillis() + h * 3_600_000L).putInt("busy_h", h).apply(); busyRefresh()
+                      }
+                      busyBtns.add(bt to h)
+                      busyRow.addView(bt, lp(0, wt = 1f, l = 3, r = 3))
+                  }
+                  busy.addView(busyRow, lp(t = 8))
+                  busy.addView(field("Busy message (empty = default)", "busy_msg"), lp(t = 10))
 
-                  col.addView(tv("\nWeekly schedules (choose days + hours; VIPs and repeat callers still ring)", 20f))
-                  schedule(1, "Schedule 1: Sleeping", "Message (empty = default sleeping text)")
-                  schedule(2, "Schedule 2: Shift A", "Message (empty = default working text)")
-                  schedule(3, "Schedule 3: Shift B", "Message (empty = default working text)")
-                  schedule(4, "Schedule 4: Shift C (overnight)", "Message (empty = default working text)")
-                  schedule(5, "Schedule 5: Custom", "Message (empty = default working text)")
+                  // ---------- schedules ----------
+                  val sch = card("Weekly schedules", "VIPs and repeat callers still ring through")
+                  space(sch, 8)
+                  schedule(sch, 1, "Sleeping", "Message (empty = default sleeping text)")
+                  schedule(sch, 2, "Shift A", "Message (empty = default working text)")
+                  schedule(sch, 3, "Shift B", "Message (empty = default working text)")
+                  schedule(sch, 4, "Shift C (overnight)", "Message (empty = default working text)")
+                  schedule(sch, 5, "Custom", "Message (empty = default working text)")
 
-                  col.addView(tv("\nLanguage", 20f))
+                  // ---------- language & voice ----------
+                  val vc = card("Language and voice")
                   val langs = listOf("" to "Phone default", "en-IN" to "English (India)", "en-US" to "English (US)",
                       "hi-IN" to "Hindi", "te-IN" to "Telugu", "kn-IN" to "Kannada", "ta-IN" to "Tamil")
-                  val spin = Spinner(this)
-                  spin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs.map { it.second })
-                  spin.setSelection(langs.indexOfFirst { it.first == sp.getString("lang", "") }.coerceAtLeast(0))
-                  spin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                      override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                          sp.edit().putString("lang", langs[pos].first).apply()
-                          refreshVoices()
-                      }
-                      override fun onNothingSelected(p: AdapterView<*>?) {}
-                  }
-                  col.addView(spin)
-
-                  col.addView(tv("\nVoice", 20f))
+                  vc.addView(tv("Language", 13f, cMuted), lp(t = 10))
+                  vc.addView(spinner(langs.map { it.second }, langs.indexOfFirst { it.first == sp.getString("lang", "") }.coerceAtLeast(0)) {
+                      sp.edit().putString("lang", langs[it].first).apply(); refreshVoices()
+                  }, lp(t = 4))
                   val provs = listOf("builtin" to "Built-in voice (free, offline)", "sarvam" to "Sarvam AI (natural, Indian languages, online)",
                       "eleven" to "ElevenLabs (natural, online: English, Hindi, Tamil)")
-                  val pSpin = Spinner(this)
-                  pSpin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, provs.map { it.second })
-                  pSpin.setSelection(provs.indexOfFirst { it.first == sp.getString("tts_provider", "builtin") }.coerceAtLeast(0))
-                  pSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                      override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                          sp.edit().putString("tts_provider", provs[pos].first).apply()
-                      }
-                      override fun onNothingSelected(p: AdapterView<*>?) {}
+                  val sarvamBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  val elevenBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  sarvamBox.addView(secret("Sarvam API key", "sarvam_key"), lp(t = 8))
+                  sarvamBox.addView(field("Sarvam speaker (default: shubh)", "sarvam_speaker", false), lp(t = 8))
+                  elevenBox.addView(secret("ElevenLabs API key", "eleven_key"), lp(t = 8))
+                  elevenBox.addView(field("ElevenLabs voice ID (default: Rachel)", "eleven_voice", false), lp(t = 8))
+                  fun showProv(p: String) {
+                      sarvamBox.visibility = if (p == "sarvam") View.VISIBLE else View.GONE
+                      elevenBox.visibility = if (p == "eleven") View.VISIBLE else View.GONE
                   }
-                  col.addView(pSpin)
-                  col.addView(tv("Cloud voices need internet during the call and fall back to the built-in voice if anything fails.", 13f))
-                  col.addView(secret("Sarvam API key", "sarvam_key"))
-                  col.addView(field("Sarvam speaker (default: shubh)", "sarvam_speaker"))
-                  col.addView(secret("ElevenLabs API key", "eleven_key"))
-                  col.addView(field("ElevenLabs voice ID (default: Rachel)", "eleven_voice"))
+                  vc.addView(tv("Voice engine", 13f, cMuted), lp(t = 12))
+                  vc.addView(spinner(provs.map { it.second }, provs.indexOfFirst { it.first == sp.getString("tts_provider", "builtin") }.coerceAtLeast(0)) {
+                      sp.edit().putString("tts_provider", provs[it].first).apply(); showProv(provs[it].first)
+                  }, lp(t = 4))
+                  vc.addView(tv("Cloud voices need internet during the call and fall back to the built-in voice if anything fails.", 12f, cMuted), lp(t = 6))
+                  vc.addView(sarvamBox); vc.addView(elevenBox)
+                  showProv(sp.getString("tts_provider", "builtin") ?: "builtin")
 
-                  col.addView(tv("\nBuilt-in voice", 16f))
-                  col.addView(voiceBox)
-                  slider("Speed %", "rate", 50, 150, 100)
-                  slider("Pitch %", "pitch", 50, 150, 100)
-                  slider("Pause between phrases", "pause", 0, 100, 50)
-                  col.addView(btn("Install voice data (Telugu, Kannada, Tamil...)") {
+                  vc.addView(tv("Built-in voice", 14f, cPrimaryDark, true), lp(t = 16))
+                  vc.addView(voiceBox, lp(t = 4))
+                  slider(vc, "Speed", "rate", 50, 150, 100, "%")
+                  slider(vc, "Pitch", "pitch", 50, 150, 100, "%")
+                  slider(vc, "Pause between phrases", "pause", 0, 100, 50, "")
+                  space(vc, 6)
+                  two(btn("Install voice data") {
                       try { startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }
                       catch (e: Exception) { Toast.makeText(this, "Open Settings > Text-to-speech", Toast.LENGTH_LONG).show() }
-                  })
-                  col.addView(btn("Text-to-speech settings") {
+                  }, btn("TTS settings") {
                       try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
                       catch (e: Exception) { Toast.makeText(this, "Open Settings > Text-to-speech", Toast.LENGTH_LONG).show() }
-                  })
-                  col.addView(btn("Preview voice") { voiceRun("preview") })
+                  }, vc)
+                  vc.addView(btn("Preview voice", true) { voiceRun("preview") }, lp(t = 8))
 
-                  col.addView(tv("\nYour text replies (leave empty for defaults)", 20f))
-                  col.addView(field("I'll call later", "msg_later"))
-                  col.addView(field("In a meeting", "msg_meeting"))
-                  col.addView(field("Driving", "msg_driving"))
+                  // ---------- replies ----------
+                  val rp = card("Your text replies", "Leave empty to use the defaults")
+                  rp.addView(field("I'll call later", "msg_later"), lp(t = 10))
+                  rp.addView(field("In a meeting", "msg_meeting"), lp(t = 8))
+                  rp.addView(field("Driving", "msg_driving"), lp(t = 8))
+                  rp.addView(tv("You can say: yes, no, I'll call later, call back in 30 minutes, in a meeting, I'm driving, ask who it is, or tell him I'll be there in 10 minutes.", 12f, cMuted), lp(t = 10))
 
-                  col.addView(tv("\nOptional: AI mode (understands any phrasing and writes your texts)", 15f))
-                  val name = field("Your name", "name")
-                  val key = secret("Anthropic API key (sk-ant-...)", "key")
-                  col.addView(name); col.addView(key)
-                  col.addView(btn("Save") {
-                      saveAll()
-                      Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
-                  })
+                  // ---------- AI ----------
+                  val ai = card("AI mode (optional)", "Understands any phrasing and writes your texts")
+                  ai.addView(field("Your name", "name", false), lp(t = 10))
+                  ai.addView(secret("Anthropic API key (sk-ant-...)", "key"), lp(t = 8))
+                  ai.addView(btn("Save", true) { saveAll(); Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show() }, lp(t = 10))
 
-                  col.addView(tv("\nRecent activity", 20f))
-                  logView = tv("", 14f)
-                  col.addView(logView)
+                  // ---------- activity ----------
+                  val act = card("Recent activity")
+                  logView = tv("", 12f, cText).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
+                  act.addView(logView, lp(t = 8))
+                  act.addView(btn("Clear activity") { sp.edit().remove("log").apply(); onResume() }, lp(t = 8))
 
-                  col.addView(tv("\nVoice replies: \"yes\", \"no\", \"I'll call later\", \"call back in 30 minutes\", \"in a meeting\", \"I'm driving\", \"ask who it is\", or \"tell him I'll be there in 10 minutes\".", 14f))
-                  setContentView(ScrollView(this).apply { addView(col) })
+                  val scroll = ScrollView(this).apply { setBackgroundColor(cBg); isFillViewport = true; clipToPadding = false; addView(col) }
+                  setContentView(scroll)
                   refreshVips()
                   tts = TextToSpeech(this) { s -> if (s == TextToSpeech.SUCCESS) refreshVoices() }
               }
@@ -995,7 +1157,14 @@ jobs:
               override fun onResume() {
                   super.onResume()
                   logView.text = Store.logText(this).ifBlank { "Nothing yet." }
-                  statusView.text = status()
+                  refreshStatus(); busyRefresh()
+              }
+
+              override fun onPause() {
+                  val ed = Store.sp(this).edit()
+                  for ((k, e) in fields) ed.putString(k, e.text.toString().trim())
+                  ed.apply()
+                  super.onPause()
               }
 
               override fun onDestroy() {
@@ -1015,7 +1184,7 @@ jobs:
                   voiceBox.removeAllViews()
                   if (list.isEmpty()) {
                       voiceBox.addView(TextView(this).apply {
-                          text = "No voices installed for this language. Tap \"Install voice data\" below."; textSize = 14f
+                          text = "No voices installed for this language. Tap \"Install voice data\" below."; textSize = 13f; setTextColor(cMuted)
                       })
                       return
                   }
@@ -1024,6 +1193,8 @@ jobs:
                   }
                   val s = Spinner(this)
                   s.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
+                  s.background = shape(Color.parseColor("#F8FAFA"), 10, 1)
+                  s.setPadding(dp(8), dp(6), dp(8), dp(6))
                   val cur = sp.getString("voice", "") ?: ""
                   s.setSelection(list.indexOfFirst { it.name == cur } + 1)
                   s.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -1035,39 +1206,52 @@ jobs:
                   voiceBox.addView(s)
               }
 
-              private fun status(): String {
-                  fun ok(v: Boolean, t: String) = (if (v) "\u2713 " else "\u2717 ") + t
+              private fun refreshStatus() {
                   fun perm(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
                   val voice = Store.sp(this).getString("voice_last", "") ?: ""
-                  val voiceLine = when {
-                      voice == "ok" -> "\u2713 Last real call: voice assistant started"
-                      voice.isBlank() -> "\u2022 No real call yet (voice not verified)"
-                      else -> "\u2717 Last real call: voice $voice. Use the notification buttons."
+                  val items = listOf(
+                      Triple(perm(Manifest.permission.RECORD_AUDIO), "Microphone", true),
+                      Triple(perm(Manifest.permission.SEND_SMS), "Send SMS", true),
+                      Triple(perm(Manifest.permission.READ_CONTACTS), "Contacts", true),
+                      Triple(perm(Manifest.permission.ANSWER_PHONE_CALLS), "Answer calls", true),
+                      Triple(perm(Manifest.permission.READ_PHONE_STATE), "Phone state (SIM detection)", true),
+                      Triple(perm(Manifest.permission.POST_NOTIFICATIONS), "Notifications", true),
+                      Triple(getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING), "Call screening app", true),
+                      Triple(getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName), "Battery unrestricted", true),
+                      Triple(Settings.canDrawOverlays(this), "Display over other apps", true))
+                  statusBox.removeAllViews()
+                  for ((ok, label, _) in items) {
+                      val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                      r.addView(TextView(this).apply {
+                          text = if (ok) "\u2713" else "\u2717"; setTextColor(Color.WHITE); textSize = 11f; gravity = Gravity.CENTER
+                          background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (ok) cOk else cBad) }
+                      }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { setMargins(0, dp(4), dp(10), dp(4)) })
+                      r.addView(TextView(this).apply { text = label; textSize = 14f; setTextColor(if (ok) cText else cBad) })
+                      statusBox.addView(r)
                   }
-                  return listOf(
-                      ok(perm(Manifest.permission.RECORD_AUDIO), "Microphone"),
-                      ok(perm(Manifest.permission.SEND_SMS), "Send SMS"),
-                      ok(perm(Manifest.permission.READ_CONTACTS), "Contacts"),
-                      ok(perm(Manifest.permission.ANSWER_PHONE_CALLS), "Answer calls"),
-                      ok(perm(Manifest.permission.READ_PHONE_STATE), "Phone state (SIM detection)"),
-                      ok(perm(Manifest.permission.POST_NOTIFICATIONS), "Notifications"),
-                      ok(getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING), "Call screening app"),
-                      ok(getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName), "Battery unrestricted"),
-                      ok(Settings.canDrawOverlays(this), "Display over other apps"),
-                      voiceLine
-                  ).joinToString("\n")
+                  val vTxt = when {
+                      voice == "ok" -> "Last real call: voice assistant started"
+                      voice.isBlank() -> "No real call yet (voice not verified)"
+                      else -> "Last real call: voice $voice. Use the notification buttons."
+                  }
+                  statusBox.addView(TextView(this).apply {
+                      text = vTxt; textSize = 12f; setTextColor(if (voice.isNotBlank() && voice != "ok") cBad else cMuted); setPadding(0, dp(6), 0, 0)
+                  })
+                  val good = items.count { it.first }
+                  readyPill.text = if (good == items.size) "\u2713 All set" else "$good of ${items.size} ready - finish Setup"
+                  readyPill.background = shape(if (good == items.size) Color.parseColor("#2E7D32") else Color.parseColor("#E65100"), 20)
               }
 
               private fun refreshVips() {
                   vipBox.removeAllViews()
                   val l = Store.vips(this)
-                  if (l.isEmpty()) vipBox.addView(TextView(this).apply { text = "No VIPs yet."; textSize = 14f })
+                  if (l.isEmpty()) vipBox.addView(TextView(this).apply { text = "No VIPs yet."; textSize = 13f; setTextColor(cMuted) })
                   l.forEach { (k, n) ->
                       val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                      row.addView(TextView(this).apply { text = n.ifBlank { k }; textSize = 16f },
+                      row.addView(TextView(this).apply { text = n.ifBlank { k }; textSize = 15f; setTextColor(cText) },
                           LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                      row.addView(Button(this).apply {
-                          text = "Remove"
+                      row.addView(TextView(this).apply {
+                          text = "Remove"; textSize = 13f; setTextColor(cBad); setPadding(dp(12), dp(12), dp(4), dp(12))
                           setOnClickListener { Store.removeVip(this@MainActivity, k); refreshVips() }
                       })
                       vipBox.addView(row)
@@ -1081,9 +1265,7 @@ jobs:
                       try {
                           contentResolver.query(uri, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER,
                               ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME), null, null, null)?.use {
-                              if (it.moveToFirst()) {
-                                  Store.addVip(this, it.getString(0) ?: "", it.getString(1) ?: "")
-                              }
+                              if (it.moveToFirst()) Store.addVip(this, it.getString(0) ?: "", it.getString(1) ?: "")
                           }
                       } catch (e: Exception) {
                           Toast.makeText(this, "Couldn't read that contact", Toast.LENGTH_SHORT).show()
