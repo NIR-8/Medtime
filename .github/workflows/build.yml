@@ -27,7 +27,7 @@ jobs:
               namespace = "com.pickup.app"
               signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
               compileSdk = 36
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 14; versionName = "1.4.4" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 15; versionName = "1.5.0" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -53,8 +53,9 @@ jobs:
               <queries>
                   <intent><action android:name="android.speech.RecognitionService"/></intent>
                   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+                  <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
               </queries>
-              <application android:label="Pickup" android:icon="@android:drawable/sym_action_call" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <application android:allowBackup="false" android:label="Pickup" android:icon="@android:drawable/sym_action_call" android:theme="@android:style/Theme.Material.Light.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
@@ -67,6 +68,17 @@ jobs:
                   </service>
                   <service android:name=".AssistantService" android:exported="false" android:foregroundServiceType="microphone"/>
                   <receiver android:name=".ActionReceiver" android:exported="false"/>
+                  <service android:name=".NotifAnnouncer" android:exported="true"
+                      android:label="Pickup notification announcer"
+                      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+                      <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+                  </service>
+                  <receiver android:name=".PickupWidget" android:exported="false">
+                      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/pickup_widget_info"/>
+                  </receiver>
+                  <activity android:name=".VoiceActivity" android:exported="false" android:excludeFromRecents="true"
+                      android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
               </application>
           </manifest>
           PICKUP_EOF
@@ -691,7 +703,9 @@ jobs:
                       respond(details, allow); return
                   }
                   if (Store.busyUntil(this) > System.currentTimeMillis()) {
-                      Actions.sms(this, number, Store.text(this, "busy_msg", Strings.working(this)))
+                      val vm = Store.sp(this).getInt("busy_voice_mins", 0)
+                      Store.noteBusyCaller(this, number)
+                      if (Store.shouldTextBusy(this, k)) Actions.sms(this, number, if (vm > 0) Strings.callAfter(this, Store.busyLeftMinutes(this)) else Store.text(this, "busy_msg", Strings.working(this)))
                       Store.log(this, "  -> busy mode: declined and texted")
                       respond(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).build())
                       return
@@ -772,6 +786,7 @@ jobs:
               private lateinit var statusBox: LinearLayout
               private lateinit var readyPill: TextView
               private lateinit var busyRefresh: () -> Unit
+              private var annRefresh: () -> Unit = {}
               private val fields = mutableListOf<Pair<String, EditText>>()
               private var tts: TextToSpeech? = null
 
@@ -1096,7 +1111,7 @@ jobs:
                   }
                   for (h in listOf(1, 2, 4, 0)) {
                       val bt = btn(if (h == 0) "Off" else "${h}h") {
-                          sp.edit().putLong("busy_until", if (h == 0) 0L else System.currentTimeMillis() + h * 3_600_000L).putInt("busy_h", h).apply(); busyRefresh()
+                          sp.edit().putLong("busy_until", if (h == 0) 0L else System.currentTimeMillis() + h * 3_600_000L).putInt("busy_h", h).putInt("busy_voice_mins", 0).apply(); if (h == 0) Notifier.summary(this); busyRefresh(); PickupWidget.refresh(this)
                       }
                       busyBtns.add(bt to h)
                       busyRow.addView(bt, lp(0, wt = 1f, l = 3, r = 3))
@@ -1104,6 +1119,26 @@ jobs:
                   busy.addView(busyRow, lp(t = 8))
                   busy.addView(field("Busy message (empty = default)", "busy_msg"), lp(t = 10))
 
+                  // ---------- voice command widget ----------
+                  val vw = card("Voice command widget", "Add the Pickup widget to your home screen (long-press > Widgets > Pickup), tap its mic and say \"I'm going for a bath, handle calls for half an hour\"")
+                  space(vw, 8)
+                  vw.addView(btn("Try the mic now", true) { startActivity(Intent(this, VoiceActivity::class.java)) })
+                  vw.addView(tv("Callers get a polite text to call back after the time left (once per caller). VIPs and repeat callers still ring through. Say \"I'm back\" to stop early; you get a list of who called.", 12f, cMuted), lp(t = 8))
+
+                  // ---------- announce notifications ----------
+                  val ann = card("Announce notifications", "Says only \"Notification from WhatsApp\" - never the message")
+                  ann.addView(sw("Announce notifications", "announce", false, "Skipped during calls, silent mode, Do Not Disturb and the Sleeping schedule") { on ->
+                      if (on && !NotifAnnouncer.hasAccess(this)) startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                  })
+                  val annInfo = tv("", 13f, cMuted)
+                  ann.addView(annInfo, lp(t = 4))
+                  annRefresh = {
+                      val ok = NotifAnnouncer.hasAccess(this)
+                      annInfo.text = (if (ok) "Notification access: allowed" else "Notification access: NOT allowed - tap the button below") + "\nApps selected: " + Store.announceApps(this).size
+                      annInfo.setTextColor(if (ok) cMuted else cBad)
+                  }
+                  ann.addView(btn("Choose apps") { pickApps { annRefresh() } }, lp(t = 8))
+                  ann.addView(btn("Allow notification access") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, lp(t = 8))
                   // ---------- schedules ----------
                   val sch = card("Weekly schedules", "VIPs and repeat callers still ring through")
                   space(sch, 8)
@@ -1196,7 +1231,7 @@ jobs:
                   super.onResume()
                   try {
                       logView.text = Store.logText(this).ifBlank { "Nothing yet." }
-                      refreshStatus(); busyRefresh()
+                      refreshStatus(); busyRefresh(); annRefresh(); PickupWidget.refresh(this)
                   } catch (e: Throwable) { }
               }
 
@@ -1212,6 +1247,20 @@ jobs:
                   super.onDestroy()
               }
 
+              /** Lets you tick which apps get announced. */
+              private fun pickApps(done: () -> Unit) {
+                  val pm = packageManager
+                  val sel = Store.announceApps(this).toMutableSet()
+                  val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                      .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                      .filter { it.first != packageName }.distinctBy { it.first }
+                      .sortedWith(compareBy({ it.first !in sel }, { it.second.lowercase() }))
+                  val checked = BooleanArray(apps.size) { apps[it].first in sel }
+                  android.app.AlertDialog.Builder(this).setTitle("Announce these apps")
+                      .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), checked) { _, w, on -> if (on) sel.add(apps[w].first) else sel.remove(apps[w].first) }
+                      .setPositiveButton("Save") { _, _ -> Store.sp(this).edit().putStringSet("announce_apps", sel).apply(); done() }
+                      .setNegativeButton("Cancel", null).show()
+              }
               private fun refreshVoices() {
                   val t = tts ?: return
                   val sp = Store.sp(this)
@@ -1351,6 +1400,19 @@ jobs:
               fun channel(c: Context) = c.getSystemService(NotificationManager::class.java)
                   .createNotificationChannel(NotificationChannel(CH, "Call assistant", NotificationManager.IMPORTANCE_HIGH))
 
+              /** When busy mode ends: one notification listing everyone who called meanwhile. */
+              fun summary(c: Context) {
+                  try {
+                      val l = Store.takeBusyCallers(c)
+                      if (l.isEmpty()) return
+                      channel(c)
+                      val names = l.take(6).joinToString(", ") { name(c, it) } + if (l.size > 6) " +${l.size - 6} more" else ""
+                      val n = NotificationCompat.Builder(c, CH).setSmallIcon(android.R.drawable.sym_action_call)
+                          .setContentTitle("Missed while busy (${l.size})").setContentText(names)
+                          .setStyle(NotificationCompat.BigTextStyle().bigText(names)).setAutoCancel(true).build()
+                      c.getSystemService(NotificationManager::class.java).notify(4343, n)
+                  } catch (e: Exception) { }
+              }
               fun ask(c: Context, number: String) {
                   val nm = c.getSystemService(NotificationManager::class.java)
                   channel(c)
@@ -1459,10 +1521,50 @@ jobs:
                   return null
               }
 
+              fun announceApps(c: Context): Set<String> =
+                  HashSet(sp(c).getStringSet("announce_apps", setOf("com.whatsapp", "com.whatsapp.w4b")) ?: emptySet<String>())
+
+              /** Voice / widget busy mode: handle every call for m minutes and text callers to call back after the time that is left. */
+              fun startBusy(c: Context, m: Int) {
+                  sp(c).edit().putLong("busy_until", System.currentTimeMillis() + m * 60_000L).putInt("busy_h", -1).putInt("busy_voice_mins", m)
+                      .remove("busy_callers").remove("busy_texted").apply()
+                  log(c, "Handling calls for ${Actions.human(m)}")
+              }
+
+              fun stopBusy(c: Context) {
+                  sp(c).edit().putLong("busy_until", 0L).putInt("busy_h", 0).putInt("busy_voice_mins", 0).apply()
+                  log(c, "Busy mode ended")
+                  Notifier.summary(c)
+              }
+
+              /** Minutes left in busy mode, rounded up to a multiple of 5, for the "please call me after ..." text. */
+              fun busyLeftMinutes(c: Context): Int {
+                  val left = (busyUntil(c) - System.currentTimeMillis()) / 60_000.0
+                  return (Math.ceil(left / 5.0) * 5).toInt().coerceAtLeast(5)
+              }
+
+              /** Who called while busy (shown as one summary when busy mode ends). */
+              fun noteBusyCaller(c: Context, number: String) {
+                  val l = busyCallers(c)
+                  if (number !in l) sp(c).edit().putString("busy_callers", (l + number).joinToString("\n")).apply()
+              }
+              fun busyCallers(c: Context): List<String> = (sp(c).getString("busy_callers", "") ?: "").split("\n").filter { it.isNotBlank() }
+              fun takeBusyCallers(c: Context): List<String> { val l = busyCallers(c); sp(c).edit().remove("busy_callers").apply(); return l }
+
+              /** One polite text per caller per 10 minutes while busy (no spamming someone who keeps calling). */
+              fun shouldTextBusy(c: Context, k: String): Boolean {
+                  if (k.isEmpty()) return true
+                  val now = System.currentTimeMillis()
+                  val e = (sp(c).getString("busy_texted", "") ?: "").split(",").filter { it.contains(":") }
+                      .map { it.substringBefore(":") to (it.substringAfter(":").toLongOrNull() ?: 0L) }.filter { now - it.second < 600_000L }
+                  if (e.any { it.first == k }) return false
+                  sp(c).edit().putString("busy_texted", (e + (k to now)).takeLast(20).joinToString(",") { "${it.first}:${it.second}" }).apply()
+                  return true
+              }
               fun log(c: Context, line: String) {
                   val t = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date())
                   val old = (sp(c).getString("log", "") ?: "").split("\n").filter { it.isNotBlank() }
-                  sp(c).edit().putString("log", (listOf("$t - $line") + old).take(15).joinToString("\n")).apply()
+                  sp(c).edit().putString("log", (listOf("$t - $line") + old).take(40).joinToString("\n")).apply()
               }
 
               fun logText(c: Context): String = sp(c).getString("log", "") ?: ""
@@ -1519,6 +1621,36 @@ jobs:
                   "Okay, I texted $who.", "ठीक है, $who को मैसेज भेज दिया।", "సరే, $who కి మెసేజ్ పంపాను.",
                   "ಸರಿ, $who ಅವರಿಗೆ ಸಂದೇಶ ಕಳುಹಿಸಿದೆ.", "சரி, $who க்கு செய்தி அனுப்பினேன்.")
 
+              // Announcements and voice-command replies
+              fun notif(lang: String, app: String) = pick(lang,
+                  "Notification from $app",
+                  "$app से नोटिफिकेशन",
+                  "$app నుండి నోటిఫికేషన్",
+                  "$app ಇಂದ ಅಧಿಸೂಚನೆ",
+                  "$app இலிருந்து அறிவிப்பு")
+              fun busyOn(lang: String, m: Int) = pick(lang,
+                  "Okay, I'll handle your calls for ${span(lang, m)}.",
+                  "ठीक है, मैं ${span(lang, m)} तक आपकी कॉल संभालूँगा।",
+                  "సరే, ${span(lang, m)} పాటు మీ కాల్స్ నేను చూసుకుంటాను.",
+                  "ಸರಿ, ${span(lang, m)} ಕಾಲ ನಿಮ್ಮ ಕರೆಗಳನ್ನು ನಾನು ನೋಡಿಕೊಳ್ಳುತ್ತೇನೆ.",
+                  "சரி, ${span(lang, m)} உங்கள் அழைப்புகளை நான் பார்த்துக்கொள்கிறேன்.")
+              fun busyOff(lang: String) = pick(lang,
+                  "Okay, back to normal.", "ठीक है, सब सामान्य।", "సరే, మళ్లీ మామూలుగా.", "ಸರಿ, ಮತ್ತೆ ಸಾಮಾನ್ಯ.", "சரி, மீண்டும் இயல்பு நிலை.")
+              fun voiceMiss(lang: String) = pick(lang,
+                  "Sorry, I didn't catch that.", "माफ़ कीजिए, समझ नहीं आया।", "క్షమించండి, అర్థం కాలేదు.", "ಕ್ಷಮಿಸಿ, ಅರ್ಥವಾಗಲಿಲ್ಲ.", "மன்னிக்கவும், புரியவில்லை.")
+
+              /** Polite text for callers while busy mode is on. m = minutes left, so it stays true if they call late. */
+              fun callAfter(c: Context, m: Int): String {
+                  val l = cur(c)
+                  val t = if (l in setOf("hi-IN", "te-IN", "kn-IN", "ta-IN")) span(l, m)
+                      else when (m) { 30 -> "half an hour"; 60 -> "an hour"; else -> Actions.human(m) }
+                  return pick(l,
+                      "Sorry, I can't take your call right now. Please call me after $t.",
+                      "माफ़ कीजिए, मैं अभी आपकी कॉल नहीं ले सकता। कृपया $t बाद कॉल करें।",
+                      "క్షమించండి, ఇప్పుడు మీ కాల్ తీసుకోలేను. దయచేసి $t తర్వాత కాల్ చేయండి.",
+                      "ಕ್ಷಮಿಸಿ, ಈಗ ನಿಮ್ಮ ಕರೆ ಸ್ವೀಕರಿಸಲು ಆಗುವುದಿಲ್ಲ. ದಯವಿಟ್ಟು $t ನಂತರ ಕರೆ ಮಾಡಿ.",
+                      "மன்னிக்கவும், இப்போது உங்கள் அழைப்பை எடுக்க முடியாது. தயவுசெய்து $t கழித்து அழைக்கவும்.")
+              }
               // Default SMS texts (language chosen in settings)
               fun later(c: Context) = pick(cur(c),
                   "Hey, I can't talk right now. I'll call you later.",
@@ -1624,6 +1756,460 @@ jobs:
                   return null
               }
           }
+          PICKUP_EOF
+          mkdir -p app/src/main/res/layout app/src/main/res/drawable app/src/main/res/xml
+          cat > app/src/main/java/com/pickup/app/NotifAnnouncer.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.app.Notification
+          import android.app.NotificationManager
+          import android.content.Context
+          import android.media.AudioAttributes
+          import android.media.AudioManager
+          import android.os.SystemClock
+          import android.service.notification.NotificationListenerService
+          import android.service.notification.StatusBarNotification
+          import android.speech.tts.TextToSpeech
+          import android.telephony.TelephonyManager
+          import androidx.core.app.NotificationManagerCompat
+          import java.util.Locale
+
+          /** Says "Notification from WhatsApp" (app name only, never the message) for the apps you picked. */
+          class NotifAnnouncer : NotificationListenerService(), TextToSpeech.OnInitListener {
+              private var tts: TextToSpeech? = null
+              private var ready = false
+              private var eff = ""
+              private val last = HashMap<String, Long>()
+
+              companion object {
+                  fun hasAccess(c: Context): Boolean = NotificationManagerCompat.getEnabledListenerPackages(c).contains(c.packageName)
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  tts = TextToSpeech(this, this)
+              }
+
+              override fun onInit(status: Int) {
+                  if (status != TextToSpeech.SUCCESS) return
+                  tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                      .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                  ready = true
+              }
+
+              /** Same language / voice / speed as the call assistant. Re-applied before each announcement so setting changes take effect. */
+              private fun configure() {
+                  val t = tts ?: return
+                  val sp = Store.sp(this)
+                  val lang = sp.getString("lang", "") ?: ""
+                  eff = lang
+                  if (lang.isNotEmpty()) {
+                      val r = t.setLanguage(Locale.forLanguageTag(lang))
+                      if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) { t.setLanguage(Locale.US); eff = "" }
+                  }
+                  val want = if (lang.isEmpty()) Locale.getDefault().language else Locale.forLanguageTag(lang).language
+                  val vn = sp.getString("voice", "") ?: ""
+                  if (vn.isNotEmpty()) {
+                      val v = try { t.voices?.firstOrNull { it.name == vn && it.locale.language == want } } catch (e: Exception) { null }
+                      if (v != null) t.voice = v
+                  }
+                  t.setSpeechRate(sp.getInt("rate", 100) / 100f)
+                  t.setPitch(sp.getInt("pitch", 100) / 100f)
+              }
+
+              private fun label(pkg: String): String = try {
+                  packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+              } catch (e: Exception) { pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() } }
+
+              @Suppress("DEPRECATION")
+              override fun onNotificationPosted(sbn: StatusBarNotification?) {
+                  try {
+                      val s = sbn ?: return
+                      if (!ready || !Store.flag(this, "announce", false)) return
+                      val pkg = s.packageName
+                      if (pkg == packageName || pkg !in Store.announceApps(this)) return
+                      val n = s.notification
+                      if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0 || s.isOngoing) return
+                      val rank = Ranking()
+                      if (currentRanking.getRanking(s.key, rank) && rank.importance < NotificationManager.IMPORTANCE_DEFAULT) return
+                      if (Store.activeSchedule(this) == 1) return   // sleeping schedule
+                      if (currentInterruptionFilter > INTERRUPTION_FILTER_ALL) return   // Do Not Disturb
+                      if (getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL) return
+                      val inCall = try { getSystemService(TelephonyManager::class.java).callState != TelephonyManager.CALL_STATE_IDLE } catch (e: Exception) { false }
+                      if (inCall) return
+                      val now = SystemClock.elapsedRealtime()
+                      if (now - (last[pkg] ?: 0L) < 6000) return   // a burst of messages is announced once
+                      last[pkg] = now
+                      configure()
+                      tts?.speak(Strings.notif(eff, label(pkg)), TextToSpeech.QUEUE_ADD, null, "n")
+                  } catch (e: Exception) { }
+              }
+
+              override fun onDestroy() {
+                  try { tts?.shutdown() } catch (e: Exception) { }
+                  super.onDestroy()
+              }
+          }
+          PICKUP_EOF
+          cat > app/src/main/java/com/pickup/app/PickupWidget.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.app.AlarmManager
+          import android.app.PendingIntent
+          import android.appwidget.AppWidgetManager
+          import android.appwidget.AppWidgetProvider
+          import android.content.ComponentName
+          import android.content.Context
+          import android.content.Intent
+          import android.view.View
+          import android.widget.RemoteViews
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          /** Home-screen widget: mic button (voice command) + status + Stop. */
+          class PickupWidget : AppWidgetProvider() {
+              override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
+                  for (id in ids) m.updateAppWidget(id, build(c))
+                  scheduleExpiry(c)
+              }
+
+              override fun onReceive(c: Context, i: Intent) {
+                  super.onReceive(c, i)
+                  when (i.action) {
+                      ACTION_STOP -> { Store.stopBusy(c); refresh(c) }
+                      ACTION_QUICK -> { Store.startBusy(c, 30); refresh(c) }
+                      ACTION_REFRESH -> { if (Store.busyUntil(c) <= System.currentTimeMillis()) Notifier.summary(c); refresh(c) }
+                  }
+              }
+
+              companion object {
+                  const val ACTION_STOP = "com.pickup.app.WIDGET_STOP"
+                  const val ACTION_QUICK = "com.pickup.app.WIDGET_QUICK"
+                  const val ACTION_REFRESH = "com.pickup.app.WIDGET_REFRESH"
+                  private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+                  private fun broadcast(c: Context, action: String, code: Int) =
+                      PendingIntent.getBroadcast(c, code, Intent(c, PickupWidget::class.java).setAction(action), FLAGS)
+
+                  fun build(c: Context): RemoteViews {
+                      val v = RemoteViews(c.packageName, R.layout.widget_pickup)
+                      val until = Store.busyUntil(c)
+                      val active = until > System.currentTimeMillis()
+                      v.setTextViewText(R.id.status, if (active)
+                          "Handling calls until " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(until))
+                          else "Tap the mic and tell me")
+                      v.setViewVisibility(R.id.stop, if (active) View.VISIBLE else View.GONE)
+                      v.setViewVisibility(R.id.quick, if (active) View.GONE else View.VISIBLE)
+                      v.setOnClickPendingIntent(R.id.quick, broadcast(c, ACTION_QUICK, 93))
+                      v.setOnClickPendingIntent(R.id.mic, PendingIntent.getActivity(c, 90,
+                          Intent(c, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), FLAGS))
+                      v.setOnClickPendingIntent(R.id.stop, broadcast(c, ACTION_STOP, 92))
+                      return v
+                  }
+
+                  fun refresh(c: Context) {
+                      try {
+                          val m = AppWidgetManager.getInstance(c)
+                          for (id in m.getAppWidgetIds(ComponentName(c, PickupWidget::class.java))) m.updateAppWidget(id, build(c))
+                          scheduleExpiry(c)
+                      } catch (e: Exception) { }
+                  }
+
+                  /** Wake the widget when busy mode runs out so it goes back to its idle text. */
+                  fun scheduleExpiry(c: Context) {
+                      try {
+                          val am = c.getSystemService(AlarmManager::class.java)
+                          val p = broadcast(c, ACTION_REFRESH, 91)
+                          val until = Store.busyUntil(c)
+                          if (until > System.currentTimeMillis()) am.set(AlarmManager.RTC_WAKEUP, until + 500, p) else am.cancel(p)
+                      } catch (e: Exception) { }
+                  }
+              }
+          }
+          PICKUP_EOF
+          cat > app/src/main/java/com/pickup/app/VoiceActivity.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.graphics.drawable.GradientDrawable
+          import android.media.AudioManager
+          import android.media.ToneGenerator
+          import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.speech.tts.TextToSpeech
+          import android.speech.tts.UtteranceProgressListener
+          import android.view.Gravity
+          import android.view.ViewGroup
+          import android.widget.FrameLayout
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import android.widget.Toast
+          import java.util.Locale
+
+          data class Cmd(val kind: String, val minutes: Int)
+
+          /** Understands "I'm going for a bath, handle calls for half an hour" / "I'm back" without needing the internet or an API key. */
+          object VoiceCmd {
+              private val words = listOf("fifty five" to "55", "forty five" to "45", "forty-five" to "45", "thirty five" to "35", "twenty five" to "25",
+                  "sixty" to "60", "fifty" to "50", "forty" to "40", "thirty" to "30", "twenty" to "20", "fifteen" to "15", "ten" to "10",
+                  "five" to "5", "two" to "2", "three" to "3", "four" to "4")
+              private val off = Regex("\\b(i'm back|i am back|stop|cancel|turn off|switch off|back to normal|i'm free|i am free)\\b|वापस आ|बंद|रुको")
+              private val busy = Regex("bath|shower|handle|busy|sleep|nap|meeting|driving|disturb|calls?\\b|नहा|स्नान|कॉल|స్నాన|ಸ್ನಾನ|குளி")
+
+              fun parse(list: List<String>): Cmd {
+                  var offSeen = false; var busySeen = false
+                  for (raw in list) {
+                      var t = raw.lowercase()
+                      for ((w, d) in words) t = t.replace(Regex("\\b$w\\b"), d)
+                      if (Regex("hour and a half|and a half hour|1\\.5 hour").containsMatchIn(t)) return Cmd("BUSY", 90)
+                      val m = Actions.parseMinutes(t)
+                      if (m != null) return Cmd("BUSY", m)
+                      if (off.containsMatchIn(t)) offSeen = true
+                      if (busy.containsMatchIn(t)) busySeen = true
+                  }
+                  return when { offSeen -> Cmd("OFF", 0); busySeen -> Cmd("BUSY", 30); else -> Cmd("NONE", 0) }
+              }
+          }
+
+          /** Opened by the widget's mic button: listens once, applies the command, says what it did, closes. */
+          class VoiceActivity : Activity() {
+              private var sr: SpeechRecognizer? = null
+              private var tts: TextToSpeech? = null
+              private var ttsReady = false
+              private var eff = ""
+              private var pending: (() -> String)? = null
+              private var tries = 0
+              private var closed = false
+              private val h = Handler(Looper.getMainLooper())
+              private lateinit var label: TextView
+
+              private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  eff = Store.sp(this).getString("lang", "") ?: ""
+                  val root = FrameLayout(this).apply { setOnClickListener { close() } }
+                  val card = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+                      setPadding(dp(28), dp(24), dp(28), dp(24)); minimumWidth = dp(240)
+                      background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(24).toFloat() }
+                      elevation = dp(8).toFloat(); isClickable = true
+                  }
+                  card.addView(TextView(this).apply { text = "\uD83C\uDFA4"; textSize = 40f; gravity = Gravity.CENTER })
+                  label = TextView(this).apply {
+                      text = "Starting..."; textSize = 16f; setTextColor(Color.parseColor("#1C2B2A")); gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0)
+                  }
+                  card.addView(label)
+                  root.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+                  setContentView(root)
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                      requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 11)
+                  else begin()
+              }
+
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) begin()
+                  else {
+                      Toast.makeText(this, "Microphone permission is needed", Toast.LENGTH_LONG).show()
+                      startActivity(Intent(this, MainActivity::class.java)); close()
+                  }
+              }
+
+              private fun begin() {
+                  tts = TextToSpeech(this) { s ->
+                      if (s == TextToSpeech.SUCCESS && !closed) {
+                          configureTts(); ttsReady = true
+                          pending?.let { pending = null; h.removeCallbacksAndMessages(null); say(it()) }
+                      }
+                  }
+                  h.postDelayed({ listen() }, 250)
+                  h.postDelayed({ if (!closed) { label.text = "I didn't hear anything"; h.postDelayed({ close() }, 1500) } }, 30_000)
+              }
+
+              private fun configureTts() {
+                  val t = tts ?: return
+                  val sp = Store.sp(this)
+                  val lang = sp.getString("lang", "") ?: ""
+                  eff = lang
+                  if (lang.isNotEmpty()) {
+                      val r = t.setLanguage(Locale.forLanguageTag(lang))
+                      if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) { t.setLanguage(Locale.US); eff = "" }
+                  }
+                  val want = if (lang.isEmpty()) Locale.getDefault().language else Locale.forLanguageTag(lang).language
+                  val vn = sp.getString("voice", "") ?: ""
+                  if (vn.isNotEmpty()) {
+                      val v = try { t.voices?.firstOrNull { it.name == vn && it.locale.language == want } } catch (e: Exception) { null }
+                      if (v != null) t.voice = v
+                  }
+                  t.setSpeechRate(sp.getInt("rate", 100) / 100f)
+                  t.setPitch(sp.getInt("pitch", 100) / 100f)
+              }
+
+              private fun listen() {
+                  if (closed) return
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) { reply { "Voice listening is not available on this phone." }; return }
+                  label.text = "Listening...\nTry: \"I'm going for a bath, handle calls for half an hour\""
+                  try {
+                      val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70)
+                      tg.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                      h.postDelayed({ try { tg.release() } catch (e: Exception) { } }, 400)
+                  } catch (e: Exception) { }
+                  h.postDelayed({ startRecognizer() }, 450)
+              }
+
+              private fun startRecognizer() {
+                  if (closed) return
+                  try { sr?.destroy() } catch (e: Exception) { }
+                  val r = SpeechRecognizer.createSpeechRecognizer(this)
+                  sr = r
+                  r.setRecognitionListener(object : RecognitionListener {
+                      override fun onResults(res: Bundle?) {
+                          val list = res?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { it.isNotBlank() } ?: emptyList()
+                          if (list.isEmpty()) miss() else handle(list)
+                      }
+                      override fun onError(e: Int) {
+                          if (closed) return
+                          if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { label.text = "Microphone permission is needed"; h.postDelayed({ close() }, 2000) } else miss()
+                      }
+                      override fun onReadyForSpeech(p: Bundle?) {}
+                      override fun onBeginningOfSpeech() {}
+                      override fun onRmsChanged(v: Float) {}
+                      override fun onBufferReceived(b: ByteArray?) {}
+                      override fun onEndOfSpeech() {}
+                      override fun onPartialResults(p: Bundle?) {}
+                      override fun onEvent(t: Int, p: Bundle?) {}
+                  })
+                  val lang = Store.sp(this).getString("lang", "") ?: ""
+                  val ri = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                      .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                      .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                      .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                  if (lang.isNotEmpty()) {
+                      ri.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                      if (!lang.startsWith("en")) ri.putExtra("android.speech.extra.ADDITIONAL_LANGUAGES", arrayOf("en-IN"))
+                  }
+                  try { r.startListening(ri) } catch (e: Exception) { miss() }
+              }
+
+              private fun miss() {
+                  if (closed) return
+                  if (tries++ < 1) { label.text = "Didn't catch that. Try again..."; h.postDelayed({ listen() }, 500) }
+                  else reply { Strings.voiceMiss(eff) }
+              }
+
+              private fun handle(list: List<String>) {
+                  h.removeCallbacksAndMessages(null)
+                  val cmd = VoiceCmd.parse(list)
+                  Store.log(this, "Voice command: ${list.first()}")
+                  when (cmd.kind) {
+                      "BUSY" -> { Store.startBusy(this, cmd.minutes); PickupWidget.refresh(this); reply { Strings.busyOn(eff, cmd.minutes) } }
+                      "OFF" -> { Store.stopBusy(this); PickupWidget.refresh(this); reply { Strings.busyOff(eff) } }
+                      else -> miss()
+                  }
+              }
+
+              private fun reply(f: () -> String) {
+                  h.removeCallbacksAndMessages(null)
+                  label.text = f()
+                  if (ttsReady) say(f()) else { pending = f; h.postDelayed({ close() }, 3500) }
+              }
+
+              private fun say(text: String) {
+                  label.text = text
+                  val t = tts
+                  if (t == null || closed) return
+                  t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                      override fun onStart(u: String?) {}
+                      override fun onError(u: String?) { h.post { close() } }
+                      override fun onDone(u: String?) { h.post { close() } }
+                  })
+                  t.speak(text, TextToSpeech.QUEUE_FLUSH, null, "v")
+                  h.postDelayed({ close() }, 8000)
+              }
+
+              private fun close() {
+                  if (closed) return
+                  closed = true
+                  h.removeCallbacksAndMessages(null)
+                  try { sr?.destroy() } catch (e: Exception) { }
+                  try { tts?.stop(); tts?.shutdown() } catch (e: Exception) { }
+                  finish()
+              }
+
+              override fun onDestroy() {
+                  closed = true
+                  h.removeCallbacksAndMessages(null)
+                  try { sr?.destroy() } catch (e: Exception) { }
+                  try { tts?.shutdown() } catch (e: Exception) { }
+                  super.onDestroy()
+              }
+          }
+          PICKUP_EOF
+          cat > app/src/main/res/layout/widget_pickup.xml <<'PICKUP_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:orientation="horizontal" android:gravity="center_vertical"
+              android:padding="10dp" android:background="@drawable/widget_bg">
+              <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                  android:orientation="vertical" android:paddingStart="6dp">
+                  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:text="Pickup" android:textColor="#004D40" android:textSize="15sp" android:textStyle="bold"/>
+                  <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:text="Tap the mic and tell me" android:textColor="#5F6F6E" android:textSize="12sp" android:maxLines="2"/>
+              </LinearLayout>
+              <TextView android:id="@+id/quick" android:layout_width="wrap_content" android:layout_height="36dp"
+                  android:gravity="center" android:paddingStart="12dp" android:paddingEnd="12dp" android:layout_marginEnd="8dp"
+                  android:text="30 min" android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
+              <TextView android:id="@+id/stop" android:layout_width="wrap_content" android:layout_height="36dp"
+                  android:gravity="center" android:paddingStart="14dp" android:paddingEnd="14dp" android:layout_marginEnd="8dp"
+                  android:text="Stop" android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"
+                  android:visibility="gone"/>
+              <ImageButton android:id="@+id/mic" android:layout_width="52dp" android:layout_height="52dp"
+                  android:src="@android:drawable/ic_btn_speak_now" android:tint="#FFFFFF" android:scaleType="centerInside"
+                  android:padding="12dp" android:background="@drawable/mic_bg" android:contentDescription="Speak a command"/>
+          </LinearLayout>
+          PICKUP_EOF
+          cat > app/src/main/res/drawable/widget_bg.xml <<'PICKUP_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#F4F6F6"/>
+              <corners android:radius="22dp"/>
+          </shape>
+          PICKUP_EOF
+          cat > app/src/main/res/drawable/mic_bg.xml <<'PICKUP_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+              <solid android:color="#00796B"/>
+          </shape>
+          PICKUP_EOF
+          cat > app/src/main/res/drawable/pill_bg.xml <<'PICKUP_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#FFFFFF"/>
+              <stroke android:width="1dp" android:color="#00796B"/>
+              <corners android:radius="18dp"/>
+          </shape>
+          PICKUP_EOF
+          cat > app/src/main/res/xml/pickup_widget_info.xml <<'PICKUP_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="250dp" android:minHeight="56dp" android:minResizeWidth="180dp"
+              android:targetCellWidth="4" android:targetCellHeight="1"
+              android:updatePeriodMillis="0" android:resizeMode="horizontal"
+              android:initialLayout="@layout/widget_pickup" android:widgetCategory="home_screen"/>
           PICKUP_EOF
           cat > build.gradle.kts <<'PICKUP_EOF'
           plugins {
