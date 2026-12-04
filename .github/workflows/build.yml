@@ -20,12 +20,14 @@ jobs:
         run: |
           mkdir -p $HOME/pickup && cd $HOME/pickup
           mkdir -p app
+          echo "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" | base64 -d > app/debug.keystore
           cat > app/build.gradle.kts <<'PICKUP_EOF'
           plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
           android {
               namespace = "com.pickup.app"
+              signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
               compileSdk = 34
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 6; versionName = "1.3.2" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 34; versionCode = 7; versionName = "1.3.3" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -110,6 +112,7 @@ jobs:
           import android.os.Looper
           import android.telecom.TelecomManager
           import android.telephony.SmsManager
+          import android.telephony.SubscriptionManager
 
           object Actions {
               /** "in 30 minutes", "in 2 hours", "half an hour", "an hour" (also Hindi units) -> minutes */
@@ -184,8 +187,10 @@ jobs:
               @Suppress("DEPRECATION")
               fun sms(c: Context, to: String, text: String) {
                   try {
-                      val sub = if (Store.flag(c, "simreply", true)) Store.subFor(c, to) else null
-                      val m = if (sub != null) SmsManager.getSmsManagerForSubscriptionId(sub)
+                      val sub = if (Store.flag(c, "simreply2", false)) Store.subFor(c, to) else null
+                      val dflt = SubscriptionManager.getDefaultSmsSubscriptionId().takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                      val subToUse = sub ?: dflt
+                      val m = if (subToUse != null) SmsManager.getSmsManagerForSubscriptionId(subToUse)
                           else if (Build.VERSION.SDK_INT >= 31) c.getSystemService(SmsManager::class.java)
                           else SmsManager.getDefault()
                       val parts = m.divideMessage(text)
@@ -742,7 +747,7 @@ jobs:
                   col.addView(sw("Ring through if someone calls twice within 3 minutes", "repeat", true))
                   col.addView(sw("Auto-decline callers not in my contacts", "blockunknown", false))
                   col.addView(sw("Auto loudspeaker when I answer (not with headsets)", "speaker", true))
-                  col.addView(sw("Send text replies from the SIM that got the call", "simreply", true))
+                  col.addView(sw("Reply from the SIM that got the call (off = phone's default SMS SIM)", "simreply2", false))
 
                   col.addView(tv("\nSchedules (VIPs and repeat callers still ring)", 20f))
                   schedule(1, "Sleeping", 23 * 60, 7 * 60, "Sleeping message (empty = default)")
