@@ -319,6 +319,7 @@ jobs:
               private var number = ""; private var who = ""; private var tries = 0; private var finished = false
               private var known = true
               private var quiet = 0; private var useLang = true; private var sawRinging = false
+              private var netFail = 0; private var offline = false
               private var startAt = 0L; private var tcb: Any? = null
               private val yesRun = Runnable { finish("ANSWER", null, null) }
               private var vip = false; private var test = false; private var preview = false
@@ -454,7 +455,7 @@ jobs:
                       tg.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                       h.postDelayed({ try { tg.release() } catch (e: Exception) { } }, 400)
                   } catch (e: Exception) { }
-                  h.postDelayed({ startRecognizer() }, 450)
+                  h.postDelayed({ startRecognizer() }, 700)
               }
 
               private fun startRecognizer() {
@@ -486,10 +487,11 @@ jobs:
                       .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                       .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                       .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
+                      .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
                       .putStringArrayListExtra("android.speech.extra.BIASING_STRINGS",
-                          arrayListOf("yes", "no", "answer", "pick up", "later", "meeting", "driving", "decline", "who is it"))
+                          arrayListOf("yes", "yeah", "no", "answer", "pick up", "pick it up", "later", "call later", "meeting", "driving", "decline", "reject", "who is it", "who is this"))
                   if (useLang && lang.isNotEmpty()) {
                       ri.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
                       if (!lang.startsWith("en")) ri.putExtra("android.speech.extra.ADDITIONAL_LANGUAGES", arrayOf("en-IN"))
@@ -518,6 +520,13 @@ jobs:
                   when (e) {
                       9 -> { finished = true; say("I cannot use the microphone right now. Please use the notification buttons.", "ack") }
                       12, 13 -> { if (useLang) { useLang = false; h.postDelayed({ startRecognizer() }, 300) } else retry() }
+                      // server / network trouble (11 = server disconnected): switch to the offline recognizer and retry quietly
+                      1, 2, 4, 10, 11 -> {
+                          if (netFail++ == 0) offline = true
+                          if (netFail <= 4) h.postDelayed({ startRecognizer() }, 500L * netFail) else retry()
+                      }
+                      // 7 = heard something but no match, 6 = heard nothing, 8 = busy: retry quietly without repeating the question
+                      7, 6 -> if (quiet++ < 3) h.postDelayed({ startRecognizer() }, 300) else retry()
                       8 -> if (quiet++ < 3) h.postDelayed({ startRecognizer() }, 800) else retry()
                       else -> if (quiet++ < 2) h.postDelayed({ startRecognizer() }, 350) else retry()
                   }
@@ -2079,7 +2088,7 @@ jobs:
                       }
                       override fun onError(e: Int) {
                           if (closed) return
-                          if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { label.text = "Microphone permission is needed"; h.postDelayed({ close() }, 2000) } else miss()
+                          if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) { label.text = "Microphone permission is needed"; h.postDelayed({ close() }, 2000) } else miss(e)
                       }
                       override fun onReadyForSpeech(p: Bundle?) {}
                       override fun onBeginningOfSpeech() {}
@@ -2094,7 +2103,8 @@ jobs:
                       .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                       .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                       .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-                      .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+                      .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
                       .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                   if (lang.isNotEmpty()) {
                       ri.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
@@ -2103,9 +2113,16 @@ jobs:
                   try { r.startListening(ri) } catch (e: Exception) { miss() }
               }
 
-              private fun miss() {
+              private var offline = false
+              private var netFail = 0
+
+              private fun miss(code: Int = 7) {
                   if (closed) return
-                  if (tries++ < 1) { label.text = "Didn't catch that. Try again..."; h.postDelayed({ listen() }, 500) }
+                  if (code == 1 || code == 2 || code == 4 || code == 10 || code == 11) {
+                      offline = true
+                      if (netFail++ < 3) { label.text = "Connection hiccup, retrying..."; h.postDelayed({ startRecognizer() }, 500L * netFail); return }
+                  }
+                  if (tries++ < 2) { label.text = "Didn't catch that. Try again..."; h.postDelayed({ listen() }, 500) }
                   else reply { Strings.voiceMiss(eff) }
               }
 
