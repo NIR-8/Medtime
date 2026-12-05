@@ -27,7 +27,7 @@ jobs:
               namespace = "com.pickup.app"
               signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
               compileSdk = 36
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 15; versionName = "1.5.0" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 16; versionName = "1.5.1" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -48,6 +48,7 @@ jobs:
           <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
           <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
               <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.CALL_PHONE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
               <queries>
@@ -167,6 +168,13 @@ jobs:
                           "ASK" -> { sms(c, number, text ?: Strings.ask(c)); tm.endCall(); Store.log(c, "$who: asked who/why") }
                           "CUSTOM" -> if (!text.isNullOrBlank()) { sms(c, number, text); tm.endCall(); Store.log(c, "$who: texted custom reply") }
                       }
+                      val label = when (action) {
+                          "ANSWER" -> "Answered"; "DECLINE" -> "Declined"; "LATER" -> "Texted, will call later"
+                          "MEETING" -> "Texted (meeting)"; "DRIVING" -> "Texted (driving)"; "ASK" -> "Asked who/why"
+                          "CUSTOM" -> if (text.isNullOrBlank()) null else "Texted a reply"
+                          else -> null
+                      }
+                      if (label != null) Store.addHandled(c, number, label)
                   } catch (e: Exception) { Store.log(c, "$who: $action failed (${e.javaClass.simpleName})") }
                   c.getSystemService(NotificationManager::class.java).cancel(Notifier.NID)
               }
@@ -673,6 +681,15 @@ jobs:
                   respondToCall(d, r)
               }
 
+              private fun ringOut() = Store.flag(this, "ringout", true)
+
+              /** Handled calls either ring out silently (no busy tone; carrier voicemail can pick up) or are rejected (busy tone). */
+              private fun declineResponse(skipNotification: Boolean = false): CallResponse {
+                  val b = CallResponse.Builder()
+                  if (ringOut()) b.setSilenceCall(true) else b.setDisallowCall(true).setRejectCall(true)
+                  if (skipNotification) b.setSkipNotification(true)
+                  return b.build()
+              }
               private fun subId(h: PhoneAccountHandle?): Int? = try {
                   if (h == null || Build.VERSION.SDK_INT < 30) null
                   else getSystemService(TelephonyManager::class.java).createForPhoneAccountHandle(h)?.subscriptionId
@@ -715,8 +732,9 @@ jobs:
                       val vm = Store.sp(this).getInt("busy_voice_mins", 0)
                       Store.noteBusyCaller(this, number)
                       if (Store.shouldTextBusy(this, k)) Actions.sms(this, number, if (vm > 0) Strings.callAfter(this, Store.busyLeftMinutes(this)) else Store.text(this, "busy_msg", Strings.working(this)))
-                      Store.log(this, "  -> busy mode: declined and texted")
-                      respond(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).build())
+                      Store.addHandled(this, number, "Busy mode: texted")
+                      Store.log(this, if (ringOut()) "  -> busy mode: texted, rang out silently" else "  -> busy mode: declined and texted")
+                      respond(details, declineResponse())
                       return
                   }
                   val sch = Store.activeSchedule(this)
@@ -725,13 +743,15 @@ jobs:
                           Actions.sms(this, number, Store.text(this, "s${sch}_msg", if (sch == 1) Strings.sleeping(this) else Strings.working(this)))
                       }
                       val sn = Store.sp(this).getString("s${sch}_name", "")?.takeIf { it.isNotBlank() } ?: "schedule $sch"
-                      Store.log(this, "  -> auto-handled by $sn")
-                      respond(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).build())
+                      Store.addHandled(this, number, "Auto: $sn")
+                      Store.log(this, "  -> auto-handled by $sn" + if (ringOut()) " (rang out silently)" else "")
+                      respond(details, declineResponse())
                       return
                   }
                   if (Store.flag(this, "blockunknown", false) && Notifier.hasContactAccess(this) && Notifier.lookup(this, number) == null) {
-                      Store.log(this, "  -> auto-declined (not in contacts)")
-                      respond(details, CallResponse.Builder().setDisallowCall(true).setRejectCall(true).setSkipNotification(true).build())
+                      Store.addHandled(this, number, "Not in contacts")
+                      Store.log(this, "  -> auto-declined (not in contacts)" + if (ringOut()) " (rang out silently)" else "")
+                      respond(details, declineResponse(true))
                       return
                   }
 
@@ -796,6 +816,7 @@ jobs:
               private lateinit var readyPill: TextView
               private lateinit var busyRefresh: () -> Unit
               private var annRefresh: () -> Unit = {}
+              private var handledRefresh: () -> Unit = {}
               private val fields = mutableListOf<Pair<String, EditText>>()
               private var tts: TextToSpeech? = null
 
@@ -1128,6 +1149,32 @@ jobs:
                   busy.addView(busyRow, lp(t = 8))
                   busy.addView(field("Busy message (empty = default)", "busy_msg"), lp(t = 10))
 
+                  // ---------- handled calls ----------
+                  val hc = card("Handled calls", "Calls Pickup dealt with, with a Call button to ring them back")
+                  hc.addView(sw("No busy tone", "ringout", true, "Busy mode, shifts and the not-in-contacts rule let the caller hear normal ringing (or your carrier voicemail) instead of a busy tone"))
+                  val handledBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  hc.addView(handledBox, lp(t = 8))
+                  handledRefresh = {
+                      handledBox.removeAllViews()
+                      val items = Store.handled(this).take(25)
+                      if (items.isEmpty()) handledBox.addView(tv("Nothing yet.", 13f, cMuted))
+                      val fmt = java.text.SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+                      for ((time, num, what) in items) {
+                          val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
+                          val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                          info.addView(tv(Notifier.name(this, num), 15f, cText, true))
+                          info.addView(tv(num + "  -  " + fmt.format(java.util.Date(time)) + "\n" + what, 12f, cMuted))
+                          row.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                          row.addView(Button(this).apply {
+                              text = "Call"; isAllCaps = false; textSize = 13f; stateListAnimator = null
+                              setTextColor(Color.WHITE); background = shape(cPrimary, 20)
+                              minHeight = dp(40); minimumHeight = dp(40); minWidth = dp(72); minimumWidth = dp(72)
+                              setOnClickListener { callNumber(num) }
+                          })
+                          handledBox.addView(row)
+                          handledBox.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+                      }
+                  }
                   // ---------- voice command widget ----------
                   val vw = card("Voice command widget", "Add the Pickup widget to your home screen (long-press > Widgets > Pickup), tap its mic and say \"I'm going for a bath, handle calls for half an hour\"")
                   space(vw, 8)
@@ -1148,6 +1195,26 @@ jobs:
                   }
                   ann.addView(btn("Choose apps") { pickApps { annRefresh() } }, lp(t = 8))
                   ann.addView(btn("Allow notification access") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, lp(t = 8))
+                  // ---------- call log on my website ----------
+                  val cl = card("Call log on my website", "Every call event is encrypted on this phone and sent to your private calls page, so you can follow calls while the phone is away")
+                  cl.addView(sw("Send call log to website", "cloud_log", false, "Needs the passphrase and phone account password below"))
+                  val clPass = EditText(this).apply {
+                      hint = "Call log passphrase (you type it on the website)"; textSize = 14f
+                      setTextColor(cText); setHintTextColor(Color.parseColor("#8A9695"))
+                      background = shape(Color.parseColor("#F8FAFA"), 10, 1)
+                      setPadding(dp(12), dp(10), dp(12), dp(10)); setSingleLine(true)
+                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                  }
+                  cl.addView(clPass, lp(t = 8))
+                  cl.addView(field("Phone account password", "cl_pw", false).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }, lp(t = 8))
+                  val clInfo = tv("", 12f, cMuted)
+                  cl.addView(clInfo, lp(t = 6))
+                  cl.addView(btn("Save and test") {
+                      val pass = clPass.text.toString()
+                      if (pass.length < 6) { clInfo.text = "Use a passphrase of at least 6 characters."; return@btn }
+                      clInfo.text = "Working... this takes a few seconds"
+                      CloudLog.setup(this, pass) { ok, msg -> runOnUiThread { clInfo.text = msg; if (ok) clPass.setText("") } }
+                  }, lp(t = 8))
                   // ---------- schedules ----------
                   val sch = card("Weekly schedules", "VIPs and repeat callers still ring through")
                   space(sch, 8)
@@ -1240,7 +1307,7 @@ jobs:
                   super.onResume()
                   try {
                       logView.text = Store.logText(this).ifBlank { "Nothing yet." }
-                      refreshStatus(); busyRefresh(); annRefresh(); PickupWidget.refresh(this)
+                      refreshStatus(); busyRefresh(); annRefresh(); handledRefresh(); PickupWidget.refresh(this)
                   } catch (e: Throwable) { }
               }
 
@@ -1256,6 +1323,24 @@ jobs:
                   super.onDestroy()
               }
 
+              private var pendingCall = ""
+
+              private fun callNumber(n: String) {
+                  if (n.none { it.isDigit() }) { Toast.makeText(this, "No number to call", Toast.LENGTH_SHORT).show(); return }
+                  val uri = Uri.parse("tel:" + Uri.encode(n))
+                  if (checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) startActivity(Intent(Intent.ACTION_CALL, uri))
+                  else { pendingCall = n; requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), 77) }
+              }
+
+              override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+                  if (requestCode == 77 && pendingCall.isNotEmpty()) {
+                      val n = pendingCall; pendingCall = ""
+                      val uri = Uri.parse("tel:" + Uri.encode(n))
+                      if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startActivity(Intent(Intent.ACTION_CALL, uri))
+                      else startActivity(Intent(Intent.ACTION_DIAL, uri))   // permission refused: open the dialer instead
+                  }
+              }
               /** Lets you tick which apps get announced. */
               private fun pickApps(done: () -> Unit) {
                   val pm = packageManager
@@ -1570,10 +1655,23 @@ jobs:
                   sp(c).edit().putString("busy_texted", (e + (k to now)).takeLast(20).joinToString(",") { "${it.first}:${it.second}" }).apply()
                   return true
               }
+              /** Calls the app dealt with. Shown in the app with a Call button, because the phone's own call log may not show them. */
+              fun addHandled(c: Context, number: String, what: String) {
+                  val clean = what.replace("|", "/").replace("\n", " ")
+                  val old = (sp(c).getString("handled", "") ?: "").split("\n").filter { it.isNotBlank() }
+                  sp(c).edit().putString("handled", (listOf("${System.currentTimeMillis()}|${number.replace("|", "")}|$clean") + old).take(60).joinToString("\n")).apply()
+              }
+
+              fun handled(c: Context): List<Triple<Long, String, String>> =
+                  (sp(c).getString("handled", "") ?: "").split("\n").mapNotNull {
+                      val p = it.split("|", limit = 3)
+                      if (p.size == 3) Triple(p[0].toLongOrNull() ?: 0L, p[1], p[2]) else null
+                  }
               fun log(c: Context, line: String) {
                   val t = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date())
                   val old = (sp(c).getString("log", "") ?: "").split("\n").filter { it.isNotBlank() }
                   sp(c).edit().putString("log", (listOf("$t - $line") + old).take(40).joinToString("\n")).apply()
+                  CloudLog.push(c, line)
               }
 
               fun logText(c: Context): String = sp(c).getString("log", "") ?: ""
@@ -2227,6 +2325,144 @@ jobs:
               android:targetCellWidth="4" android:targetCellHeight="1"
               android:updatePeriodMillis="0" android:resizeMode="horizontal"
               android:initialLayout="@layout/widget_pickup" android:widgetCategory="home_screen"/>
+          PICKUP_EOF
+          cat > app/src/main/java/com/pickup/app/CloudLog.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.content.Context
+          import android.util.Base64
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.security.SecureRandom
+          import javax.crypto.Cipher
+          import javax.crypto.SecretKeyFactory
+          import javax.crypto.spec.GCMParameterSpec
+          import javax.crypto.spec.PBEKeySpec
+          import javax.crypto.spec.SecretKeySpec
+
+          /**
+           * Sends call events to your private Firestore, end-to-end encrypted (PBKDF2 + AES-256-GCM, same scheme as the vault).
+           * Only the phone-account can add entries; only the admin account can read them, and only your passphrase can decrypt them.
+           */
+          object CloudLog {
+              private const val API_KEY = "AIzaSyAF1nxXeZhz7LvWpQFTnFYNifuZII_R-mE"   // public Firebase web key (same as vault.html)
+              private const val PROJECT = "onekey-5067d"
+              private const val EMAIL = "phone@calls.nir8.invalid"
+              private const val ITER = 600_000
+              private val lock = Any()
+              private var token = ""
+              private var tokenExp = 0L
+              private val skip = listOf("Listening error", "Heard:", "Test:", "Foreground mode", "Call watching", "No speech",
+                  "Voice command", "Screening error", "SMS to ", "Call answered or ended")
+
+              private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
+
+              /** Derives the key from your passphrase once (a few seconds), stores only the key, signs in as a test. */
+              fun setup(c: Context, pass: String, done: (Boolean, String) -> Unit) {
+                  val app = c.applicationContext
+                  Thread {
+                      var ok = false
+                      var msg = ""
+                      try {
+                          val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+                          val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                              .generateSecret(PBEKeySpec(pass.toCharArray(), salt, ITER, 256)).encoded
+                          Store.sp(app).edit().putString("cl_salt", b64(salt)).putString("cl_key", b64(key)).putBoolean("cloud_log", true).apply()
+                          token = ""
+                          if (signIn(app) == null) {
+                              msg = "Saved, but sign-in failed. Check the phone account password and your internet."
+                          } else {
+                              enqueue(app, "Call log connected")
+                              if (flush(app)) { ok = true; msg = "Connected. Open your calls page and unlock it with this passphrase." }
+                              else msg = "Signed in, but the test entry was not accepted. Publish the new Firestore rules, then try again."
+                          }
+                      } catch (e: Exception) { msg = "Failed: " + e.javaClass.simpleName }
+                      done(ok, msg)
+                  }.start()
+              }
+
+              /** Called from Store.log for every event. Runs in the background; failed sends are kept and retried later. */
+              fun push(c: Context, line: String) {
+                  if (!Store.flag(c, "cloud_log", false)) return
+                  if (skip.any { line.startsWith(it) }) return
+                  val app = c.applicationContext
+                  Thread { try { enqueue(app, line); flush(app) } catch (e: Exception) { } }.start()
+              }
+
+              private fun encrypt(c: Context, line: String): Triple<String, String, String>? {
+                  val sp = Store.sp(c)
+                  val ks = sp.getString("cl_key", "") ?: ""
+                  val salt = sp.getString("cl_salt", "") ?: ""
+                  if (ks.isEmpty() || salt.isEmpty()) return null
+                  val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+                  val ci = Cipher.getInstance("AES/GCM/NoPadding")
+                  ci.init(Cipher.ENCRYPT_MODE, SecretKeySpec(Base64.decode(ks, Base64.NO_WRAP), "AES"), GCMParameterSpec(128, iv))
+                  val ts = System.currentTimeMillis()
+                  val ct = ci.doFinal(JSONObject().put("t", ts).put("l", line).toString().toByteArray(Charsets.UTF_8))
+                  return Triple(ts.toString(), salt, b64(iv + ct))
+              }
+
+              private fun enqueue(c: Context, line: String) {
+                  val e = encrypt(c, line) ?: return
+                  synchronized(lock) {
+                      val q = (Store.sp(c).getString("cl_queue", "") ?: "").split("\n").filter { it.isNotBlank() } + "${e.first}|${e.second}|${e.third}"
+                      Store.sp(c).edit().putString("cl_queue", q.takeLast(100).joinToString("\n")).apply()
+                  }
+              }
+
+              /** Sends everything waiting. Returns true when every entry was accepted. */
+              private fun flush(c: Context): Boolean {
+                  synchronized(lock) {
+                      val q = (Store.sp(c).getString("cl_queue", "") ?: "").split("\n").filter { it.isNotBlank() }.toMutableList()
+                      if (q.isEmpty()) return true
+                      val tk = signIn(c) ?: return false
+                      var allOk = true
+                      while (q.isNotEmpty()) {
+                          val p = q.first().split("|")
+                          if (p.size != 3) { q.removeAt(0); continue }
+                          val body = JSONObject().put("fields", JSONObject()
+                              .put("ts", JSONObject().put("integerValue", p[0]))
+                              .put("salt", JSONObject().put("stringValue", p[1]))
+                              .put("data", JSONObject().put("stringValue", p[2]))).toString()
+                          val (code, _) = post("https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents/calllogs", body, tk)
+                          if (code == 200) { q.removeAt(0); continue }
+                          allOk = false
+                          if (code == 401) token = ""
+                          if (code in 400..499 && code != 401 && code != 429) q.removeAt(0) else break   // rejected for good: drop; otherwise retry later
+                      }
+                      Store.sp(c).edit().putString("cl_queue", q.joinToString("\n")).apply()
+                      return allOk
+                  }
+              }
+
+              private fun signIn(c: Context): String? {
+                  if (token.isNotEmpty() && System.currentTimeMillis() < tokenExp - 60_000) return token
+                  val pw = Store.sp(c).getString("cl_pw", "") ?: ""
+                  if (pw.isEmpty()) return null
+                  val body = JSONObject().put("email", EMAIL).put("password", pw).put("returnSecureToken", true).toString()
+                  val (code, txt) = post("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$API_KEY", body, null)
+                  if (code != 200) return null
+                  val j = JSONObject(txt)
+                  token = j.getString("idToken")
+                  tokenExp = System.currentTimeMillis() + (j.optString("expiresIn", "3600").toLongOrNull() ?: 3600L) * 1000
+                  return token
+              }
+
+              private fun post(url: String, body: String, bearer: String?): Pair<Int, String> {
+                  return try {
+                      val cn = URL(url).openConnection() as HttpURLConnection
+                      cn.requestMethod = "POST"; cn.connectTimeout = 10_000; cn.readTimeout = 15_000; cn.doOutput = true
+                      cn.setRequestProperty("Content-Type", "application/json")
+                      if (bearer != null) cn.setRequestProperty("Authorization", "Bearer $bearer")
+                      cn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                      val code = cn.responseCode
+                      val txt = (if (code in 200..299) cn.inputStream else cn.errorStream)?.bufferedReader()?.readText() ?: ""
+                      cn.disconnect()
+                      code to txt
+                  } catch (e: Exception) { -1 to "" }
+              }
+          }
           PICKUP_EOF
           cat > build.gradle.kts <<'PICKUP_EOF'
           plugins {
