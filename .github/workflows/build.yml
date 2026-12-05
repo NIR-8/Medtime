@@ -212,10 +212,10 @@ jobs:
 
               /** Sends from the SIM that received the call (dual SIM) when known, otherwise the default SIM. Logs the result. */
               @Suppress("DEPRECATION")
-              fun sms(c: Context, to: String, text: String) {
+              fun sms(c: Context, to: String, text: String, force: Boolean = false) {
                   try {
                       if (to.none { it.isDigit() }) { Store.log(c, "Not texting: caller has no number"); return }
-                      if (Store.flag(c, "notextunknown", false) && Notifier.hasContactAccess(c) && Notifier.lookup(c, to) == null) { Store.log(c, "Not texting $to (not a saved contact)"); return }
+                      if (!force && Store.flag(c, "notextunknown", false) && Notifier.hasContactAccess(c) && Notifier.lookup(c, to) == null) { Store.log(c, "Not texting $to (not a saved contact)"); return }
                       val sp = Store.sp(c)
                       val mode = sp.getInt("sms_sim", if (Store.flag(c, "simreply2", false)) 1 else 0)
                       val sm = c.getSystemService(SubscriptionManager::class.java)
@@ -738,7 +738,10 @@ jobs:
                   if (Store.busyUntil(this) > System.currentTimeMillis()) {
                       val vm = Store.sp(this).getInt("busy_voice_mins", 0)
                       Store.noteBusyCaller(this, number)
-                      if (Store.shouldTextBusy(this, k)) Actions.sms(this, number, if (vm > 0) Strings.callAfter(this, Store.busyLeftMinutes(this)) else Store.text(this, "busy_msg", Strings.working(this)))
+                      if (Store.shouldTextBusy(this, k)) {
+                          val custom = Store.sp(this).getString("busy_custom", "") ?: ""
+                          Actions.sms(this, number, if (custom.isNotBlank()) custom else if (vm > 0) Strings.callAfter(this, Store.busyLeftMinutes(this)) else Store.text(this, "busy_msg", Strings.working(this)))
+                      }
                       Store.addHandled(this, number, "Busy mode: texted")
                       Store.log(this, if (ringOut()) "  -> busy mode: texted, rang out silently" else "  -> busy mode: declined and texted")
                       respond(details, declineResponse())
@@ -1148,7 +1151,7 @@ jobs:
                   }
                   for (h in listOf(1, 2, 4, 0)) {
                       val bt = btn(if (h == 0) "Off" else "${h}h") {
-                          sp.edit().putLong("busy_until", if (h == 0) 0L else System.currentTimeMillis() + h * 3_600_000L).putInt("busy_h", h).putInt("busy_voice_mins", 0).apply(); if (h == 0) Notifier.summary(this); busyRefresh(); PickupWidget.refresh(this)
+                          sp.edit().putLong("busy_until", if (h == 0) 0L else System.currentTimeMillis() + h * 3_600_000L).putInt("busy_h", h).putInt("busy_voice_mins", 0).remove("busy_custom").apply(); if (h == 0) Notifier.summary(this); busyRefresh(); PickupWidget.refresh(this)
                       }
                       busyBtns.add(bt to h)
                       busyRow.addView(bt, lp(0, wt = 1f, l = 3, r = 3))
@@ -1628,12 +1631,12 @@ jobs:
               /** Voice / widget busy mode: handle every call for m minutes and text callers to call back after the time that is left. */
               fun startBusy(c: Context, m: Int) {
                   sp(c).edit().putLong("busy_until", System.currentTimeMillis() + m * 60_000L).putInt("busy_h", -1).putInt("busy_voice_mins", m)
-                      .remove("busy_callers").remove("busy_texted").apply()
+                      .remove("busy_callers").remove("busy_texted").remove("busy_custom").apply()
                   log(c, "Handling calls for ${Actions.human(m)}")
               }
 
               fun stopBusy(c: Context) {
-                  sp(c).edit().putLong("busy_until", 0L).putInt("busy_h", 0).putInt("busy_voice_mins", 0).apply()
+                  sp(c).edit().putLong("busy_until", 0L).putInt("busy_h", 0).putInt("busy_voice_mins", 0).remove("busy_custom").apply()
                   log(c, "Busy mode ended")
                   Notifier.summary(c)
               }
@@ -2463,7 +2466,7 @@ jobs:
                   }
               }
 
-              /** Every ~5 minutes (see Heartbeat): retry unsent logs, report phone status, run commands sent from the website. */
+              /** Every ~2 minutes (see Heartbeat): retry unsent logs, report phone status, run commands sent from the website. */
               fun heartbeat(c: Context) {
                   flush(c)
                   val tk = signIn(c) ?: return
@@ -2483,7 +2486,8 @@ jobs:
                   val queued = (Store.sp(c).getString("cl_queue", "") ?: "").split("\n").count { it.isNotBlank() }
                   val obj = JSONObject().put("t", System.currentTimeMillis()).put("bat", level).put("chg", charging)
                       .put("busy", Store.busyUntil(c)).put("on", Store.flag(c, "enabled", true)).put("scr", screening)
-                      .put("q", queued).put("ver", "1.6.0")
+                      .put("q", queued).put("ver", "1.7.0")
+                      .put("lc", Store.sp(c).getLong("cmd_last_t", 0L)).put("lcm", Store.sp(c).getString("cmd_last", "") ?: "")
                   val e = encryptJson(c, obj) ?: return
                   val doc = JSONObject().put("name", "projects/$PROJECT/databases/(default)/documents/status/phone").put("fields", JSONObject()
                       .put("ts", JSONObject().put("integerValue", e.first))
@@ -2495,11 +2499,13 @@ jobs:
               /** Reads commands the website left for us, runs the ones that decrypt with our key, then deletes them all. */
               private fun pollCommands(c: Context, tk: String): Boolean {
                   val (code, txt) = get("https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents/commands?pageSize=20", tk)
+                  if (code == 401) token = ""
                   if (code != 200) return false
                   val docs = JSONObject(txt).optJSONArray("documents") ?: return false
                   val mySalt = Store.sp(c).getString("cl_salt", "") ?: ""
                   var applied = false
                   val dels = JSONArray()
+                  val items = ArrayList<Pair<Long, JSONObject>>()
                   for (i in 0 until docs.length()) {
                       val d = docs.getJSONObject(i)
                       dels.put(JSONObject().put("delete", d.getString("name")))
@@ -2507,30 +2513,53 @@ jobs:
                           val f = d.getJSONObject("fields")
                           if (f.getJSONObject("salt").getString("stringValue") != mySalt) continue
                           val j = JSONObject(decryptStr(c, f.getJSONObject("data").getString("stringValue")))
-                          if (runCommand(c, j)) applied = true
+                          items.add(j.optLong("t", 0L) to j)
                       } catch (e: Exception) { }   // unreadable or tampered: ignored (only your passphrase key can make a valid command)
+                  }
+                  items.sortBy { it.first }   // "30 min" then "I'm back" must run in that order
+                  for ((_, j) in items) {
+                      try { if (runCommand(c, j)) applied = true } catch (e: Exception) { }
                   }
                   if (dels.length() > 0) commit(dels, tk)
                   return applied
               }
 
+              private fun ack(c: Context, sent: Long, what: String) {
+                  val sp = Store.sp(c)
+                  if (sent >= sp.getLong("cmd_last_t", 0L)) sp.edit().putLong("cmd_last_t", sent).putString("cmd_last", what.take(120)).apply()
+              }
+
               private fun runCommand(c: Context, j: JSONObject): Boolean {
-                  val age = System.currentTimeMillis() - j.optLong("t", 0L)
-                  if (age > 15 * 60_000L || age < -5 * 60_000L) return false   // stale or from the future: ignored (replay protection)
+                  val sent = j.optLong("t", 0L)
+                  val age = System.currentTimeMillis() - sent
+                  if (age > 30 * 60_000L || age < -10 * 60_000L) { ack(c, sent, "Ignored (too old, or the clocks differ)"); return true }
                   when (j.optString("c")) {
                       "busy" -> {
-                          val m = j.optInt("m", 0).coerceIn(5, 720)
-                          Store.startBusy(c, m); PickupWidget.refresh(c)
-                          Store.log(c, "Remote command: handle calls for ${Actions.human(m)}")
-                          return true
+                          val asked = j.optInt("m", 0).coerceIn(5, 720)
+                          val left = asked - (maxOf(age, 0L) / 60_000L).toInt()   // time already spent waiting for this phone check-in counts
+                          if (left < 1) { ack(c, sent, "Ignored (the time had already passed)"); return true }
+                          Store.startBusy(c, left); PickupWidget.refresh(c)
+                          val msg = j.optString("msg", "").trim().take(300)
+                          if (msg.isNotEmpty()) Store.sp(c).edit().putString("busy_custom", msg).apply()
+                          Store.log(c, "Remote command: handle calls for ${Actions.human(left)}" + if (msg.isNotEmpty()) " (custom reply)" else "")
+                          ack(c, sent, "Handling calls for ${Actions.human(left)}")
                       }
                       "stop" -> {
                           Store.stopBusy(c); PickupWidget.refresh(c)
                           Store.log(c, "Remote command: back to normal")
-                          return true
+                          ack(c, sent, "Back to normal")
                       }
+                      "sms" -> {
+                          val to = j.optString("to", "").filter { it.isDigit() || it == '+' }
+                          val text = j.optString("text", "").trim().take(480)
+                          if (to.count { it.isDigit() } < 5 || text.isEmpty()) { ack(c, sent, "Text refused (bad number or empty)"); return true }
+                          Actions.sms(c, to, text, true)
+                          Store.log(c, "Remote command: text sent to $to")
+                          ack(c, sent, "Text sent to $to")
+                      }
+                      else -> { ack(c, sent, "Unknown command"); }
                   }
-                  return false
+                  return true
               }
 
               private fun commit(writes: JSONArray, tk: String): Int =
@@ -2586,7 +2615,7 @@ jobs:
           import android.content.Context
           import android.content.Intent
 
-          /** Wakes every ~5 minutes (and after a reboot / app update) to report status and fetch website commands. */
+          /** Wakes every ~2 minutes (and after a reboot / app update) to report status and fetch website commands. */
           class HeartbeatReceiver : BroadcastReceiver() {
               override fun onReceive(c: Context, i: Intent) {
                   val app = c.applicationContext
@@ -2607,7 +2636,7 @@ jobs:
                       val am = c.getSystemService(AlarmManager::class.java)
                       val pi = PendingIntent.getBroadcast(c, 95, Intent(c, HeartbeatReceiver::class.java).setAction(ACTION),
                           PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                      if (Store.flag(c, "cloud_log", false)) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 5 * 60_000L, pi)
+                      if (Store.flag(c, "cloud_log", false)) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 2 * 60_000L, pi)
                       else am.cancel(pi)
                   } catch (e: Exception) { }
               }
