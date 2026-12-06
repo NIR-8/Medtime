@@ -534,14 +534,14 @@ jobs:
               /** Quiet retries first (no repeated speech), the full question again only if that keeps failing. */
               private fun onListenError(e: Int) {
                   if (finished || destroyed) return
-                  Store.log(this, "Listening error $e (${errName(e)})")
+                  if (e != 6 && e != 7) Store.log(this, "Listening error $e (${errName(e)})")   // 6 and 7 just mean nothing clear was heard
                   if (test) { finished = true; say("Voice listening failed, error code $e.", "ack"); return }
                   when (e) {
                       9 -> { finished = true; say("I cannot use the microphone right now. Please use the notification buttons.", "ack") }
-                      12, 13 -> { if (useLang) { useLang = false; h.postDelayed({ startRecognizer() }, 300) } else retry() }
+                      12, 13 -> { if (offline) { offline = false; h.postDelayed({ startRecognizer() }, 300) } else if (useLang) { useLang = false; h.postDelayed({ startRecognizer() }, 300) } else retry() }   // missing offline language pack: use the online recognizer
                       // server / network trouble (11 = server disconnected): switch to the offline recognizer and retry quietly
                       1, 2, 4, 10, 11 -> {
-                          if (netFail++ == 0) offline = true
+                          if (netFail++ < 2) offline = !offline   // try the other recognizer (online/offline) before giving up
                           if (netFail <= 4) h.postDelayed({ startRecognizer() }, 500L * netFail) else retry()
                       }
                       // 7 = heard something but no match, 6 = heard nothing, 8 = busy: retry quietly without repeating the question
@@ -2377,6 +2377,19 @@ jobs:
               private val pollLock = Any()
               @Volatile private var lastGetCode = 0
               private var lastLive = 0L
+              private var lastDiagMsg = ""
+              private var lastDiagAt = 0L
+              private var lastDiagSent = ""
+
+              private fun setDiag(c: Context, s: String) { Store.sp(c).edit().putString("cmd_diag", s).apply() }
+
+              /** Writes a problem to the call log at most once an hour, so you can read it on the website. */
+              private fun diag(c: Context, msg: String) {
+                  val now = System.currentTimeMillis()
+                  if (msg == lastDiagMsg && now - lastDiagAt < 3_600_000L) return
+                  lastDiagMsg = msg; lastDiagAt = now
+                  Store.log(c, msg)
+              }
               private val skip = listOf("Listening error", "Heard:", "Test:", "Foreground mode", "Call watching", "No speech",
                   "Voice command", "Screening error", "SMS to ", "Call answered or ended")
 
@@ -2485,10 +2498,11 @@ jobs:
 
           /** Called every ~10 s by LiveService: runs website commands almost at once. False means the network or login failed, so the caller backs off. */
           fun fastPoll(c: Context): Boolean {
-              val tk = signIn(c) ?: return false
+              val tk = signIn(c) ?: run { setDiag(c, "login failed or no internet"); return false }
               lastGetCode = 0
               val applied = synchronized(pollLock) { pollCommands(c, tk) }
-              if (applied) sendStatus(c, tk)
+              val dg = Store.sp(c).getString("cmd_diag", "") ?: ""
+              if (applied || dg != lastDiagSent) { lastDiagSent = dg; sendStatus(c, tk) }   // also report when the check result changes
               val now = System.currentTimeMillis()
               if (now - lastLive > 5 * 60_000L) { lastLive = now; flush(c); sendStatus(c, tk) }   // keeps "last seen" fresh without waiting for the alarm
               return lastGetCode == 200
@@ -2506,7 +2520,7 @@ jobs:
                   val queued = (Store.sp(c).getString("cl_queue", "") ?: "").split("\n").count { it.isNotBlank() }
                   val obj = JSONObject().put("t", System.currentTimeMillis()).put("bat", level).put("chg", charging)
                       .put("busy", Store.busyUntil(c)).put("on", Store.flag(c, "enabled", true)).put("scr", screening)
-                      .put("q", queued).put("ver", "1.7.0").put("live", Store.flag(c, "live_cmds", false))
+                      .put("q", queued).put("ver", "1.7.0").put("live", Store.flag(c, "live_cmds", false)).put("pd", Store.sp(c).getString("cmd_diag", "") ?: "")
                       .put("lc", Store.sp(c).getLong("cmd_last_t", 0L)).put("lcm", Store.sp(c).getString("cmd_last", "") ?: "")
                   val e = encryptJson(c, obj) ?: return
                   val doc = JSONObject().put("name", "projects/$PROJECT/databases/(default)/documents/status/phone").put("fields", JSONObject()
@@ -2521,8 +2535,14 @@ jobs:
                   val (code, txt) = get("https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents/commands?pageSize=20", tk)
                   lastGetCode = code
                   if (code == 401) token = ""
-                  if (code != 200) return false
-                  val docs = JSONObject(txt).optJSONArray("documents") ?: return false
+                  if (code != 200) {
+                      setDiag(c, "HTTP $code" + (if (code == 403) " (Firestore rules refuse the phone)" else if (code == -1) " (no internet)" else ""))
+                      if (code == 403 || code == 401) diag(c, "Command check failed: HTTP $code. Publish the latest Firestore rules and check the phone account password.")
+                      return false
+                  }
+                  val docs = JSONObject(txt).optJSONArray("documents")
+                  setDiag(c, "HTTP 200, " + (docs?.length() ?: 0) + " waiting")
+                  if (docs == null) return false
                   val mySalt = Store.sp(c).getString("cl_salt", "") ?: ""
                   var applied = false
                   val dels = JSONArray()
@@ -2532,10 +2552,10 @@ jobs:
                       dels.put(JSONObject().put("delete", d.getString("name")))
                       try {
                           val f = d.getJSONObject("fields")
-                          if (f.getJSONObject("salt").getString("stringValue") != mySalt) continue
+                          if (f.getJSONObject("salt").getString("stringValue") != mySalt) { diag(c, "Command ignored: the website used a different key salt. Unlock the Calls page again, or set the call log up again in the app."); continue }
                           val j = JSONObject(decryptStr(c, f.getJSONObject("data").getString("stringValue")))
                           items.add(j.optLong("t", 0L) to j)
-                      } catch (e: Exception) { }   // unreadable or tampered: ignored (only your passphrase key can make a valid command)
+                      } catch (e: Exception) { diag(c, "Command ignored: could not decrypt it. The website passphrase must be the same as in the app.") }
                   }
                   items.sortBy { it.first }   // "30 min" then "I'm back" must run in that order
                   for ((_, j) in items) {
