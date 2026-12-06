@@ -1221,23 +1221,22 @@ jobs:
                   ann.addView(btn("Allow notification access") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, lp(t = 8))
                   // ---------- call log on my website ----------
                   val cl = card("Call log on my website", "Every call event is encrypted on this phone and sent to your private calls page, so you can follow calls while the phone is away")
-                  cl.addView(sw("Send call log to website", "cloud_log", false, "Needs the passphrase and phone account password below"))
+                  cl.addView(sw("Send call log to website", "cloud_log", false, "Needs the website password below"))
                   cl.addView(sw("Instant commands", "live_cmds", false, "Keeps a small notification on, so website buttons act in seconds instead of minutes") { LiveService.sync(this) })
                   cl.addView(btn("Allow background running") { try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(Uri.parse("package:$packageName"))) } catch (e: Exception) { } }, lp(t = 8))
                   val clPass = EditText(this).apply {
-                      hint = "Call log passphrase (you type it on the website)"; textSize = 14f
+                      hint = "Website password (the same one you type on the website)"; textSize = 14f
                       setTextColor(cText); setHintTextColor(Color.parseColor("#8A9695"))
                       background = shape(Color.parseColor("#F8FAFA"), 10, 1)
                       setPadding(dp(12), dp(10), dp(12), dp(10)); setSingleLine(true)
                       inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
                   }
                   cl.addView(clPass, lp(t = 8))
-                  cl.addView(field("Phone account password", "cl_pw", false).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }, lp(t = 8))
                   val clInfo = tv("", 12f, cMuted)
                   cl.addView(clInfo, lp(t = 6))
                   cl.addView(btn("Save and test") {
                       val pass = clPass.text.toString()
-                      if (pass.length < 6) { clInfo.text = "Use a passphrase of at least 6 characters."; return@btn }
+                      if (pass.length < 6) { clInfo.text = "Use a password of at least 6 characters."; return@btn }
                       clInfo.text = "Working... this takes a few seconds"
                       CloudLog.setup(this, pass) { ok, msg -> runOnUiThread { clInfo.text = msg; if (ok) clPass.setText("") } }
                   }, lp(t = 8))
@@ -2480,14 +2479,14 @@ jobs:
                           val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
                           val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
                               .generateSecret(PBEKeySpec(pass.toCharArray(), salt, ITER, 256)).encoded
-                          Store.sp(app).edit().putString("cl_salt", b64(salt)).putString("cl_key", b64(key)).putBoolean("cloud_log", true).apply()
+                          Store.sp(app).edit().putString("cl_salt", b64(salt)).putString("cl_key", b64(key)).putString("cl_pw", pass).putBoolean("cloud_log", true).apply()
                           token = ""
                           if (signIn(app) == null) {
-                              msg = "Saved, but sign-in failed. Check the phone account password and your internet."
+                              msg = "Saved, but sign-in failed. Check your internet, and that the phone account in Firebase uses this same password."
                           } else {
                               enqueue(app, "Call log connected")
                               if (flush(app)) {
-                                  ok = true; msg = "Connected. Open your calls page and unlock it with this passphrase."
+                                  ok = true; msg = "Connected. Open your calls page and unlock it with this password."
                                   Heartbeat.schedule(app)
                                   heartbeat(app)
                               }
@@ -2621,7 +2620,7 @@ jobs:
                   if (code == 401) token = ""
                   if (code != 200) {
                       setDiag(c, "HTTP $code" + (if (code == 403) " (Firestore rules refuse the phone)" else if (code == -1) " (no internet)" else ""))
-                      if (code == 403 || code == 401) diag(c, "Command check failed: HTTP $code. Publish the latest Firestore rules and check the phone account password.")
+                      if (code == 403 || code == 401) diag(c, "Command check failed: HTTP $code. Publish the latest Firestore rules and check the website password.")
                       return false
                   }
                   val docs = JSONObject(txt).optJSONArray("documents")
