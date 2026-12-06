@@ -27,7 +27,7 @@ jobs:
               namespace = "com.pickup.app"
               signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
               compileSdk = 36
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 17; versionName = "1.6.0" }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 18; versionName = "1.7.0" }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
@@ -52,6 +52,7 @@ jobs:
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
               <queries>
                   <intent><action android:name="android.speech.RecognitionService"/></intent>
                   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
@@ -69,6 +70,9 @@ jobs:
                       <intent-filter><action android:name="android.telecom.CallScreeningService"/></intent-filter>
                   </service>
                   <service android:name=".AssistantService" android:exported="false" android:foregroundServiceType="microphone"/>
+                  <service android:name=".LiveService" android:exported="false" android:foregroundServiceType="specialUse">
+                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Receives remote commands from the owner website"/>
+                  </service>
                   <receiver android:name=".ActionReceiver" android:exported="false"/>
                   <receiver android:name=".HeartbeatReceiver" android:exported="true">
                       <intent-filter>
@@ -1208,6 +1212,8 @@ jobs:
                   // ---------- call log on my website ----------
                   val cl = card("Call log on my website", "Every call event is encrypted on this phone and sent to your private calls page, so you can follow calls while the phone is away")
                   cl.addView(sw("Send call log to website", "cloud_log", false, "Needs the passphrase and phone account password below"))
+                  cl.addView(sw("Instant commands", "live_cmds", false, "Keeps a small notification on, so website buttons act in seconds instead of minutes") { LiveService.sync(this) })
+                  cl.addView(btn("Allow background running") { try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(Uri.parse("package:$packageName"))) } catch (e: Exception) { } }, lp(t = 8))
                   val clPass = EditText(this).apply {
                       hint = "Call log passphrase (you type it on the website)"; textSize = 14f
                       setTextColor(cText); setHintTextColor(Color.parseColor("#8A9695"))
@@ -1317,7 +1323,7 @@ jobs:
                   super.onResume()
                   try {
                       logView.text = Store.logText(this).ifBlank { "Nothing yet." }
-                      refreshStatus(); busyRefresh(); annRefresh(); handledRefresh(); Heartbeat.schedule(this); PickupWidget.refresh(this)
+                      refreshStatus(); busyRefresh(); annRefresh(); handledRefresh(); Heartbeat.schedule(this); LiveService.sync(this); PickupWidget.refresh(this)
                   } catch (e: Throwable) { }
               }
 
@@ -2368,6 +2374,9 @@ jobs:
               private val lock = Any()
               private var token = ""
               private var tokenExp = 0L
+              private val pollLock = Any()
+              @Volatile private var lastGetCode = 0
+              private var lastLive = 0L
               private val skip = listOf("Listening error", "Heard:", "Test:", "Foreground mode", "Call watching", "No speech",
                   "Voice command", "Screening error", "SMS to ", "Call answered or ended")
 
@@ -2471,8 +2480,19 @@ jobs:
                   flush(c)
                   val tk = signIn(c) ?: return
                   sendStatus(c, tk)
-                  if (pollCommands(c, tk)) sendStatus(c, tk)
+                  if (synchronized(pollLock) { pollCommands(c, tk) }) sendStatus(c, tk)
               }
+
+          /** Called every ~10 s by LiveService: runs website commands almost at once. False means the network or login failed, so the caller backs off. */
+          fun fastPoll(c: Context): Boolean {
+              val tk = signIn(c) ?: return false
+              lastGetCode = 0
+              val applied = synchronized(pollLock) { pollCommands(c, tk) }
+              if (applied) sendStatus(c, tk)
+              val now = System.currentTimeMillis()
+              if (now - lastLive > 5 * 60_000L) { lastLive = now; flush(c); sendStatus(c, tk) }   // keeps "last seen" fresh without waiting for the alarm
+              return lastGetCode == 200
+          }
 
               private fun sendStatus(c: Context, tk: String) {
                   val bi = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -2486,7 +2506,7 @@ jobs:
                   val queued = (Store.sp(c).getString("cl_queue", "") ?: "").split("\n").count { it.isNotBlank() }
                   val obj = JSONObject().put("t", System.currentTimeMillis()).put("bat", level).put("chg", charging)
                       .put("busy", Store.busyUntil(c)).put("on", Store.flag(c, "enabled", true)).put("scr", screening)
-                      .put("q", queued).put("ver", "1.7.0")
+                      .put("q", queued).put("ver", "1.7.0").put("live", Store.flag(c, "live_cmds", false))
                       .put("lc", Store.sp(c).getLong("cmd_last_t", 0L)).put("lcm", Store.sp(c).getString("cmd_last", "") ?: "")
                   val e = encryptJson(c, obj) ?: return
                   val doc = JSONObject().put("name", "projects/$PROJECT/databases/(default)/documents/status/phone").put("fields", JSONObject()
@@ -2499,6 +2519,7 @@ jobs:
               /** Reads commands the website left for us, runs the ones that decrypt with our key, then deletes them all. */
               private fun pollCommands(c: Context, tk: String): Boolean {
                   val (code, txt) = get("https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents/commands?pageSize=20", tk)
+                  lastGetCode = code
                   if (code == 401) token = ""
                   if (code != 200) return false
                   val docs = JSONObject(txt).optJSONArray("documents") ?: return false
@@ -2614,12 +2635,21 @@ jobs:
           import android.content.BroadcastReceiver
           import android.content.Context
           import android.content.Intent
+          import android.app.NotificationChannel
+          import android.app.NotificationManager
+          import android.app.Service
+          import android.content.pm.ServiceInfo
+          import android.os.Build
+          import android.os.IBinder
+          import androidx.core.app.NotificationCompat
+          import androidx.core.content.ContextCompat
 
           /** Wakes every ~2 minutes (and after a reboot / app update) to report status and fetch website commands. */
           class HeartbeatReceiver : BroadcastReceiver() {
               override fun onReceive(c: Context, i: Intent) {
                   val app = c.applicationContext
                   Heartbeat.schedule(app)   // book the next one first, so a slow network never breaks the chain
+                  LiveService.sync(app)     // starts or stops the instant-commands link after a reboot, update or toggle
                   if (!Store.flag(app, "cloud_log", false)) return
                   val pr = goAsync()
                   Thread {
@@ -2639,6 +2669,57 @@ jobs:
                       if (Store.flag(c, "cloud_log", false)) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 2 * 60_000L, pi)
                       else am.cancel(pi)
                   } catch (e: Exception) { }
+              }
+          }
+
+          /** Optional always-on link: asks for website commands every ~10 s while there is internet, so website buttons act in seconds instead of minutes. */
+          class LiveService : Service() {
+              @Volatile private var running = false
+              private var worker: Thread? = null
+
+              override fun onBind(i: Intent?): IBinder? = null
+
+              override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
+                  try {
+                      getSystemService(NotificationManager::class.java)
+                          .createNotificationChannel(NotificationChannel(CH, "Remote link", NotificationManager.IMPORTANCE_MIN))
+                      val n = NotificationCompat.Builder(this, CH).setSmallIcon(android.R.drawable.ic_menu_share)
+                          .setContentTitle("Pickup is connected").setContentText("Ready for commands from your website")
+                          .setOngoing(true).setPriority(NotificationCompat.PRIORITY_MIN).build()
+                      if (Build.VERSION.SDK_INT >= 34) startForeground(8, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(8, n)
+                  } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
+                  if (!running) {
+                      running = true
+                      worker = Thread { loop() }.also { it.isDaemon = true; it.start() }
+                  }
+                  return START_STICKY
+              }
+
+              private fun loop() {
+                  val app = applicationContext
+                  while (running) {
+                      if (!Store.flag(app, "cloud_log", false) || !Store.flag(app, "live_cmds", false)) break
+                      val wait = try { if (CloudLog.fastPoll(app)) 10_000L else 40_000L } catch (e: Exception) { 40_000L }
+                      try { Thread.sleep(wait) } catch (e: InterruptedException) { break }
+                  }
+                  running = false
+                  stopSelf()
+              }
+
+              override fun onDestroy() { running = false; worker?.interrupt(); super.onDestroy() }
+
+              companion object {
+                  private const val CH = "pickup_live"
+
+                  /** Starts the link when both "Send call log to website" and "Instant commands" are on, stops it otherwise. */
+                  fun sync(c: Context) {
+                      try {
+                          val app = c.applicationContext
+                          val i = Intent(app, LiveService::class.java)
+                          if (Store.flag(app, "cloud_log", false) && Store.flag(app, "live_cmds", false)) ContextCompat.startForegroundService(app, i)
+                          else app.stopService(i)
+                      } catch (e: Exception) { }
+                  }
               }
           }
           PICKUP_EOF
