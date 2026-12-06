@@ -75,7 +75,7 @@ jobs:
                   </service>
                   <receiver android:name=".ActionReceiver" android:exported="false"/>
                   <service android:name=".OfflineTile" android:exported="true" android:label="Pickup offline"
-                      android:icon="@android:drawable/ic_lock_airplane_mode"
+                      android:icon="@drawable/tile_offline"
                       android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
                       <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
                   </service>
@@ -2399,6 +2399,15 @@ jobs:
               <stroke android:width="1dp" android:color="#00796B"/>
               <corners android:radius="18dp"/>
           </shape>
+          PICKUP_EOF
+          cat > app/src/main/res/drawable/tile_offline.xml <<'PICKUP_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp" android:height="24dp"
+              android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFFFF"
+                  android:pathData="M21,16v-2l-8,-5V3.5c0,-0.83 -0.67,-1.5 -1.5,-1.5S10,2.67 10,3.5V9l-8,5v2l8,-2.5V19l-2,1.5V22l3.5,-1l3.5,1v-1.5L13,19v-5.5L21,16z"/>
+          </vector>
           PICKUP_EOF
           cat > app/src/main/res/xml/pickup_widget_info.xml <<'PICKUP_EOF'
           <?xml version="1.0" encoding="utf-8"?>
