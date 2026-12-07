@@ -1,0 +1,1386 @@
+name: Build Signal Finder APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/signalfinder.yml']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Create project files
+        run: |
+          mkdir -p $HOME/signalfinder && cd $HOME/signalfinder
+          mkdir -p app/src/main/java/com/signalfinder/app app/src/main/assets/signalfinder app/src/main/res/mipmap-xxxhdpi app/src/main/res/values app/src/main/res/values-night
+          echo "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" | base64 -d > app/debug.keystore
+          echo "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" | base64 -d > app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cat > app/build.gradle.kts <<'SF_EOF'
+          plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+          android {
+              namespace = "com.signalfinder.app"
+              signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
+              compileSdk = 36
+              defaultConfig { applicationId = "com.signalfinder.app"; minSdk = 26; targetSdk = 36; versionCode = 1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0); versionName = "1.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0") }
+              compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies { implementation("androidx.core:core-ktx:1.13.1"); implementation("androidx.webkit:webkit:1.12.1") }
+          SF_EOF
+          cat > app/src/main/AndroidManifest.xml <<'SF_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+              <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
+              <uses-feature android:name="android.hardware.telephony" android:required="false"/>
+              <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
+              <uses-feature android:name="android.hardware.sensor.compass" android:required="false"/>
+              <queries>
+                  <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
+              </queries>
+              <application android:allowBackup="false" android:label="Signal Finder" android:icon="@mipmap/ic_launcher" android:theme="@style/AppTheme">
+                  <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
+                      android:configChanges="orientation|screenSize|keyboardHidden|uiMode|density|smallestScreenSize|screenLayout">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          SF_EOF
+          cat > app/src/main/res/values/styles.xml <<'SF_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar"/>
+          </resources>
+          SF_EOF
+          cat > app/src/main/res/values-night/styles.xml <<'SF_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:Theme.Material.NoActionBar"/>
+          </resources>
+          SF_EOF
+          cat > app/src/main/java/com/signalfinder/app/MainActivity.kt <<'SF_EOF'
+          package com.signalfinder.app
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Context
+          import android.content.Intent
+          import android.media.AudioAttributes
+          import android.media.AudioFocusRequest
+          import android.media.AudioManager
+          import android.speech.tts.TextToSpeech
+          import android.speech.tts.UtteranceProgressListener
+          import java.util.Locale
+          import android.content.pm.PackageManager
+          import android.graphics.Color
+          import android.os.Build
+          import android.os.Bundle
+          import android.view.ViewGroup
+          import android.view.WindowManager
+          import android.webkit.GeolocationPermissions
+          import android.webkit.JavascriptInterface
+          import android.webkit.WebChromeClient
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebResourceResponse
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.window.OnBackInvokedDispatcher
+          import android.widget.FrameLayout
+          import androidx.core.view.ViewCompat
+          import androidx.core.view.WindowCompat
+          import androidx.core.view.WindowInsetsCompat
+          import androidx.webkit.WebViewAssetLoader
+          import org.json.JSONObject
+
+          /** Signal Finder: compass, signal strength, navigation with spoken updates, and network mapping along the way. */
+          class MainActivity : Activity() {
+              private lateinit var wv: WebView
+              private var topDp = 0
+              private var bottomDp = 0
+              private var geoCb: GeolocationPermissions.Callback? = null
+              private var geoOrigin: String? = null
+              private var phoneId = -1
+              private var tts: TextToSpeech? = null
+              private var ttsReady = false
+              private var focus: AudioFocusRequest? = null
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  WindowCompat.setDecorFitsSystemWindows(window, false)
+                  window.statusBarColor = Color.TRANSPARENT
+                  window.navigationBarColor = Color.TRANSPARENT
+
+                  val root = FrameLayout(this)
+                  wv = WebView(this)
+                  wv.setBackgroundColor(Color.TRANSPARENT)
+                  root.addView(wv, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                  setContentView(root)
+
+                  // The page draws under the system bars and keeps clear of them with these two values.
+                  ViewCompat.setOnApplyWindowInsetsListener(root) { _, ins ->
+                      val i = ins.getInsets(WindowInsetsCompat.Type.systemBars())
+                      val d = resources.displayMetrics.density
+                      topDp = Math.round(i.top / d)
+                      bottomDp = Math.round(i.bottom / d)
+                      pushInsets()
+                      ins
+                  }
+
+                  val loader = WebViewAssetLoader.Builder()
+                      .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+                      .build()
+                  val s = wv.settings
+                  s.javaScriptEnabled = true
+                  s.domStorageEnabled = true
+                  s.allowFileAccess = false
+                  s.allowContentAccess = false
+                  s.setGeolocationEnabled(true)
+                  s.mediaPlaybackRequiresUserGesture = true
+
+                  wv.addJavascriptInterface(Bridge(), "SFBridge")
+                  wv.webViewClient = object : WebViewClient() {
+                      override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                          loader.shouldInterceptRequest(request.url)
+
+                      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                          val u = request.url
+                          if (u.host == "appassets.androidplatform.net") return false
+                          try { startActivity(Intent(Intent.ACTION_VIEW, u)) } catch (e: Exception) { }
+                          return true
+                      }
+
+                      override fun onPageFinished(view: WebView, url: String?) { pushInsets() }
+                  }
+                  wv.webChromeClient = object : WebChromeClient() {
+                      override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+                          if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                              callback.invoke(origin, true, false)
+                          } else {
+                              geoOrigin = origin; geoCb = callback
+                              requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 78)
+                          }
+                      }
+                  }
+
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBackOrFinish() }
+                  }
+                  initTts()
+                  wv.loadUrl("https://appassets.androidplatform.net/assets/signalfinder/index.html")
+              }
+
+              private val navAttrs = AudioAttributes.Builder()
+                  .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                  .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+              private fun initTts() {
+                  tts = TextToSpeech(this) { st ->
+                      val t = tts
+                      if (st == TextToSpeech.SUCCESS && t != null) {
+                          var r = t.setLanguage(Locale("en", "IN"))
+                          if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) r = t.setLanguage(Locale.US)
+                          t.setAudioAttributes(navAttrs)
+                          t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                              override fun onStart(id: String?) { }
+                              override fun onDone(id: String?) { releaseFocus() }
+                              @Deprecated("Deprecated in Java")
+                              override fun onError(id: String?) { releaseFocus() }
+                          })
+                          ttsReady = true
+                      }
+                  }
+              }
+
+              private fun speak(text: String, flush: Boolean) {
+                  val t = tts ?: return
+                  if (!ttsReady || text.isBlank()) return
+                  try {
+                      val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                      if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(navAttrs).build()
+                      am.requestAudioFocus(focus!!)
+                  } catch (e: Exception) { }
+                  t.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "sf" + System.nanoTime())
+              }
+
+              private fun releaseFocus() {
+                  try {
+                      val f = focus ?: return
+                      (getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(f)
+                  } catch (e: Exception) { }
+              }
+
+              private fun goBackOrFinish() { if (wv.canGoBack()) wv.goBack() else finish() }
+
+              @Deprecated("Deprecated in Java")
+              override fun onBackPressed() {
+                  if (Build.VERSION.SDK_INT >= 33) super.onBackPressed() else goBackOrFinish()
+              }
+
+              private fun pushInsets() {
+                  wv.evaluateJavascript(
+                      "document.documentElement.style.setProperty('--safe-area-inset-top','${topDp}px');" +
+                      "document.documentElement.style.setProperty('--safe-area-inset-bottom','${bottomDp}px');", null)
+              }
+
+              override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+                  super.onRequestPermissionsResult(code, perms, res)
+                  val ok = res.any { it == PackageManager.PERMISSION_GRANTED }
+                  if (code == 78) {
+                      try { geoCb?.invoke(geoOrigin, ok, false) } catch (e: Exception) { }
+                      geoCb = null; geoOrigin = null
+                  } else if (code == 77) {
+                      if (phoneId >= 0) reply(phoneId, true, "{\"granted\":$ok}")
+                      phoneId = -1
+                  }
+              }
+
+              override fun onDestroy() {
+                  try { tts?.stop(); tts?.shutdown() } catch (e: Exception) { }
+                  try { wv.removeJavascriptInterface("SFBridge"); (wv.parent as? ViewGroup)?.removeView(wv); wv.destroy() } catch (e: Exception) { }
+                  super.onDestroy()
+              }
+
+              private fun reply(id: Int, ok: Boolean, json: String) {
+                  runOnUiThread { try { wv.evaluateJavascript("window.__pf($id,$ok,$json)", null) } catch (e: Exception) { } }
+              }
+
+              inner class Bridge {
+                  @JavascriptInterface
+                  fun call(id: Int, plugin: String, method: String, args: String) {
+                      try {
+                          when ("$plugin.$method") {
+                              "SignalInfo.getSignal" -> Thread {
+                                  try { reply(id, true, SignalReader.read(this@MainActivity).toString()) }
+                                  catch (e: Throwable) { reply(id, true, "{}") }
+                              }.start()
+                              "SignalInfo.requestPhone" -> runOnUiThread {
+                                  if (checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+                                      reply(id, true, "{\"granted\":true}")
+                                  } else {
+                                      phoneId = id
+                                      requestPermissions(arrayOf(Manifest.permission.READ_PHONE_STATE), 77)
+                                  }
+                              }
+                              "SignalInfo.keepAwake" -> {
+                                  val on = JSONObject(args).optBoolean("on", true)
+                                  runOnUiThread {
+                                      if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                      else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                  }
+                                  reply(id, true, "{}")
+                              }
+                              "Tts.speak" -> {
+                                  val a = JSONObject(args)
+                                  speak(a.optString("text"), a.optBoolean("flush", false))
+                                  reply(id, true, "{}")
+                              }
+                              "Share.share" -> {
+                                  val a = JSONObject(args)
+                                  val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                      .putExtra(Intent.EXTRA_SUBJECT, a.optString("title"))
+                                      .putExtra(Intent.EXTRA_TEXT, a.optString("text"))
+                                  runOnUiThread { try { startActivity(Intent.createChooser(send, a.optString("dialogTitle", "Share"))) } catch (e: Exception) { } }
+                                  reply(id, true, "{}")
+                              }
+                              else -> reply(id, false, JSONObject.quote("Not supported: $plugin.$method"))
+                          }
+                      } catch (e: Throwable) {
+                          reply(id, false, JSONObject.quote(e.message ?: "error"))
+                      }
+                  }
+
+                  /** The page tells us whether its background is light, so the status and navigation bar icons stay readable. */
+                  @JavascriptInterface
+                  fun bars(light: Boolean) {
+                      runOnUiThread {
+                          try {
+                              val c = WindowCompat.getInsetsController(window, window.decorView)
+                              c.isAppearanceLightStatusBars = light
+                              c.isAppearanceLightNavigationBars = light
+                          } catch (e: Exception) { }
+                      }
+                  }
+              }
+          }
+          SF_EOF
+          cat > app/src/main/java/com/signalfinder/app/SignalReader.kt <<'SF_EOF'
+          package com.signalfinder.app
+
+          import android.content.Context
+          import android.net.ConnectivityManager
+          import android.net.NetworkCapabilities
+          import android.net.wifi.WifiManager
+          import android.os.Build
+          import android.telephony.CellIdentityNr
+          import android.telephony.CellInfo
+          import android.telephony.CellInfoCdma
+          import android.telephony.CellInfoGsm
+          import android.telephony.CellInfoLte
+          import android.telephony.CellInfoNr
+          import android.telephony.CellInfoWcdma
+          import android.telephony.CellSignalStrength
+          import android.telephony.CellSignalStrengthCdma
+          import android.telephony.CellSignalStrengthGsm
+          import android.telephony.CellSignalStrengthLte
+          import android.telephony.CellSignalStrengthNr
+          import android.telephony.CellSignalStrengthTdscdma
+          import android.telephony.CellSignalStrengthWcdma
+          import android.telephony.TelephonyManager
+          import org.json.JSONObject
+
+          /** Reads the real radio numbers (dBm, band, 2G to 5G, SA or NSA) for the Signal Finder screen. Nothing leaves the phone. */
+          object SignalReader {
+              private const val NA = Int.MAX_VALUE
+
+              private class Cell(val dbm: Int, val level: Int, val rank: Int, val tech: String, val rsrq: Int?, val sinr: Int?)
+
+              fun read(ctx: Context): JSONObject {
+                  val r = JSONObject()
+                  var transport = "none"
+                  try {
+                      val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                      val n = cm.activeNetwork
+                      if (n != null) {
+                          val nc = cm.getNetworkCapabilities(n)
+                          if (nc != null) {
+                              transport = when {
+                                  nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                                  nc.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
+                                  nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                                  else -> "other"
+                              }
+                          }
+                      }
+                  } catch (e: Throwable) { }
+                  r.put("transport", transport)
+
+                  if (transport == "wifi") {
+                      try {
+                          val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                          @Suppress("DEPRECATION")
+                          val wi = wm.connectionInfo
+                          if (wi != null && wi.rssi > -127) {
+                              r.put("dbm", wi.rssi)
+                              r.put("tech", "Wi-Fi")
+                              r.put("source", "radio")
+                          }
+                      } catch (e: Throwable) { }
+                      return r
+                  }
+
+                  val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+                  if (tm != null) {
+                      try { r.put("operator", tm.networkOperatorName) } catch (e: Throwable) { }
+                      var infos: List<CellInfo>? = null
+                      try { infos = tm.allCellInfo } catch (e: Throwable) { }   // needs location permission
+                      val c = readCell(tm, infos)
+                      if (c != null) {
+                          r.put("dbm", c.dbm)
+                          r.put("tech", c.tech)
+                          r.put("level", c.level)
+                          r.put("source", "radio")
+                          if (c.rsrq != null) r.put("rsrq", c.rsrq)
+                          if (c.sinr != null) r.put("sinr", c.sinr)
+                          val band = bandFor(infos, c.tech)
+                          if (band != null) r.put("band", band)
+                          if (c.tech == "5G") r.put("mode", modeFor(tm, infos))
+                      }
+                  }
+                  return r
+              }
+
+              private fun readCell(tm: TelephonyManager, infos: List<CellInfo>?): Cell? {
+                  var best: Cell? = null
+                  if (Build.VERSION.SDK_INT >= 28) {
+                      try {
+                          val ss = tm.signalStrength
+                          if (ss != null) for (c in ss.cellSignalStrengths) best = better(best, c)
+                      } catch (e: Throwable) { }
+                  }
+                  if (best == null && infos != null) {
+                      for (ci in infos) {
+                          if (!ci.isRegistered) continue
+                          val c: CellSignalStrength? = when {
+                              Build.VERSION.SDK_INT >= 29 && ci is CellInfoNr -> ci.cellSignalStrength
+                              ci is CellInfoLte -> ci.cellSignalStrength
+                              ci is CellInfoWcdma -> ci.cellSignalStrength
+                              ci is CellInfoGsm -> ci.cellSignalStrength
+                              ci is CellInfoCdma -> ci.cellSignalStrength
+                              else -> null
+                          }
+                          if (c != null) best = better(best, c)
+                      }
+                  }
+                  return best
+              }
+
+              /** Keeps the highest generation with a valid reading (5G > 4G > 3G > 2G). */
+              private fun better(cur: Cell?, c: CellSignalStrength): Cell? {
+                  var rank = 0
+                  var tech = ""
+                  var rsrq: Int? = null
+                  var sinr: Int? = null
+                  var dbm = c.dbm
+                  if (Build.VERSION.SDK_INT >= 29 && c is CellSignalStrengthNr) {
+                      rank = 5; tech = "5G"
+                      if (c.ssRsrp != NA) dbm = c.ssRsrp
+                      if (c.ssRsrq != NA) rsrq = c.ssRsrq
+                      if (c.ssSinr != NA) sinr = c.ssSinr
+                  } else if (c is CellSignalStrengthLte) {
+                      rank = 4; tech = "4G"
+                      if (c.rsrp != NA) dbm = c.rsrp
+                      if (c.rsrq != NA) rsrq = c.rsrq
+                      if (c.rssnr != NA) sinr = c.rssnr
+                  } else if (c is CellSignalStrengthWcdma || (Build.VERSION.SDK_INT >= 29 && c is CellSignalStrengthTdscdma)) {
+                      rank = 3; tech = "3G"
+                  } else if (c is CellSignalStrengthGsm || c is CellSignalStrengthCdma) {
+                      rank = 2; tech = "2G"
+                  } else {
+                      return cur
+                  }
+                  if (dbm == NA || dbm > -30 || dbm < -150) return cur   // invalid reading
+                  if (cur == null || rank > cur.rank) return Cell(dbm, c.level, rank, tech, rsrq, sinr)
+                  return cur
+              }
+
+              /** Band of the serving cell, like n28, n78 or B3 (Android 11 and newer). */
+              private fun bandFor(infos: List<CellInfo>?, tech: String): String? {
+                  if (infos == null || Build.VERSION.SDK_INT < 30) return null
+                  var first: String? = null
+                  try {
+                      for (ci in infos) {
+                          var b: String? = null
+                          if (tech == "5G" && ci is CellInfoNr) {
+                              val bs = (ci.cellIdentity as CellIdentityNr).bands
+                              if (bs.isNotEmpty()) b = "n" + bs[0]
+                          } else if (tech == "4G" && ci is CellInfoLte) {
+                              val bs = ci.cellIdentity.bands
+                              if (bs.isNotEmpty()) b = "B" + bs[0]
+                          }
+                          if (b != null) {
+                              if (ci.isRegistered) return b
+                              if (first == null) first = b
+                          }
+                      }
+                  } catch (e: Throwable) { }
+                  return first
+              }
+
+              /** SA (standalone 5G) or NSA (5G on top of 4G). Exact when phone-state permission is granted. */
+              private fun modeFor(tm: TelephonyManager, infos: List<CellInfo>?): String {
+                  var regNr = false
+                  var regLte = false
+                  if (infos != null) {
+                      for (ci in infos) {
+                          if (!ci.isRegistered) continue
+                          if (Build.VERSION.SDK_INT >= 29 && ci is CellInfoNr) regNr = true
+                          else if (ci is CellInfoLte) regLte = true
+                      }
+                  }
+                  var mode = if (regNr && !regLte) "SA" else "NSA"
+                  try {
+                      val dt = tm.dataNetworkType
+                      if (dt == TelephonyManager.NETWORK_TYPE_NR) mode = "SA"
+                      else if (dt == TelephonyManager.NETWORK_TYPE_LTE) mode = "NSA"
+                  } catch (e: Throwable) { }
+                  return mode
+              }
+          }
+          SF_EOF
+          cat > app/src/main/assets/signalfinder/index.html <<'SF_EOF'
+          <!DOCTYPE html>
+          <html lang="en"><head><meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+          <title>Signal Finder</title>
+          <script>
+          (function(){var cb={},n=0;
+          window.__pf=function(id,ok,d){var c=cb[id];if(!c)return;delete cb[id];ok?c.res(d):c.rej(new Error(String(d)))};
+          function reg(name){return new Proxy({},{get:function(_,m){if(m==='then')return undefined;
+          return function(a){return new Promise(function(res,rej){var id=++n;cb[id]={res:res,rej:rej};
+          try{SFBridge.call(id,name,String(m),JSON.stringify(a||{}))}catch(e){delete cb[id];rej(e)}})}}})}
+          window.Capacitor={isNativePlatform:function(){return true},registerPlugin:reg};
+          function bars(){try{var c=getComputedStyle(document.body).backgroundColor.match(/\d+/g);if(!c)return;
+          SFBridge.bars((0.299*c[0]+0.587*c[1]+0.114*c[2])>140)}catch(e){}}
+          document.addEventListener('DOMContentLoaded',function(){bars();setTimeout(bars,400);
+          try{new MutationObserver(bars).observe(document.documentElement,{attributes:true})}catch(e){}
+          try{matchMedia('(prefers-color-scheme:dark)').addEventListener('change',function(){setTimeout(bars,50)})}catch(e){}});
+          })();
+          </script>
+          <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+          <meta name="theme-color" content="#0b0e13">
+          <style>
+          :root{--bg:#f2f4f7;--card:#fff;--tx:#10141b;--mu:#6b7380;--ac:#14a05a;--bd:#e2e6eb;--rad:#e8edf2;--ring:#d3dae3;color-scheme:light;box-sizing:border-box;padding-top:var(--safe-area-inset-top,env(safe-area-inset-top,0px));padding-bottom:var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))}
+          @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b0e13;--card:#151a22;--tx:#eef1f5;--mu:#8e98a8;--ac:#3ddc84;--bd:#242b36;--rad:#111720;--ring:#222b37;color-scheme:dark}}
+          :root[data-theme="dark"]{--bg:#0b0e13;--card:#151a22;--tx:#eef1f5;--mu:#8e98a8;--ac:#3ddc84;--bd:#242b36;--rad:#111720;--ring:#222b37;color-scheme:dark}
+          *{box-sizing:border-box}html,body{height:100%;margin:0;overflow:hidden}
+          body{background:var(--bg);color:var(--tx);font:15px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
+          [hidden]{display:none!important}
+          #app{position:relative;height:100%;max-width:480px;margin:0 auto;padding:8px 12px 10px;display:flex;flex-direction:column;gap:8px}
+          header{display:flex;justify-content:space-between;align-items:center}h1{font-size:17px;margin:0}
+          .chips{display:flex;gap:5px}.chip{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:99px;background:var(--card);border:1px solid var(--bd);color:var(--mu)}.chip.ok{color:var(--ac);border-color:var(--ac)}
+          .guide{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--bd);border-radius:16px;padding:8px 12px}
+          #arrow{width:50px;height:50px;flex:none;transition:transform .12s linear}
+          #msg{font-size:18px;font-weight:700;line-height:1.15}#sub{color:var(--mu);font-size:12px;margin-top:2px}
+          .mapwrap{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+          .cvbox{position:relative}canvas{width:100%;height:100%;display:block}
+          #vm{position:absolute;top:4px;right:4px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:99px;padding:5px 9px;font:600 11px system-ui}
+          #spots{display:flex;gap:6px;min-height:32px;align-items:center}#spots small{color:var(--mu);font-size:12px;margin:0 auto}
+          #spots button{flex:1;padding:7px 4px;border-radius:12px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:700 12px system-ui}#spots button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+          .panel{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+          .sig{display:flex;justify-content:space-between;align-items:center}.big b{font-size:28px;line-height:1}.big span{display:block;color:var(--mu);font-size:12px;font-weight:600}
+          .mini{display:flex;gap:14px;text-align:center}.mini b{display:block;font-size:15px}.mini span{font-size:10.5px;color:var(--mu)}
+          .bar{position:relative;height:8px;border-radius:99px;background:linear-gradient(90deg,hsl(0 90% 50%),hsl(60 90% 50%),hsl(120 90% 45%));overflow:hidden}.bar i{position:absolute;right:0;top:0;height:100%;width:100%;background:var(--card);transition:width .4s}
+          .seg{display:grid;grid-template-columns:1fr 1.3fr;gap:4px;background:var(--bg);border-radius:12px;padding:3px}
+          .seg button{border:0;background:none;padding:8px;border-radius:9px;font:600 13px system-ui;color:var(--mu)}.seg button.on{background:var(--ac);color:#fff}
+          .row{display:flex;gap:8px}.row button{flex:1;padding:12px;border-radius:13px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:700 15px system-ui}.row button.p{flex:2.2;background:var(--ac);color:#fff;border-color:var(--ac)}
+          button:active{transform:scale(.97)}
+          #ov{position:absolute;inset:0;z-index:10;background:var(--bg);display:flex;flex-direction:column;justify-content:center;gap:10px;padding:24px}
+          #ov h2{margin:0;font-size:24px}#ov p{margin:0 0 6px;color:var(--mu)}
+          .pr{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--bd)}.pr b{font-size:14px;color:var(--mu)}.pr b.ok{color:var(--ac)}.pr b.bad{color:#e5484d}
+          .cta{padding:15px;border-radius:14px;border:0;background:var(--ac);color:#fff;font:700 16px system-ui;margin-top:8px}.cta:disabled{opacity:.6}
+          .alt{display:block;text-align:center;padding:12px;border-radius:14px;border:1px solid var(--bd);background:var(--card);color:var(--tx);text-decoration:none;font:600 14px system-ui}
+          #pMsg{color:var(--mu);font-size:12px}
+          header{gap:6px}h1{font-size:16px;white-space:nowrap}.hb{display:flex;gap:4px}.hb button{width:34px;height:30px;border-radius:10px;border:1px solid var(--bd);background:var(--card);font-size:15px;padding:0}
+          #sheet{position:absolute;inset:0;z-index:20;background:rgba(0,0,0,.45);display:flex;align-items:flex-end}
+          .sh{width:100%;max-height:86%;overflow:auto;background:var(--bg);border-radius:22px 22px 0 0;padding:14px 14px calc(16px + var(--safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:12px}
+          .shh{display:flex;justify-content:space-between;align-items:center}.shh b{font-size:18px}.shh button{border:0;background:var(--card);border-radius:50%;width:32px;height:32px;color:var(--tx)}
+          .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--card);border-radius:12px;padding:3px}.tabs button{border:0;background:none;padding:9px;border-radius:9px;font:600 14px system-ui;color:var(--mu)}.tabs button.on{background:var(--ac);color:#fff}
+          .row2{display:flex;gap:8px}.row2 button{flex:1;padding:12px;border-radius:12px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:700 14px system-ui}.row2 button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+          .it{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;margin-top:8px;background:var(--card);border:1px solid var(--bd);border-radius:14px}.it small{display:block;color:var(--mu)}.it button{border:1px solid var(--bd);background:var(--bg);color:var(--tx);border-radius:10px;padding:7px 10px;margin-left:6px;font:600 13px system-ui}
+          .mu{color:var(--mu);font-size:13px;margin:6px 0}.st{display:flex;flex-direction:column;gap:6px}.st label{font:700 11.5px system-ui;color:var(--mu);text-transform:uppercase;letter-spacing:.04em;margin-top:6px}
+          .sg{display:flex;gap:4px;background:var(--card);border-radius:12px;padding:3px}.sg button{flex:1;border:0;background:none;padding:9px;border-radius:9px;font:600 13px system-ui;color:var(--mu)}.sg button.on{background:var(--ac);color:#fff}
+          #toast{position:absolute;left:50%;bottom:110px;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:9px 14px;border-radius:99px;font:600 13px system-ui;z-index:30;max-width:90%;text-align:center}
+          .tabs2{display:flex;gap:3px;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:2px}.tabs2 button{border:0;background:none;padding:6px 9px;border-radius:10px;font:700 13px system-ui;color:var(--mu)}.tabs2 button.on{background:var(--ac);color:#fff}
+          header .chip{margin-left:auto}
+          .pg{display:flex;flex-direction:column;gap:8px;flex:1;min-height:0}
+          #attr{font-size:10px;color:var(--mu);text-align:center;min-height:12px;margin:-4px 0 -2px;visibility:hidden}#attr a{color:var(--mu)}
+          .seg.e{grid-template-columns:1fr 1fr}
+          #cw{position:relative;flex:1;min-height:0;border-radius:16px;overflow:hidden;border:1px solid var(--bd)}#cw canvas{width:100%;height:100%;display:block;touch-action:none}
+          .zb{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:6px}.zb button{width:36px;height:36px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:700 16px system-ui;padding:0}
+          #covInfo{font-size:12.5px;color:var(--mu);min-height:17px}.cps{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}.cp{font-size:12px;background:var(--card);border:1px solid var(--bd);border-radius:99px;padding:4px 9px}
+          .cards{display:flex;flex-direction:column;gap:8px;overflow:auto}.cd{display:block;text-decoration:none;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 14px}.cd b{display:block;font-size:15px}.cd span{display:block;color:var(--mu);font-size:12.5px;margin-top:2px}.cd i{float:right;color:var(--ac);font-style:normal;font-weight:700}
+          .in{width:100%;padding:11px;border-radius:10px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:13px system-ui}
+          .tabs{grid-template-columns:repeat(3,1fr)!important}
+          :root[data-theme="sun"]{--bg:#fff;--card:#fff;--tx:#000;--mu:#1c1c1c;--ac:#0a6b2b;--bd:#111;--rad:#f0f0f0;--ring:#8a8a8a;color-scheme:light}
+          :root[data-theme="sun"] .big b{font-size:36px;font-weight:900}:root[data-theme="sun"] #msg{font-size:21px}:root[data-theme="sun"] .mini{gap:8px}:root[data-theme="sun"] .mini b{font-size:17px}
+          .big{min-width:0}.mini div[onclick],#cPk{cursor:pointer}
+          .mk{display:grid;grid-template-columns:48px 1fr auto;gap:10px;align-items:center;padding:12px;margin-top:8px;border:2px solid var(--bd);border-radius:14px;background:var(--card)}.mk.best{border-color:var(--ac);box-shadow:0 0 0 2px var(--ac) inset}
+          .mk .l{font:800 24px system-ui;text-align:center}.mk .v{font:800 28px/1.1 system-ui}.mk small{display:block;color:var(--mu);font-size:12.5px;margin-top:2px}
+          .mk button{border:1px solid var(--bd);background:var(--bg);color:var(--tx);border-radius:10px;padding:8px 10px;margin:2px;font:700 13px system-ui}.mbar{height:8px;border-radius:99px;background:var(--rad);overflow:hidden;margin-top:6px}.mbar i{display:block;height:100%}
+          #nv{position:fixed;inset:0;z-index:50;background:var(--bg);color:var(--tx);font:14px system-ui,sans-serif}
+          #nv[hidden]{display:none}
+          #nvMap{position:absolute;inset:0;z-index:0}
+          #nvTop{position:absolute;left:0;right:0;top:0;z-index:600;padding-top:var(--safe-area-inset-top,0px);pointer-events:none}
+          #nvTop>*{pointer-events:auto}
+          #nvBan{display:flex;gap:12px;align-items:center;background:#0f7b4a;color:#fff;padding:12px 16px;box-shadow:0 2px 8px #0005}
+          #nvBan svg{width:46px;height:46px;flex:none;transition:transform .2s}
+          #nvBan b{display:block;font-size:28px;line-height:1.1}#nvBan span{display:block;font-size:15px;opacity:.95}
+          #nvSearch{display:flex;gap:6px;margin:8px;background:var(--card);border-radius:14px;padding:5px;box-shadow:0 2px 10px #0004}
+          #nvSearch button{border:0;background:none;font-size:18px;width:40px;color:var(--tx)}
+          #nvQ{flex:1;border:0;background:none;color:var(--tx);font:15px system-ui;min-width:0;outline:0}
+          #nvRes{margin:0 8px;background:var(--card);border-radius:14px;max-height:40vh;overflow:auto;box-shadow:0 2px 10px #0004}
+          #nvRes div{padding:11px 14px;border-bottom:1px solid var(--bd);font-size:14px}#nvRes small{display:block;color:var(--mu);font-size:12px}
+          #nvSide{position:absolute;right:10px;top:50%;transform:translateY(-50%);z-index:600;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+          #nvSide>*{background:var(--card);border-radius:14px;box-shadow:0 2px 8px #0004;border:0;color:var(--tx)}
+          #nvSig{padding:7px 10px;text-align:center}#nvSig b{display:block;font-size:17px}#nvSig span{font-size:11px;color:var(--mu)}
+          .nvSw{display:flex;align-items:center;gap:7px;padding:8px 10px;font:700 12px system-ui}
+          .nvSw input{display:none}.nvSw i{width:34px;height:20px;border-radius:99px;background:#9aa3ad;position:relative;transition:.2s}
+          .nvSw i:after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.2s}
+          .nvSw input:checked+i{background:var(--ac)}.nvSw input:checked+i:after{left:16px}
+          #nvSide button{width:44px;height:44px;font-size:19px}
+          #nvBot{position:absolute;left:0;right:0;bottom:0;z-index:600;background:var(--card);border-radius:18px 18px 0 0;box-shadow:0 -2px 12px #0004;padding:12px 16px calc(12px + var(--safe-area-inset-bottom,0px))}
+          #nvBot button{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:14px;font:700 15px system-ui;padding:12px 14px}
+          #nvBot button.p{background:#188038;color:#fff;border-color:#188038;flex:1}
+          .nvRow{display:flex;gap:8px;align-items:center;margin-top:10px}
+          #nvPT{font-size:20px;font-weight:800}#nvPS{display:block;color:var(--mu);margin-top:2px}
+          #nvRun{display:flex;gap:14px;align-items:center}#nvRun>div{flex:1;text-align:center}#nvRun b{display:block;font-size:24px;color:#188038}#nvRun span{font-size:12px;color:var(--mu)}
+          #nvRun .nvEta b{font-size:28px}#nvInt{padding:11px 8px;border-radius:12px;border:1px solid var(--bd);background:var(--card);color:var(--tx);font:600 13px system-ui}
+          #nvSum b{font-size:18px}#nvSum p{margin:6px 0;color:var(--mu)}
+          #nvT{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);z-index:700;background:#222;color:#fff;padding:9px 14px;border-radius:99px;font:600 13px system-ui;max-width:88%;text-align:center}
+          .nvMe{width:30px;height:30px}.nvMe i{display:block;width:30px;height:30px;transition:transform .3s}
+          .nvLeg{position:absolute;left:10px;bottom:150px;z-index:600;background:var(--card);border-radius:10px;padding:5px 8px;font:600 11px system-ui;display:flex;gap:7px;box-shadow:0 2px 6px #0004}
+          .nvLeg u{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:3px;text-decoration:none}
+          </style></head><body><div id="app">
+          <header><div class="tabs2"><button id="nS" class="on">🧭 Scan</button><button id="nC">🗺️ Coverage</button></div><span class="chip" id="cG">GPS –</span><div class="hb"><button id="bNav" aria-label="Navigate">🚗</button><button id="bSc" aria-label="Saved scans">📂</button><button id="bSt" aria-label="Settings">⚙️</button></div></header>
+          <div class="pg" id="pgScan">
+          <section class="guide"><svg id="arrow" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="none" stroke="var(--bd)" stroke-width="3"/><path d="M50 10 L74 62 L50 50 L26 62Z" fill="var(--ac)"/></svg>
+          <div><div id="msg">Tap Start</div><div id="sub">Then walk slowly to map your signal.</div></div></section>
+          <div class="mapwrap" id="mw"><div class="cvbox" id="cb"><canvas id="cv"></canvas><button id="vm">⬆ Heading</button></div></div>
+          <div id="attr"></div><div id="spots"><small>Walk around to map your best spots</small></div>
+          <section class="panel">
+          <div class="sig"><div class="big"><b id="sNow">–</b><span id="sLbl">No data yet</span></div>
+          <div class="mini"><div id="cDbm" hidden><b id="sDbm">–</b><span>Band</span></div><div><b id="sRtt">–</b><span>Latency</span></div><div><b id="sNet">–</b><span>Network</span></div><div id="cPk" title="Tap to walk back to your peak spot"><b id="sPk">–</b><span>Peak ↩</span></div></div></div>
+          <div class="bar"><i id="bar"></i></div>
+          <div class="seg"><button id="mE" class="on">Explore</button><button id="mR">Return to best spot</button></div>
+          <div class="row"><button class="p" id="go">Start</button><button id="mk">📍 Mark</button><button id="rs">Reset</button></div>
+          </section>
+          </div>
+          <div class="pg" id="pgCov" hidden>
+          <div class="seg e"><button id="cM" class="on">My coverage</button><button id="cI">India networks</button></div>
+          <div class="pg" id="covA"><div id="cw"><canvas id="cv2"></canvas><div class="zb"><button id="zi" aria-label="Zoom in">＋</button><button id="zo" aria-label="Zoom out">－</button><button id="zf" aria-label="Fit all spots">▣</button><button id="zl" aria-label="My location">⌖</button></div></div>
+          <div id="covInfo">Tap a dot for details · drag to pan · pinch to zoom</div><div id="covStats"></div></div>
+          <div class="pg" id="covB" hidden><div class="cards">
+          <a class="cd" href="https://www.trai.gov.in/" target="_blank" rel="noopener"><i>Open ↗</i><b>TRAI · all operators</b><span>Official regulator site. Consumer Info → Mobile Coverage Map links every operator's map (BSNL included).</span></a>
+          <a class="cd" href="https://www.jio.com/selfcare/coverage-map/" target="_blank" rel="noopener"><i>Open ↗</i><b>Jio coverage map</b><span>4G / 5G coverage by address or PIN code.</span></a>
+          <a class="cd" href="https://www.airtel.in/wirelesscoverage/" target="_blank" rel="noopener"><i>Open ↗</i><b>Airtel coverage map</b><span>2G / 4G / 5G coverage.</span></a>
+          <a class="cd" href="https://www.myvi.in/vicoverage" target="_blank" rel="noopener"><i>Open ↗</i><b>Vi coverage map</b><span>2G / 4G / 5G coverage.</span></a>
+          <a class="cd" href="https://opencellid.org/" target="_blank" rel="noopener"><i>Open ↗</i><b>OpenCelliD</b><span>Community database of cell tower locations.</span></a>
+          <p class="mu">Operator maps show predicted outdoor coverage; real experience can differ, especially indoors. Your own scans (My coverage) show what you actually measured — compare the two.</p>
+          </div></div>
+          </div>
+          <div id="sheet" hidden><div class="sh"><div class="shh"><b id="shT">Saved scans</b><button id="shX" aria-label="Close">✕</button></div>
+          <div class="tabs"><button id="tS" class="on">Scans</button><button id="tK">Spots</button><button id="tG">Settings</button></div>
+          <div id="pS"><div class="row2"><button class="p" id="svB">💾 Save current scan</button><button id="exB">⬆ Export all (CSV)</button></div><div id="list"></div></div>
+          <div id="pK" hidden><p class="mu" style="margin-top:0">Stand at each place you want to compare (e.g. the corners of your terrace), tap <b>📍 Mark</b> and hold still ~10 s. The reading is averaged, so it doesn't flicker. Strongest spot is ranked first.</p>
+          <div id="mkList"></div><div class="row2" style="margin-top:10px"><button id="mkShare">Share comparison</button><button id="mkClear">Clear spots</button></div></div>
+          <div id="pG" class="st" hidden>
+          <label>Theme</label><div class="sg"><button data-th="auto">Auto</button><button data-th="light">Light</button><button data-th="dark">Dark</button><button data-th="sun">Sunlight</button></div>
+          <label>Units</label><div class="sg"><button data-un="m">Metric</button><button data-un="ft">Imperial</button></div>
+          <label>Scan speed</label><div class="sg"><button data-sp="normal">Normal</button><button data-sp="eco">Battery saver</button></div>
+          <label>Street map</label><div class="sg"><button data-mp="on">On</button><button data-mp="off">Off</button></div>
+          <input id="tileIn" class="in" placeholder="Tile URL — https://…/{z}/{x}/{y}.png (optional)" aria-label="Tile server URL" autocomplete="off"><input id="attrIn" class="in" placeholder="Attribution text for your tile server (optional)" aria-label="Attribution" autocomplete="off">
+          <p class="mu">Default is OpenStreetMap's public tile server — fine for light personal use. For wide distribution use your own provider (key) or self-hosted tiles.</p>
+          <div id="phBox" class="st" hidden><label>5G details (optional)</label><div class="row2"><button id="phB">Allow exact 5G SA / NSA detection</button></div><p class="mu">Android calls this the "phone" permission. Signal, SINR and band work without it — it only makes the SA/NSA label exact. Nothing is sent anywhere.</p></div>
+          <label>Standing still</label><div class="sg"><button data-ap="on">Pause GPS</button><button data-ap="off">Keep GPS on</button></div>
+          <div id="spBox" class="st" hidden><label>Internet speed</label><div class="row2"><button id="spB">Run speed test</button><span id="spR" class="mu" style="flex:1;text-align:center;align-self:center">–</span></div></div>
+          <label>About</label><p class="mu">Signal Finder v1.0.0 · build <b id="bld"></b>. Everything runs on your phone — your location and scans are never uploaded.<br>Map data © OpenStreetMap contributors.</p>
+          <div class="row2"><button id="clr">Delete all saved data</button></div></div></div></div>
+          <div id="toast" hidden></div>
+          <div id="ov"><div style="font-size:46px">📶</div><h2>Signal Finder</h2><p>Finds the direction of your strongest network. It needs your location and compass.</p>
+          <div class="pr"><span>📍 Location</span><b id="pL">Not enabled</b></div><div class="pr"><span>🧭 Compass</span><b id="pC">Not enabled</b></div>
+          <button class="cta" id="en">Enable location &amp; compass</button><a class="alt" id="ext" target="_blank" rel="noopener" hidden>Open in browser</a><button class="alt" id="sk" hidden>Continue without compass</button><small id="pMsg">Your browser will ask for permission. Nothing leaves your device.</small></div>
+          </div>
+          <div id="nv" hidden>
+          <div id="nvMap"></div>
+          <div id="nvTop">
+          <div id="nvBan" hidden><svg id="nvArr" viewBox="0 0 24 24"><path d="M12 2 L20 11 H14.5 V22 H9.5 V11 H4 Z" fill="#fff"/></svg><div><b id="nvDist">–</b><span id="nvIns">–</span></div></div>
+          <div id="nvSearch"><button id="nvBack" aria-label="Close navigation">←</button><input id="nvQ" placeholder="Where to?" autocomplete="off" enterkeyhint="search"><button id="nvGo" aria-label="Search">🔍</button></div>
+          <div id="nvRes" hidden></div>
+          </div>
+          <div id="nvSide"><div id="nvSig"><b id="nvDbm">–</b><span id="nvTech">no data</span></div>
+          <label class="nvSw"><input type="checkbox" id="nvMeas" checked><i></i><span>Measure</span></label>
+          <button id="nvLay" aria-label="Show past network map">🗺️</button><button id="nvRc" aria-label="Recentre" hidden>⌖</button></div>
+          <div class="nvLeg"><span><u style="background:#2ecc71"></u>Good</span><span><u style="background:#f1c40f"></u>Fair</span><span><u style="background:#e67e22"></u>Weak</span><span><u style="background:#e74c3c"></u>Poor</span><span><u style="background:#555"></u>None</span></div>
+          <div id="nvBot">
+          <div id="nvHint">Search a place, or long-press the map. Measuring network as you drive.</div>
+          <div id="nvPlan" hidden><b id="nvPT">–</b><span id="nvPS">–</span><div class="nvRow"><button class="p" id="nvStart">Start</button><select id="nvInt" aria-label="Announce distance left"><option value="0">Voice: turns only</option><option value="2">Every 2 km</option><option value="5">Every 5 km</option><option value="10">Every 10 km</option></select><button id="nvVoice" aria-label="Voice on or off">🔊</button></div></div>
+          <div id="nvRun" hidden><div class="nvEta"><b id="nvEta">–</b><span>arrive</span></div><div><b id="nvRem">–</b><span>min</span></div><div><b id="nvKm">–</b><span>km</span></div><button id="nvSay" aria-label="Announce now">🔊</button><button id="nvEnd" aria-label="End navigation">✕</button></div>
+          <div id="nvSum" hidden><b id="nvST">Trip summary</b><p id="nvSB"></p><div class="nvRow"><button id="nvShare">Share CSV</button><button class="p" id="nvDone">Done</button></div></div>
+          </div>
+          <div id="nvT" hidden></div>
+          </div>
+          <script>
+          const $=id=>document.getElementById(id),cv=$('cv'),cx=cv.getContext('2d'),D=Math.PI/180;
+          const clamp=(v,a=0,b=100)=>Math.max(a,Math.min(b,v)),dirs=['N','NE','E','SE','S','SW','W','NW'],card=b=>dirs[Math.round(b/45)%8];
+          let S=[],Tr=[],SP=[],pos={x:0,y:0},org=null,hd=0,hv={x:1,y:0},timer=null,wid=null,lock=null,mode='explore',locked=null,acc=null,gps=null,
+           lastOri=0,G={},gT=-999,rot=0,sel=null,heat=null,heatD=true,VW=null,NR={lo:0,hi:100},busy=false,cur=0,L=false,pend=0,fix=false,
+           pL='off',pC='off',peak=null,MK=[],cap=null,curDbm=null,curSrc="",curEx=null,HIST=[],histLast=null,mapOn=true,tileURL="",tileAttr="",page="scan",covDirty=true,TN=0,CV={la:22.5,lo:79,zf:4.2,fit:false},csel=null,W2=300,H2=300,NRA={lo:0,hi:100},motionActive=null,msd=0,mBuf=[],moveSince=0,gpsPaused=false,pollT=0,motion="moving",autoPause=true,northUp=false,units="m",themeSet="auto",eco=false,keep=false,pushed=false,W=300,T={},cache={};
+          const cOK=()=>Date.now()-lastOri<2000;
+          const NATIVE=!!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform()),VER='1.0.0',BUILD='20261126-0052',PRIVACY_URL='https://YOUR-DOMAIN/privacy.html',SRC_URL='https://github.com/YOUR-USER/signal-finder';
+          let SIG=null;if(NATIVE){try{SIG=Capacitor.registerPlugin('SignalInfo')}catch(e){}}
+          const PROBES=['https://www.gstatic.com/generate_204','https://cp.cloudflare.com/generate_204','https://connectivitycheck.gstatic.com/generate_204'];
+          const fd=m=>units==='ft'?Math.round(m*3.28084)+' ft':(m>=1000?(m/1000).toFixed(1)+' km':Math.round(m)+' m');
+          const fh=a=>units==='ft'?Math.round(a*3.28084)+' ft':Math.round(a)+' m';
+          function setT(id,t){if(cache[id]!==t){cache[id]=t;$(id).textContent=t}}
+          function theme(){const s=getComputedStyle(document.documentElement),g=n=>s.getPropertyValue(n).trim();T={rad:g('--rad'),ring:g('--ring'),tx:g('--tx'),mu:g('--mu'),ac:g('--ac'),card:g('--card'),dark:(document.documentElement.getAttribute('data-theme')==='dark')||(!document.documentElement.getAttribute('data-theme')&&matchMedia('(prefers-color-scheme:dark)').matches)}}
+          try{matchMedia('(prefers-color-scheme:dark)').addEventListener('change',theme)}catch(e){}
+          function size(){const w=$('mw'),s=Math.floor(Math.min(w.clientWidth,w.clientHeight));if(s<80)return;
+           const b=$('cb'),d=devicePixelRatio||1;b.style.width=b.style.height=s+'px';cv.width=cv.height=Math.round(s*d);cx.setTransform(d,0,0,d,0,0);W=s}
+          try{new ResizeObserver(size).observe($('mw'))}catch(e){addEventListener('resize',size)}
+          /* ---- compass ---- */
+          function setH(h){const r=h*D;hv.x+=(Math.cos(r)-hv.x)*.25;hv.y+=(Math.sin(r)-hv.y)*.25;hd=(Math.atan2(hv.y,hv.x)/D+360)%360}
+          function tilt(a,b,g){const A=a*D,B=b*D,C=g*D;let x,y;
+           if(Math.abs(b)<60){x=-Math.sin(A)*Math.cos(B);y=Math.cos(A)*Math.cos(B)}
+           else{x=-Math.cos(A)*Math.sin(C)-Math.sin(A)*Math.sin(B)*Math.cos(C);y=-Math.sin(A)*Math.sin(C)+Math.cos(A)*Math.sin(B)*Math.cos(C)}
+           return(Math.atan2(x,y)/D+360)%360}
+          function ori(e){let h=null;
+           if(e.webkitCompassHeading!=null)h=e.webkitCompassHeading;
+           else if((e.type==='deviceorientationabsolute'||e.absolute)&&e.alpha!=null)h=tilt(e.alpha,e.beta||0,e.gamma||0);
+           if(h==null||isNaN(h))return;
+           h=(h+((screen.orientation&&screen.orientation.angle)||0))%360;lastOri=Date.now();setH(h)}
+          function listen(){if(L)return;L=true;addEventListener('deviceorientationabsolute',ori,true);addEventListener('deviceorientation',ori,true);addEventListener('devicemotion',onMotion,true)}
+          /* ---- signal ---- */
+          async function ping(){
+           if(NATIVE){let err;for(const u of PROBES){const t=performance.now(),c=new AbortController(),to=setTimeout(()=>c.abort(),4000);
+            try{await fetch(u+'?_='+Date.now(),{mode:'no-cors',cache:'no-store',signal:c.signal});clearTimeout(to);return performance.now()-t}catch(e){clearTimeout(to);err=e}}throw err}
+           const t=performance.now();await fetch(location.href.split('#')[0],{method:'HEAD',cache:'no-store'});return performance.now()-t}
+          function netLabel(c,sg){
+           if(sg&&sg.transport==='wifi')return'Wi‑Fi';
+           if(sg&&sg.tech&&sg.tech!=='Wi-Fi')return sg.tech+(sg.mode?' '+sg.mode:'');
+           const e=(c.effectiveType||'').toLowerCase(),g=e==='4g'?'4G+':e==='slow-2g'?'2G':e?e.toUpperCase():'–';
+           return c.type==='wifi'?'Wi‑Fi':c.type==='ethernet'?'LAN':c.type==='cellular'?'Cell '+g:g}
+          function dbmScore(sg){if(!sg||sg.dbm==null)return null;const d=sg.dbm;
+           if(sg.transport==='wifi')return clamp((d+90)*2);
+           return clamp((d+(sg.tech==='5G'||sg.tech==='4G'?125:115))*100/55)}
+          async function measure(){
+           const c=navigator.connection||{},p=[],ls=[];let fail=0,sg=null;
+           if(SIG){try{sg=await SIG.getSignal()}catch(e){}}
+           for(let i=0;i<3;i++){try{ls.push(await ping())}catch(e){fail++}}
+           const blocked=!NATIVE&&fail===3&&c.downlink>0,loss=blocked?0:fail/3,lat=ls.length?Math.min(...ls):null,jit=ls.length>1?Math.max(...ls)-Math.min(...ls):0;
+           if(lat!=null)p.push(clamp(100-(lat-40)/4-Math.min(jit/10,25)));
+           if(c.rtt)p.push(clamp(100-(c.rtt-50)/4));
+           if(c.downlink)p.push(clamp(c.downlink*8));
+           const perf=p.length?p.reduce((x,y)=>x+y)/p.length:null,ds=dbmScore(sg),net=netLabel(c,sg),dbm=sg&&sg.dbm!=null?Math.round(sg.dbm):null,op=sg&&sg.operator?String(sg.operator).slice(0,24):'',ex={sinr:sg&&sg.sinr!=null?sg.sinr:null,rsrq:sg&&sg.rsrq!=null?sg.rsrq:null,band:sg&&sg.band||'',src:sg&&sg.dbm!=null?'radio':'estimate'};
+           if(perf==null&&ds==null)return fail?{score:0,rtt:0,net,dbm,op,...ex}:null;
+           const sc=ds!=null&&perf!=null?.6*ds+.4*perf:(ds!=null?ds:perf);
+           return{score:clamp(sc-loss*60),rtt:Math.round(lat!=null?lat:(c.rtt||0)),net,dbm,op,...ex}}
+          function local(i){let s=0,n=0;for(const p of S)if(Math.hypot(p.x-S[i].x,p.y-S[i].y)<10){s+=p.score;n++}return s/n}
+          function bestOf(){let b=-1,bs=-1;for(let i=0;i<S.length;i++){const l=local(i);if(l>bs){bs=l;b=i}}return b<0?null:{x:S[b].x,y:S[b].y,score:bs}}
+          function brg(t){const dx=t.x-pos.x,dy=t.y-pos.y;return{dist:Math.hypot(dx,dy),br:(Math.atan2(dx,dy)/D+360)%360}}
+          function spots(){const c=S.map((p,i)=>({p,l:local(i)})).sort((a,b)=>b.l-a.l),o=[];for(const e of c){if(o.every(x=>Math.hypot(x.p.x-e.p.x,x.p.y-e.p.y)>15))o.push(e);if(o.length>=3)break}return o}
+          function guide(){
+           const run=!!timer;
+           if(run&&(acc==null||acc>35))return{m:'Waiting for GPS…',s:acc==null?'Allow location access (step outside if indoors).':'Accuracy ±'+fd(acc)+' — need better than '+fd(35)+'.'};
+           if(S.length<3)return{m:run?'Scanning…':'Tap Start',s:run?'Walk slowly in any direction ('+(3-S.length)+' more spots).':'Then walk slowly to map your signal.'};
+           const best=bestOf(),here=local(S.length-1);
+           if(mode==='return'){const t=locked||best,q=brg(t);
+            if(q.dist<5)return{m:'You’re at the best spot ✓',s:'Signal here ≈ '+Math.round(t.score)+'%.',arrived:true,tgt:t};
+            return{m:'Return · '+card(q.br)+' · '+fd(q.dist),s:'Heading to the spot with '+Math.round(t.score)+'% signal.',go:true,br:q.br,tgt:t}}
+           const q=brg(best),far=Math.max(...S.map(p=>Math.hypot(p.x-pos.x,p.y-pos.y)));
+           if(q.dist<8||best.score-here<6){
+            if(far<15)return{m:'Keep exploring',s:'Walk '+fd(15)+'–'+fd(20)+' in one direction to find a better spot.',tgt:best};
+            return{m:'Stay here ✓',s:'Strongest spot found ('+Math.round(here)+'%).',ok:true,tgt:best}}
+           return{m:'Walk '+card(q.br)+' · '+fd(q.dist),s:'Best known '+Math.round(best.score)+'% vs '+Math.round(here)+'% here.',go:true,br:q.br,tgt:best}}
+          function setMode(m,t){mode=m;locked=t||(m==='return'&&S.length>=3?bestOf():null);gT=-999;
+           $('mE').classList.toggle('on',m==='explore');$('mR').classList.toggle('on',m==='return')}
+          /*TRACKER-START*/
+          /* 1-D constant-velocity Kalman filter. State [pos, vel]; covariance P=[[a,b],[b,c]]. */
+          class AxisKF{
+           init(z,r){this.p=z;this.v=0;this.a=r;this.b=0;this.c=25;this.ok=true}
+           predict(dt,q){                                   // q = acceleration variance (m²/s⁴)
+            this.p+=this.v*dt;const{a,b,c}=this;
+            this.a=a+2*dt*b+dt*dt*c+q*dt**4/4;this.b=b+dt*c+q*dt**3/2;this.c=c+q*dt*dt}
+           gate(z,r){const y=z-this.p;return y*y/(this.a+r)}  // normalised innovation²
+           update(z,r){                                     // position measurement, variance r
+            const s=this.a+r,k0=this.a/s,k1=this.b/s,y=z-this.p;
+            this.p+=k0*y;this.v+=k1*y;this.c-=k1*this.b;this.b-=k0*this.b;this.a-=k0*this.a}
+           zupt(rv){                                        // zero-velocity update: "we are not moving"
+            const s=this.c+rv,k0=this.b/s,k1=this.c/s,y=-this.v;
+            this.p+=k0*y;this.v+=k1*y;this.a-=k0*this.b;this.b-=k0*this.c;this.c-=k1*this.c}}
+          /* 2-D position filter in local metres (x east, y north); R comes from the GPS accuracy of every fix. */
+          class PosKalman{
+           constructor(o={}){this.qMove=o.qMove??1;this.qStill=o.qStill??.02;this.minR=o.minR??3;this.chi=o.chi??16;this.x=new AxisKF();this.y=new AxisKF();this.t=0;this.out=0;this.ok=false}
+           reset(){this.ok=false;this.out=0}
+           step(f,slow){
+            const r=Math.max(f.acc||10,this.minR)**2;
+            if(!this.ok||f.t-this.t>20000){this.x.init(f.x,r);this.y.init(f.y,r);this.t=f.t;this.ok=true;this.out=0;return}
+            const dt=Math.min(Math.max((f.t-this.t)/1000,.05),10),q=slow?this.qStill:this.qMove;this.t=f.t;
+            this.x.predict(dt,q);this.y.predict(dt,q);
+            if(this.x.gate(f.x,r)+this.y.gate(f.y,r)>this.chi&&this.out<2){this.out++;return}   // outlier: coast, accept if it persists
+            this.out=0;this.x.update(f.x,r);this.y.update(f.y,r);
+            if(slow){this.x.zupt(.04);this.y.zupt(.04)}}
+           speed(){return Math.hypot(this.x.v,this.y.v)}}
+          /* Stationary detector with hysteresis + position output. push() takes {x,y,acc,spd,t,mot} (metres, m/s, ms, accelerometer says moving?). */
+          class Tracker{
+           constructor(o={}){Object.assign(this,{enterR:4,exitR:7,minStillS:8,pauseAfterS:20,vStill:.4,vMove:1,exitFixes:3,minStep:2.5},o);this.kf=new PosKalman(o.kalman);this.reset()}
+           reset(){this.kf.reset();this.state='moving';this.win=[];this.anchor=null;this.exit=0;this.stillSince=0;this.lastLog=null;this.recent=[]}
+           push(f){
+            const kf=this.kf,prev=this.state,hasV=f.spd!=null&&!isNaN(f.spd);
+            if(this.state==='moving'){
+             kf.step(f,hasV&&f.spd<this.vStill);
+             this.win.push(f);while(this.win.length&&f.t-this.win[0].t>this.minStillS*1000+3000)this.win.shift();
+             if(this.win.length>=3&&f.t-this.win[0].t>=this.minStillS*1000){
+              const W=this.win,n=W.length,mx=W.reduce((s,w)=>s+w.x,0)/n,my=W.reduce((s,w)=>s+w.y,0)/n,ma=W.reduce((s,w)=>s+(w.acc||10),0)/n;
+              const dev=Math.max(...W.map(w=>Math.hypot(w.x-mx,w.y-my))),tol=Math.min(20,Math.max(this.enterR,2*ma));
+              const sp=W.filter(w=>w.spd!=null&&!isNaN(w.spd)),ds=sp.length?sp.reduce((s,w)=>s+w.spd,0)/sp.length:null;
+              const quiet=f.mot!==true&&(ds==null?(kf.speed()<this.vStill*1.5&&ma<=25):ds<this.vStill);   // poor accuracy without Doppler → can't be sure
+              if(dev<=tol&&quiet){this.state='still';this.anchor={x:mx,y:my};this.stillSince=f.t;this.exit=0;this.win=[];this.recent=[]}}
+            }else{
+             const R=this.recent;R.push(f);if(R.length>3)R.shift();
+             const mx=R.reduce((q,w)=>q+w.x,0)/R.length,my=R.reduce((q,w)=>q+w.y,0)/R.length,d=Math.hypot(mx-this.anchor.x,my-this.anchor.y);
+             const thr=Math.max(this.exitR,2.5*(f.acc||0));                       // averaged last 3 fixes must sit outside the zone...
+             if((R.length>=3&&d>thr)||(hasV&&f.spd>this.vMove)||f.mot===true)this.exit++;else this.exit=0;   // ...for exitFixes fixes in a row
+             if(this.exit>=this.exitFixes){this.state='moving';kf.reset();kf.step(f,false);this.win=[f]}}
+            const still=this.state==='still',o=still?this.anchor:{x:kf.x.p,y:kf.y.p};
+            let log=false;
+            if(!still&&(!this.lastLog||Math.hypot(o.x-this.lastLog.x,o.y-this.lastLog.y)>=this.minStep)){log=true;this.lastLog={x:o.x,y:o.y}}
+            return{x:o.x,y:o.y,speed:still?0:kf.speed(),state:this.state,changed:this.state!==prev,log,pauseGps:still&&f.t-this.stillSince>=this.pauseAfterS*1000}}}
+          /*TRACKER-END*/
+          const TK=new Tracker();
+          /* ---- map tiles (slippy-map XYZ; OpenStreetMap-compatible) ---- */
+          const DEF_TILE='https://tile.openstreetmap.org/{z}/{x}/{y}.png',DEF_ATTR='Map data © OpenStreetMap contributors',TC=new Map();let tLoad=0;
+          const tileU=()=>tileURL||DEF_TILE,lat2ty=(la,n)=>(1-Math.log(Math.tan(la*D)+1/Math.cos(la*D))/Math.PI)/2*n,ty2lat=(ty,n)=>Math.atan(Math.sinh(Math.PI*(1-2*ty/n)))/D;
+          function tileImg(z,x,y){
+           const n=2**z;x=((x%n)+n)%n;const k=z+'/'+x+'/'+y,e=TC.get(k);
+           if(e)return e.ok?e.img:null;
+           if(tLoad>=8)return null;
+           const img=new Image(),r={img,ok:false};tLoad++;TC.set(k,r);img.referrerPolicy='origin';
+           img.onload=()=>{r.ok=true;tLoad--;covDirty=true};
+           img.onerror=()=>{tLoad--;setTimeout(()=>TC.delete(k),20000)};
+           img.src=tileU().replace('{z}',z).replace('{x}',x).replace('{y}',y);
+           if(TC.size>400){let i=0;for(const key of TC.keys()){TC.delete(key);if(++i>100)break}}
+           return null}
+          /* g is already in a metres frame (x east, y north) centred on ref {la,lo}; bbox in metres; pxm = screen px per metre */
+          function drawTiles(g,ref,x0,x1,y0,y1,pxm){
+           const cl=Math.cos(ref.la*D);let z=clamp(Math.round(Math.log2(156543.034*cl*pxm)),2,19),n,a,b,c,d;
+           const lo0=ref.lo+x0/(111320*cl),lo1=ref.lo+x1/(111320*cl),laS=ref.la+y0/110540,laN=ref.la+y1/110540;
+           for(;;){n=2**z;a=Math.floor((lo0+180)/360*n);b=Math.floor((lo1+180)/360*n);c=Math.floor(lat2ty(Math.min(laN,85),n));d=Math.floor(lat2ty(Math.max(laS,-85),n));
+            if((b-a+1)*(d-c+1)<=30||z<=2)break;z--}
+           let cnt=0;
+           for(let ty=Math.max(0,c);ty<=Math.min(n-1,d);ty++)for(let tx=a;tx<=b;tx++){
+            const img=tileImg(z,tx,ty);if(!img)continue;
+            const lonA=tx/n*360-180,lonB=(tx+1)/n*360-180,latN=ty2lat(ty,n),latS=ty2lat(ty+1,n),
+             X0=(lonA-ref.lo)*111320*cl,X1=(lonB-ref.lo)*111320*cl,Y0=(latN-ref.la)*110540,Y1=(latS-ref.la)*110540;
+            g.save();g.translate(X0,Y0);g.scale((X1-X0)/256*1.004,(Y1-Y0)/256*1.004);g.drawImage(img,0,0);g.restore();cnt++}
+           return cnt}
+          /* ---- history: every spot ever recorded (kept on the device) ---- */
+          const rec=p=>({sinr:p.sinr==null?null:p.sinr,band:p.band||'',la:p.la,lo:p.lo,s:Math.round(p.score*10)/10,t:p.t,alt:p.alt==null?null:p.alt,net:p.net||'',op:p.op||'',dbm:p.dbm==null?null:p.dbm});
+          function histSave(){try{localStorage.setItem('sf-hist',JSON.stringify(HIST))}catch(e){}}
+          function histLoad(){
+           try{const d=JSON.parse(localStorage.getItem('sf-hist')||'null');if(Array.isArray(d)){HIST=d;return}}catch(e){}
+           const seen=new Set(),add=(p,o)=>{let la=p.la,lo=p.lo;if(la==null&&o){la=o.la+p.y/110540;lo=o.lo+p.x/(111320*Math.cos(o.la*D))}if(la==null)return;
+            const k=la+','+lo+','+p.t;if(seen.has(k))return;seen.add(k);HIST.push(rec({...p,la,lo}))};
+           lsGet('sf-sessions',[]).forEach(s=>(s.S||[]).forEach(p=>add(p,s.org)));S.forEach(p=>add(p,org));
+           HIST.sort((a,b)=>(a.t||0)-(b.t||0));if(HIST.length)histSave()}
+          /* accelerometer: is the phone being carried? (std-dev of linear acceleration over ~0.5 s) */
+          function onMotion(e){
+           const a=e.acceleration,g=e.accelerationIncludingGravity;let m;
+           if(a&&a.x!=null)m=Math.hypot(a.x,a.y,a.z);else if(g&&g.x!=null)m=Math.hypot(g.x,g.y,g.z)-9.81;else return;
+           mBuf.push(m);if(mBuf.length<30)return;
+           const mu=mBuf.reduce((x,y)=>x+y,0)/30,sd=Math.sqrt(mBuf.reduce((x,y)=>x+(y-mu)*(y-mu),0)/30);mBuf=[];
+           msd=msd*.6+sd*.4;motionActive=msd>.5;
+           if(gpsPaused){if(motionActive){if(!moveSince)moveSince=Date.now();else if(Date.now()-moveSince>1000)resumeGps()}else moveSince=0}}
+          function watchGps(){return navigator.geolocation.watchPosition(geo,e=>{acc=null;if(e.code===1){pL='denied';permUI()}},{enableHighAccuracy:true,maximumAge:1000})}
+          function pauseGps(){if(gpsPaused||wid==null)return;navigator.geolocation.clearWatch(wid);wid=null;gpsPaused=true;moveSince=0;
+           pollT=setInterval(()=>navigator.geolocation.getCurrentPosition(geo,()=>{},{enableHighAccuracy:false,maximumAge:0,timeout:10000}),30000)}
+          function resumeGps(){if(!gpsPaused)return;gpsPaused=false;moveSince=0;clearInterval(pollT);if(timer&&wid==null&&navigator.geolocation)wid=watchGps()}
+          /* ---- sampling ---- */
+          function save(){try{localStorage.setItem('sf2',JSON.stringify({org,S,Tr}))}catch(e){}histSave()}
+          function load(){try{const d=JSON.parse(localStorage.getItem('sf2')||'null');if(d&&d.org&&Array.isArray(d.S)){org=d.org;S=d.S;Tr=d.Tr||[]}}catch(e){}}
+          function ll(p){return[org.la+p.y/110540,org.lo+p.x/(111320*Math.cos(org.la*D))]}
+          async function step(){
+           if(!org||acc==null||acc>35)return;
+           if(busy)return;busy=true;let m;try{m=await measure()}finally{busy=false}if(!m)return;
+           cur=m.score;setT('sRtt',m.rtt+' ms');setT('sNet',m.net);curDbm=m.dbm;curSrc=m.src;curEx=m;setT('sDbm',m.band||'–');peakUpdate(m);if(cap)capStep(m);
+           const l=S[S.length-1],al=gps&&gps.alt!=null?Math.round(gps.alt):null;
+           if(l&&Math.hypot(l.x-pos.x,l.y-pos.y)<4){l.score=l.score*.6+m.score*.4;l.rtt=m.rtt;l.net=m.net;l.dbm=m.dbm;l.op=m.op||'';l.t=Date.now();if(al!=null)l.alt=al;
+            if(histLast){histLast.s=Math.round(l.score*10)/10;histLast.net=m.net;histLast.dbm=m.dbm;histLast.op=m.op||'';histLast.t=l.t;if(al!=null)histLast.alt=al}}
+           else{const q=ll(pos);S.push({x:pos.x,y:pos.y,score:m.score,t:Date.now(),la:+q[0].toFixed(6),lo:+q[1].toFixed(6),alt:al,rtt:m.rtt,net:m.net,dbm:m.dbm,op:m.op||'',sinr:m.sinr,band:m.band||''});if(S.length>300)S.shift();
+            histLast=rec(S[S.length-1]);HIST.push(histLast);if(HIST.length>20000)HIST.splice(0,2000)}
+           covDirty=true;
+           heatD=true;if(++pend>=4){pend=0;save()};gT=-999}
+          function geo(p){const c=p.coords;acc=c.accuracy;gps={la:c.latitude,lo:c.longitude,alt:c.altitude,spd:c.speed};
+           if(!org)org={la:c.latitude,lo:c.longitude};
+           let x=(c.longitude-org.lo)*111320*Math.cos(org.la*D),y=(c.latitude-org.la)*110540;
+           if(Math.hypot(x,y)>2000&&!keep){S=[];Tr=[];org={la:c.latitude,lo:c.longitude};x=y=0;locked=null;fix=false;heatD=true;histLast=null;TK.reset()}
+           const r=TK.push({x,y,acc,spd:c.speed,t:p.timestamp||Date.now(),mot:motionActive===null?undefined:motionActive});
+           pos.x=r.x;pos.y=r.y;fix=true;motion=r.state;                       // Kalman-smoothed, and frozen while standing still
+           if(r.log&&timer&&acc<=35){Tr.push({x:r.x,y:r.y,s:cur||50});if(Tr.length>600)Tr.shift()}   // no trail points while still
+           if(r.pauseGps&&autoPause&&timer&&!keep)pauseGps();else if(r.state==='moving'&&gpsPaused)resumeGps();
+           if(!cOK()&&c.heading!=null&&!isNaN(c.heading)&&c.speed>.8)setH(c.heading)}
+          async function wake(){if(SIG){try{await SIG.keepAwake({on:true})}catch(e){}}try{lock=await navigator.wakeLock.request('screen')}catch(e){}}
+          document.addEventListener('visibilitychange',()=>{if(!document.hidden&&timer)wake();if(document.hidden&&(S.length||HIST.length))save()});
+          /* ---- permissions ---- */
+          const emb=(()=>{try{return window.self!==window.top}catch(e){return true}})();
+          const allows=f=>{try{const q=document.permissionsPolicy||document.featurePolicy;return q&&q.allowsFeature?q.allowsFeature(f):true}catch(e){return true}};
+          function askLoc(){return new Promise(r=>{if(!navigator.geolocation)return r('unsupported');
+           navigator.geolocation.getCurrentPosition(p=>{geo(p);r('ok')},e=>r(e.code===1?'denied':e.code===2?'unavail':'timeout'),{enableHighAccuracy:true,timeout:25000,maximumAge:0})})}
+          async function askMotion(){
+           try{const O=window.DeviceOrientationEvent,M=window.DeviceMotionEvent;
+            if(O&&typeof O.requestPermission==='function'&&await O.requestPermission()!=='granted')return'denied';
+            if(M&&typeof M.requestPermission==='function'&&await M.requestPermission()!=='granted')return'denied';
+           }catch(e){return'denied'}
+           listen();
+           return new Promise(r=>{const t0=Date.now(),i=setInterval(()=>{if(cOK()){clearInterval(i);r('ok')}else if(Date.now()-t0>3000){clearInterval(i);r('none')}},150)})}
+          const LB={off:'Not enabled',ok:'On ✓',denied:'Denied',unavail:'No fix',timeout:'Timed out',unsupported:'Unsupported',none:'No sensor',skip:'Skipped'};
+          function permUI(){
+           $('pL').textContent=LB[pL];$('pL').className=pL==='ok'?'ok':pL==='off'?'':'bad';
+           $('pC').textContent=LB[pC];$('pC').className=pC==='ok'?'ok':pC==='off'?'':'bad';
+           $('ov').hidden=pL==='ok'&&(pC==='ok'||pC==='none'||pC==='skip');
+           const m=[];
+           if(['denied','unavail','timeout','unsupported'].includes(pL))m.push(emb&&!allows('geolocation')?'This viewer blocks location for embedded pages — open the page in your browser.':pL==='denied'?'Location was denied. Allow it for this site in browser settings, then tap Enable again.':pL==='unsupported'?'This browser has no location support.':'No GPS fix yet — go outside or near a window and tap again.');
+           if(pC==='denied')m.push('Motion access denied. On iPhone: Settings › Safari › Motion & Orientation Access.');
+           if(pC==='none')m.push(emb&&!allows('magnetometer')?'This viewer blocks compass sensors — open the page in your browser.':'No compass detected — using your walking direction.');
+           if(m.length)setT('pMsg',m.join(' '));
+           $('ext').hidden=!(emb&&m.length);$('sk').hidden=!(pL==='ok'&&pC!=='ok'&&pC!=='none'&&pC!=='skip')}
+          async function enable(){
+           $('en').disabled=true;setT('pMsg','Waiting for the permission prompts…');
+           pC=await askMotion();pL=await askLoc();$('en').disabled=false;permUI();
+           if(pL==='ok'&&!timer)scan()}
+          function scan(){
+           if(navigator.geolocation)wid=watchGps();
+           TK.reset();keep=false;wake();timer=setInterval(step,eco?6000:2500);$('go').textContent='Stop';step()}
+          async function start(){if(timer)return stop();if(pL!=='ok'||pC==='off'||pC==='denied')await enable();else scan()}
+          function stop(){if(timer&&S.length)save();clearInterval(timer);timer=null;gpsPaused=false;clearInterval(pollT);if(wid!=null&&navigator.geolocation)navigator.geolocation.clearWatch(wid);wid=null;
+           if(SIG){try{SIG.keepAwake({on:false})}catch(e){}}try{lock&&lock.release()}catch(e){}lock=null;$('go').textContent='Start';gT=-999}
+          function reset(){stop();S=[];Tr=[];histLast=null;peak=null;cap=null;curDbm=null;curEx=null;org=null;pos={x:0,y:0};fix=false;cur=0;sel=null;heat=null;NR={lo:0,hi:100};try{localStorage.removeItem('sf2')}catch(e){}
+           setMode('explore');setT('sRtt','–');setT('sNet','–')}
+          /* ---- heatmap ---- */
+          const hue=v=>clamp((v-NR.lo)/(NR.hi-NR.lo),0,1)*120;
+          function rgb(h){const a=.45,f=n=>{const k=(n+h/30)%12;return(.5-a*Math.max(-1,Math.min(k-3,9-k,1)))*255};return[f(0),f(8),f(4)]}
+          function buildHeat(){
+           if(S.length<2){heat=null;NR={lo:0,hi:100};return}
+           let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9,lo=101,hi=-1;
+           for(const p of S){x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);lo=Math.min(lo,p.score);hi=Math.max(hi,p.score)}
+           if(hi-lo<12){const m=(hi+lo)/2;lo=m-6;hi=m+6}
+           NR={lo,hi};
+           const N=56,mx=(x0+x1)/2,my=(y0+y1)/2,H=Math.max(x1-x0,y1-y0)/2+22,cell=2*H/N,o=document.createElement('canvas');o.width=o.height=N;
+           const g=o.getContext('2d'),im=g.createImageData(N,N);
+           for(let r=0;r<N;r++)for(let q=0;q<N;q++){
+            const wx=mx-H+(q+.5)*cell,wy=my-H+(r+.5)*cell;let sw=0,sv=0,nd=1e9;
+            for(const p of S){const d2=(p.x-wx)**2+(p.y-wy)**2,w=1/(d2+9);sw+=w;sv+=w*p.score;if(d2<nd)nd=d2}
+            const al=clamp(1-(Math.sqrt(nd)-8)/16,0,1);if(al<=0)continue;
+            const[R,G2,B]=rgb(hue(sv/sw)),k=(r*N+q)*4;im.data[k]=R;im.data[k+1]=G2;im.data[k+2]=B;im.data[k+3]=al*215}
+           g.putImageData(im,0,0);heat={o,x:mx-H,y:my-H,s:2*H}}
+          /* ---- render ---- */
+          function setRot(t){const d=(((t-rot)%360)+540)%360-180;rot+=d;$('arrow').style.transform='rotate('+rot+'deg)'}
+          function draw(){
+           const w=W,c=w/2;cx.clearRect(0,0,w,w);
+           const vr=northUp?0:hd,th=vr*D,co=Math.cos(th),si=Math.sin(th),now=performance.now();
+           let R=30;for(const p of S)R=Math.max(R,Math.hypot(p.x-pos.x,p.y-pos.y)*1.15);
+           for(const p of Tr)R=Math.max(R,Math.hypot(p.x-pos.x,p.y-pos.y)*1.1);
+           if(G.tgt)R=Math.max(R,Math.hypot(G.tgt.x-pos.x,G.tgt.y-pos.y)*1.15);
+           const rr=c-28,k=rr/R,P=p=>{const dx=p.x-pos.x,dy=p.y-pos.y;return[c+(dx*co-dy*si)*k,c-(dx*si+dy*co)*k]};VW={k,co,si,c};
+           cx.save();cx.beginPath();cx.arc(c,c,c-5,0,7);cx.clip();
+           cx.fillStyle=T.rad;cx.fillRect(0,0,w,w);
+           cx.save();cx.transform(k*co,-k*si,-k*si,-k*co,c-k*(co*pos.x-si*pos.y),c+k*(si*pos.x+co*pos.y));
+           const g=R>150?50:R>70?20:10,ext=R*1.6;
+           let nt=0;if(mapOn&&org)nt=drawTiles(cx,org,pos.x-ext,pos.x+ext,pos.y-ext,pos.y+ext,k);TN=nt;
+           if(nt&&T.dark){cx.fillStyle='rgba(9,12,18,.5)';cx.fillRect(pos.x-ext,pos.y-ext,2*ext,2*ext)}
+           cx.strokeStyle=T.ring;cx.lineWidth=1.2/k;cx.globalAlpha=nt?.3:1;cx.beginPath();
+           for(let x=Math.floor((pos.x-ext)/g)*g;x<pos.x+ext;x+=g){cx.moveTo(x,pos.y-ext);cx.lineTo(x,pos.y+ext)}
+           for(let y=Math.floor((pos.y-ext)/g)*g;y<pos.y+ext;y+=g){cx.moveTo(pos.x-ext,y);cx.lineTo(pos.x+ext,y)}
+           cx.stroke();cx.globalAlpha=nt?.72:1;
+           if(heat){cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(heat.o,heat.x,heat.y,heat.s,heat.s)}cx.globalAlpha=1;
+           cx.restore();
+           if(Tr.length){const pts=Tr.concat([{x:pos.x,y:pos.y,s:Tr[Tr.length-1].s}]);cx.lineJoin=cx.lineCap='round';
+            cx.beginPath();pts.forEach((p,i)=>{const[X,Y]=P(p);i?cx.lineTo(X,Y):cx.moveTo(X,Y)});cx.strokeStyle='#fff';cx.lineWidth=9;cx.stroke();
+            let bk=null;cx.lineWidth=5;cx.beginPath();
+            for(let i=1;i<pts.length;i++){const b=Math.round(hue(pts[i].s)/12),[X0,Y0]=P(pts[i-1]),[X1,Y1]=P(pts[i]);
+             if(b!==bk){if(bk!==null)cx.stroke();cx.beginPath();cx.strokeStyle='hsl('+b*12+',90%,48%)';bk=b}
+             cx.moveTo(X0,Y0);cx.lineTo(X1,Y1)}
+            cx.stroke();const[X,Y]=P(Tr[0]);cx.fillStyle=T.tx;cx.strokeStyle='#fff';cx.lineWidth=3;cx.beginPath();cx.arc(X,Y,5,0,7);cx.stroke();cx.fill()}
+           for(const p of S){const[X,Y]=P(p);cx.fillStyle='hsl('+hue(p.score)+',90%,50%)';cx.strokeStyle='#fff';cx.lineWidth=1.5;cx.beginPath();cx.arc(X,Y,3.5,0,7);cx.fill();cx.stroke()}
+           if(G.tgt){const[X,Y]=P(G.tgt),pu=(Math.sin(now/300)+1)/2;
+            if(G.go){cx.setLineDash([6,6]);cx.strokeStyle=T.ac;cx.lineWidth=2.5;cx.beginPath();cx.moveTo(c,c);cx.lineTo(X,Y);cx.stroke();cx.setLineDash([])}
+            cx.strokeStyle=T.ac;cx.lineWidth=2;cx.beginPath();cx.arc(X,Y,11+pu*6,0,7);cx.stroke()}
+           SP.forEach((e,i)=>{const[X,Y]=P(e.p);cx.fillStyle=T.ac;cx.strokeStyle='#fff';cx.lineWidth=2;cx.beginPath();cx.arc(X,Y,9,0,7);cx.fill();cx.stroke();
+            cx.fillStyle='#fff';cx.font='bold 11px system-ui';cx.textAlign='center';cx.textBaseline='middle';cx.fillText(i+1,X,Y+.5)});
+           MK.forEach(m=>{const t=mkXY(m);if(!t)return;const[X,Y]=P(t);cx.fillStyle=T.tx;cx.strokeStyle=T.card;cx.lineWidth=3;cx.beginPath();cx.arc(X,Y,11,0,7);cx.fill();cx.stroke();cx.fillStyle=T.card;cx.font='bold 12px system-ui';cx.textAlign='center';cx.textBaseline='middle';cx.fillText(m.label,X,Y+.5)});
+           if(acc!=null){cx.fillStyle='rgba(47,109,246,.13)';cx.beginPath();cx.arc(c,c,Math.min(acc*k,rr*.45),0,7);cx.fill()}
+           const fa=(hd-vr)*D,pu=(Math.sin(now/450)+1)/2;
+           cx.save();cx.translate(c,c);cx.rotate(fa);const gr=cx.createRadialGradient(0,0,0,0,0,52);gr.addColorStop(0,'rgba(47,109,246,.6)');gr.addColorStop(1,'rgba(47,109,246,0)');
+           cx.fillStyle=gr;cx.beginPath();cx.moveTo(0,0);cx.arc(0,0,52,-Math.PI/2-.55,-Math.PI/2+.55);cx.closePath();cx.fill();cx.restore();
+           cx.strokeStyle='rgba(47,109,246,'+(.4*(1-pu))+')';cx.lineWidth=2;cx.beginPath();cx.arc(c,c,15+pu*10,0,7);cx.stroke();
+           cx.fillStyle='#2f6df6';cx.strokeStyle='#fff';cx.lineWidth=3;cx.beginPath();cx.arc(c,c,14,0,7);cx.fill();cx.stroke();
+           cx.font='16px system-ui';cx.textAlign='center';cx.textBaseline='middle';cx.fillStyle='#fff';cx.fillText('🚶',c,c+1);
+           if(sel){const[X,Y]=P(sel),t=Math.round(sel.score)+'% · '+(sel.alt!=null?fh(sel.alt)+' · ':'')+(sel.dbm!=null?sel.dbm+' dBm · ':'')+(sel.rtt!=null?sel.rtt+' ms':'');
+            cx.strokeStyle=T.tx;cx.lineWidth=2;cx.beginPath();cx.arc(X,Y,9,0,7);cx.stroke();
+            cx.font='600 11px system-ui';const tw=cx.measureText(t).width+14,bx=clamp(X-tw/2,6,w-tw-6),by=clamp(Y-34,6,w-30);
+            cx.fillStyle=T.card;cx.strokeStyle=T.ring;cx.lineWidth=1;cx.beginPath();cx.roundRect?cx.roundRect(bx,by,tw,22,8):cx.rect(bx,by,tw,22);cx.fill();cx.stroke();
+            cx.fillStyle=T.tx;cx.textAlign='center';cx.fillText(t,bx+tw/2,by+11.5)}
+           cx.restore();
+           cx.strokeStyle=T.ring;cx.lineWidth=2;cx.beginPath();cx.arc(c,c,c-5,0,7);cx.stroke();cx.lineWidth=1.5;
+           for(let d=0;d<360;d+=15){const a=(d-vr)*D,l=d%90?5:9,r1=c-5,r2=r1-l,s=Math.sin(a),o=Math.cos(a);cx.beginPath();cx.moveTo(c+s*r1,c-o*r1);cx.lineTo(c+s*r2,c-o*r2);cx.stroke()}
+           cx.font='bold 13px system-ui';cx.textAlign='center';cx.textBaseline='middle';
+           [['N',0],['E',90],['S',180],['W',270]].forEach(([l,d])=>{const a=(d-vr)*D,r=c-24;cx.fillStyle=l==='N'?'#e5484d':T.tx;cx.fillText(l,c+Math.sin(a)*r,c-Math.cos(a)*r)});
+           cx.save();cx.translate(c,c);cx.rotate(fa);cx.fillStyle=T.ac;cx.beginPath();cx.moveTo(0,-(c-1));cx.lineTo(-6,-(c+10)+11);cx.lineTo(6,-(c+10)+11);cx.closePath();cx.fill();cx.restore();
+           cx.textBaseline='alphabetic';cx.textAlign='left';cx.font='600 10.5px ui-monospace,Menlo,monospace';cx.fillStyle=T.mu;
+           if(gps){cx.fillText(gps.la.toFixed(6)+'°',6,14);cx.fillText(gps.lo.toFixed(6)+'°',6,27);cx.fillText('⛰ '+(gps.alt!=null?fh(gps.alt):'–'),6,40)}
+           const lg=cx.createLinearGradient(6,0,76,0);for(let i=0;i<=4;i++)lg.addColorStop(i/4,'hsl('+i*30+',90%,50%)');
+           cx.fillStyle=lg;cx.fillRect(6,w-24,70,6);cx.fillStyle=T.mu;cx.font='600 9.5px system-ui';cx.fillText(Math.round(NR.lo)+'%',6,w-8);cx.textAlign='right';cx.fillText(Math.round(NR.hi)+'%',76,w-8);
+           cx.textAlign='right';cx.font='bold 13px system-ui';cx.fillStyle=T.tx;cx.fillText(card(hd)+' '+Math.round(hd)+'°',w-6,w-22);
+           let st=5;for(const v of [5,10,20,50,100,200,500])if(v*k<=56)st=v;
+           cx.strokeStyle=T.mu;cx.lineWidth=2;cx.beginPath();cx.moveTo(w-6-st*k,w-14);cx.lineTo(w-6,w-14);cx.stroke();cx.font='600 9.5px system-ui';cx.fillStyle=T.mu;cx.fillText(fd(st),w-6,w-5)}
+          function live(){
+           if(heatD){heatD=false;buildHeat()}
+           SP=org&&S.length>=3?spots():[];
+           const h=SP.length?SP.map((e,i)=>{const q=brg(e.p),on=mode==='return'&&locked&&Math.hypot(locked.x-e.p.x,locked.y-e.p.y)<8;
+            return'<button data-i="'+i+'"'+(on?' class="on"':'')+'>★'+(i+1)+' · '+Math.round(e.l)+'% · '+fd(q.dist)+'</button>'}).join(''):'<small>Walk around to map your best spots</small>';
+           if(cache.sp!==h){cache.sp=h;$('spots').innerHTML=h}}
+          function frame(t){
+           if(t-gT>250){gT=t;G=guide();
+            $('cG').className='chip'+((acc!=null&&acc<=35)?' ok':'');setT('cG',acc==null?'GPS –':'GPS ±'+fd(acc)+(gpsPaused?' ⏸':motion==='still'?' · still':'')+(cOK()?' 🧭':''));
+            if(cOK()&&pC!=='ok'){pC='ok';permUI()}
+            setT('msg',G.m);setT('sub',G.s||'');setPeak();
+            const q=Math.round(cur),hasD=curDbm!=null;if(SIG){$('cDbm').hidden=false;$('phBox').hidden=false}if(NATIVE)$('spBox').hidden=false;
+            setT('sNow',S.length||cur?(hasD?curDbm+' dBm':q+'%'):'–');
+            setT('sLbl',!cur&&!hasD?'No data yet':(q>75?'Excellent':q>50?'Good':q>25?'Fair':'Poor')+(curEx&&curEx.sinr!=null?' · SINR '+Math.round(curEx.sinr):'')+' · '+(hasD?'live radio':'estimate'));
+            $('bar').style.width=(100-cur)+'%';live();setAttr()}
+           setRot(G.go?(((G.br-hd+540)%360)-180):0);$('arrow').style.opacity=(G.go||G.arrived||G.ok)?1:.3;
+           if(page==='scan')draw();else if(covDirty){covDirty=false;drawCov()}
+           requestAnimationFrame(frame)}
+          /* ---- attribution + coverage page ---- */
+          function setAttr(){const a=$('attr'),on=mapOn&&page==='scan'&&TN>0;a.style.visibility=on?'visible':'hidden';
+           const k=tileAttr||'osm';if(on&&cache.at!==k){cache.at=k;a.innerHTML=tileAttr?esc(tileAttr):'Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'}}
+          const cv2=$('cv2'),cx2=cv2.getContext('2d'),hueA=v=>clamp((v-NRA.lo)/(NRA.hi-NRA.lo),0,1)*120;
+          function covSize(){const b=$('cw'),w=b.clientWidth,h=b.clientHeight,d=devicePixelRatio||1;if(w<50||h<50)return;W2=w;H2=h;cv2.width=Math.round(w*d);cv2.height=Math.round(h*d);cx2.setTransform(d,0,0,d,0,0);covDirty=true}
+          try{new ResizeObserver(covSize).observe($('cw'))}catch(e){}
+          function covStats(){
+           if(!HIST.length){NRA={lo:0,hi:100};$('covStats').innerHTML='<span class="mu">No spots recorded yet — start a scan and walk around. Everything you record is kept here.</span>';return}
+           let lo=101,hi=-1,sum=0;const op={},nt={};
+           for(const r of HIST){lo=Math.min(lo,r.s);hi=Math.max(hi,r.s);sum+=r.s;const ko=r.op||'Unknown',kn=r.net||'–';
+            (op[ko]=op[ko]||{n:0,s:0}).n++;op[ko].s+=r.s;(nt[kn]=nt[kn]||{n:0,s:0}).n++;nt[kn].s+=r.s}
+           if(hi-lo<12){const m=(hi+lo)/2;lo=m-6;hi=m+6}NRA={lo,hi};
+           const chips=o=>Object.entries(o).sort((a,b)=>b[1].n-a[1].n).slice(0,5).map(([k,v])=>'<span class="cp"><b>'+esc(k)+'</b> '+Math.round(v.s/v.n)+'% · '+v.n+'</span>').join('');
+           const ops=Object.keys(op);
+           $('covStats').innerHTML='<div class="mu" style="margin:0">'+HIST.length+' spots recorded · average '+Math.round(sum/HIST.length)+'%</div>'+(ops.length===1&&ops[0]==='Unknown'?'':'<div class="cps">'+chips(op)+'</div>')+'<div class="cps">'+chips(nt)+'</div>'}
+          function covFit(){
+           if(!HIST.length){if(gps){CV.la=gps.la;CV.lo=gps.lo;CV.zf=15}else{CV.la=22.5;CV.lo=79;CV.zf=4.2}covDirty=true;return}
+           let a=1e9,b=-1e9,c=1e9,d=-1e9;for(const r of HIST){a=Math.min(a,r.la);b=Math.max(b,r.la);c=Math.min(c,r.lo);d=Math.max(d,r.lo)}
+           CV.la=(a+b)/2;CV.lo=(c+d)/2;const cl=Math.cos(CV.la*D),ext=Math.max((b-a)*110540,(d-c)*111320*cl,80)*1.4;
+           CV.zf=clamp(Math.log2(156543.034*cl*Math.min(W2,H2)/ext),2,18);covDirty=true}
+          function drawCov(){
+           const g=cx2,w=W2,h=H2;g.clearRect(0,0,w,h);g.fillStyle=T.rad;g.fillRect(0,0,w,h);
+           const cl=Math.cos(CV.la*D),mp=156543.034*cl/2**CV.zf,pxm=1/mp;let nt=0;
+           if(mapOn){g.save();g.translate(w/2,h/2);g.scale(pxm,-pxm);nt=drawTiles(g,{la:CV.la,lo:CV.lo},-w/2*mp,w/2*mp,-h/2*mp,h/2*mp,pxm);g.restore();if(nt&&T.dark){g.fillStyle='rgba(9,12,18,.5)';g.fillRect(0,0,w,h)}}
+           const P=r=>[w/2+(r.lo-CV.lo)*111320*cl*pxm,h/2-(r.la-CV.la)*110540*pxm],rad=clamp(12*pxm,4,24);
+           g.strokeStyle='#fff';g.lineWidth=1.5;
+           for(const r of HIST){const[X,Y]=P(r);if(X<-30||Y<-30||X>w+30||Y>h+30)continue;g.fillStyle='hsla('+hueA(r.s)+',90%,50%,.8)';g.beginPath();g.arc(X,Y,rad,0,7);g.fill();if(rad>6)g.stroke()}
+           MK.forEach(m=>{const[X,Y]=P(m);g.fillStyle=T.tx;g.strokeStyle=T.card;g.lineWidth=3;g.beginPath();g.arc(X,Y,11,0,7);g.fill();g.stroke();g.fillStyle=T.card;g.font='bold 12px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(m.label,X,Y+.5)});
+           if(gps){const[X,Y]=P(gps);g.fillStyle='#2f6df6';g.strokeStyle='#fff';g.lineWidth=3;g.beginPath();g.arc(X,Y,8,0,7);g.fill();g.stroke()}
+           if(csel){const[X,Y]=P(csel);g.strokeStyle=T.tx;g.lineWidth=2;g.beginPath();g.arc(X,Y,rad+4,0,7);g.stroke()}
+           let st=10;for(const v of [10,20,50,100,200,500,1000,2000,5000,10000,20000,50000,100000,200000,500000,1000000])if(v*pxm<=90)st=v;
+           g.strokeStyle=T.mu;g.lineWidth=2;g.beginPath();g.moveTo(8,h-24);g.lineTo(8+st*pxm,h-24);g.stroke();
+           g.fillStyle=T.mu;g.font='600 10px system-ui';g.textAlign='left';g.textBaseline='alphabetic';g.fillText(fd(st),8,h-28);
+           if(nt){const t=tileAttr||DEF_ATTR;g.font='10px system-ui';const tw=g.measureText(t).width+10;g.fillStyle=T.dark?'rgba(20,24,32,.8)':'rgba(255,255,255,.78)';g.fillRect(w-tw-2,h-17,tw,15);g.fillStyle=T.dark?'#cbd2dc':'#333';g.fillText(t,w-tw+3,h-6)}}
+          function covTap(x,y){const cl=Math.cos(CV.la*D),pxm=2**CV.zf/(156543.034*cl);let b=null,bd=24;
+           for(const r of HIST){const X=W2/2+(r.lo-CV.lo)*111320*cl*pxm,Y=H2/2-(r.la-CV.la)*110540*pxm,d=Math.hypot(X-x,Y-y);if(d<bd){bd=d;b=r}}
+           csel=b;covDirty=true;
+           $('covInfo').textContent=b?Math.round(b.s)+'% · '+(b.op?b.op+' ':'')+b.net+(b.dbm!=null?' · '+b.dbm+' dBm':'')+(b.alt!=null?' · '+fh(b.alt):'')+' · '+new Date(b.t||0).toLocaleString([],{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'Tap a dot for details · drag to pan · pinch to zoom'}
+          const pts=new Map();let tapMoved=0,lastD=0;const pd=()=>{const a=[...pts.values()];return Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)||1};
+          cv2.addEventListener('pointerdown',e=>{try{cv2.setPointerCapture(e.pointerId)}catch(x){}pts.set(e.pointerId,{x:e.offsetX,y:e.offsetY});tapMoved=0;lastD=pts.size===2?pd():0});
+          cv2.addEventListener('pointermove',e=>{const p=pts.get(e.pointerId);if(!p)return;const dx=e.offsetX-p.x,dy=e.offsetY-p.y,cl=Math.cos(CV.la*D),mp=156543.034*cl/2**CV.zf;p.x=e.offsetX;p.y=e.offsetY;tapMoved+=Math.abs(dx)+Math.abs(dy);
+           if(pts.size===1){CV.lo-=dx*mp/(111320*cl);CV.la=clamp(CV.la+dy*mp/110540,-80,80);covDirty=true}
+           else if(pts.size===2){const d=pd();if(lastD){CV.zf=clamp(CV.zf+Math.log2(d/lastD),2,19.5);covDirty=true}lastD=d}});
+          cv2.addEventListener('pointerup',e=>{if(pts.size===1&&tapMoved<8)covTap(e.offsetX,e.offsetY);pts.delete(e.pointerId);lastD=0});
+          cv2.addEventListener('pointercancel',e=>{pts.delete(e.pointerId);lastD=0});
+          cv2.addEventListener('wheel',e=>{e.preventDefault();CV.zf=clamp(CV.zf-e.deltaY*.002,2,19.5);covDirty=true},{passive:false});
+          $('zi').onclick=()=>{CV.zf=clamp(CV.zf+1,2,19.5);covDirty=true};$('zo').onclick=()=>{CV.zf=clamp(CV.zf-1,2,19.5);covDirty=true};
+          $('zf').onclick=covFit;$('zl').onclick=()=>{if(gps){CV.la=gps.la;CV.lo=gps.lo;CV.zf=Math.max(CV.zf,16);covDirty=true}else toast('No GPS fix yet')};
+          function showPage(p){page=p;$('pgScan').hidden=p!=='scan';$('pgCov').hidden=p!=='cov';$('nS').classList.toggle('on',p==='scan');$('nC').classList.toggle('on',p==='cov');
+           if(p==='cov'){covStats();covSize();if(!CV.fit){covFit();CV.fit=true}covDirty=true}else{size()}}
+          $('nS').onclick=()=>showPage('scan');$('nC').onclick=()=>showPage('cov');
+          $('cM').onclick=()=>{$('cM').classList.add('on');$('cI').classList.remove('on');$('covA').hidden=false;$('covB').hidden=true;covDirty=true};
+          $('cI').onclick=()=>{$('cI').classList.add('on');$('cM').classList.remove('on');$('covA').hidden=true;$('covB').hidden=false};
+          /* ---- peak lock + marked spots (compare places) ---- */
+          const lsG=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+          function marksLoad(){MK=lsG('sf-marks',[])}
+          function marksSave(){try{localStorage.setItem('sf-marks',JSON.stringify(MK))}catch(e){}}
+          const mkXY=m=>org?{x:(m.lo-org.lo)*111320*Math.cos(org.la*D),y:(m.la-org.la)*110540}:null;
+          function peakUpdate(m){const q=ll(pos),b=m.dbm!=null?(!peak||peak.dbm==null||m.dbm>peak.dbm):(!peak||(peak.dbm==null&&m.score>peak.score));
+           if(b)peak={dbm:m.dbm,score:m.score,la:q[0],lo:q[1],t:Date.now()}}
+          function startMark(){
+           if(cap){cap=null;toast('Marking cancelled');return}
+           if(!timer)return toast('Tap Start first');
+           if(acc==null||acc>35)return toast('Waiting for a good GPS fix');
+           cap={label:String.fromCharCode(65+MK.length%26)+(MK.length>=26?Math.floor(MK.length/26):''),x:pos.x,y:pos.y,vals:[]};toast('Hold still ~10 s…')}
+          function capStep(m){
+           if(Math.hypot(pos.x-cap.x,pos.y-cap.y)>12){cap=null;toast('You moved — spot not saved');return}
+           cap.vals.push(m);if(cap.vals.length>=4)finishMark()}
+          function finishMark(){
+           const v=cap.vals,avg=a=>{const x=a.filter(n=>n!=null);return x.length?x.reduce((p,q)=>p+q,0)/x.length:null},d=v.map(x=>x.dbm).filter(n=>n!=null),q=ll(pos),last=v[v.length-1];
+           const m={label:cap.label,la:+q[0].toFixed(6),lo:+q[1].toFixed(6),t:Date.now(),score:avg(v.map(x=>x.score)),dbm:avg(d),peakDbm:d.length?Math.max(...d):null,sinr:avg(v.map(x=>x.sinr)),rsrq:avg(v.map(x=>x.rsrq)),band:last.band||'',net:last.net||'',op:last.op||'',alt:gps&&gps.alt!=null?Math.round(gps.alt):null};
+           MK.push(m);marksSave();cap=null;renderMarks();covDirty=true;toast('Spot '+m.label+': '+(m.dbm!=null?Math.round(m.dbm)+' dBm':Math.round(m.score)+'%'))}
+          function ranked(){const useD=MK.length&&MK.every(m=>m.dbm!=null),val=m=>useD?m.dbm:m.score;return{val,list:MK.map((m,i)=>({m,i})).sort((a,b)=>val(b.m)-val(a.m))}}
+          function renderMarks(){
+           if(!MK.length){$('mkList').innerHTML='<p class="mu">No spots yet.</p>';return}
+           const{val,list}=ranked(),hi=val(list[0].m),lo=val(list[list.length-1].m),span=Math.max(hi-lo,1);
+           $('mkList').innerHTML=list.map((e,r)=>{const m=e.m,t=(val(m)-lo)/span,xy=mkXY(m),dd=xy?brg(xy):null;
+            return'<div class="mk'+(r===0?' best':'')+'"><div class="l">'+esc(m.label)+(r===0?'★':'')+'</div><div><div class="v">'+(m.dbm!=null?Math.round(m.dbm)+' dBm':Math.round(m.score)+'%')+'</div>'+
+             '<small>'+esc([m.sinr!=null?'SINR '+Math.round(m.sinr)+' dB':'',m.rsrq!=null?'RSRQ '+Math.round(m.rsrq):'',m.band,m.net,m.op].filter(Boolean).join(' · '))+'</small>'+
+             '<small>'+(m.peakDbm!=null?'best sample '+m.peakDbm+' dBm · ':'')+new Date(m.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+(dd?' · '+fd(dd.dist)+' '+card(dd.br)+' from you':'')+'</small>'+
+             '<div class="mbar"><i style="width:'+Math.round(10+90*t)+'%;background:hsl('+Math.round(t*120)+',85%,45%)"></i></div></div><div><button data-go="'+e.i+'">Go</button><button data-rm="'+e.i+'" aria-label="Delete">🗑</button></div></div>'}).join('')}
+          function marksText(){if(!MK.length)return'';const{val,list}=ranked();
+           return'Signal Finder — spot comparison\n'+list.map((e,r)=>{const m=e.m;return(r+1)+'. '+m.label+': '+(m.dbm!=null?Math.round(m.dbm)+' dBm':Math.round(m.score)+'%')+(m.sinr!=null?', SINR '+Math.round(m.sinr)+' dB':'')+(m.band?', '+m.band:'')+(m.net?' '+m.net:'')+' ('+new Date(m.t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})+')'+(r===0?'  ← strongest':'')}).join('\n')}
+          function setPeak(){setT('sPk',peak?(peak.dbm!=null?String(Math.round(peak.dbm)):Math.round(peak.score)+'%'):'–');setT('mk',cap?'⏳ '+Math.max(1,Math.ceil((4-cap.vals.length)*2.5))+'s':'📍 Mark')}
+          async function shareText(title,txt){try{if(NATIVE)await Capacitor.registerPlugin('Share').share({title,text:txt,dialogTitle:title});else if(navigator.share)await navigator.share({title,text:txt});else{await navigator.clipboard.writeText(txt);toast('Copied to clipboard')}}catch(e){toast('Share cancelled')}}
+          /* ---- settings, scans, export ---- */
+          const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+          function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(toast.h);toast.h=setTimeout(()=>{t.hidden=true},2400)}
+          const lsGet=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}},lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+          function applySet(){const r=document.documentElement;if(themeSet==='auto')r.removeAttribute('data-theme');else r.setAttribute('data-theme',themeSet);theme();
+           document.querySelectorAll('[data-th]').forEach(b=>b.classList.toggle('on',b.dataset.th===themeSet));
+           document.querySelectorAll('[data-un]').forEach(b=>b.classList.toggle('on',b.dataset.un===units));
+           document.querySelectorAll('[data-sp]').forEach(b=>b.classList.toggle('on',(b.dataset.sp==='eco')===eco));
+           document.querySelectorAll('[data-ap]').forEach(b=>b.classList.toggle('on',(b.dataset.ap==='on')===autoPause));
+           document.querySelectorAll('[data-mp]').forEach(b=>b.classList.toggle('on',(b.dataset.mp==='on')===mapOn));$('tileIn').value=tileURL;$('attrIn').value=tileAttr;
+           const m=document.querySelector('meta[name=theme-color]');if(m)m.content=T.rad||'#0b0e13'}
+          const saveSet=()=>lsSet('sf-set',{themeSet,units,eco,autoPause,mapOn,tileURL,tileAttr});
+          document.querySelectorAll('[data-th]').forEach(b=>b.onclick=()=>{themeSet=b.dataset.th;applySet();saveSet()});
+          document.querySelectorAll('[data-un]').forEach(b=>b.onclick=()=>{units=b.dataset.un;applySet();saveSet();gT=-999});
+          document.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>{eco=b.dataset.sp==='eco';applySet();saveSet();if(timer){clearInterval(timer);timer=setInterval(step,eco?6000:2500)}});
+          document.querySelectorAll('[data-ap]').forEach(b=>b.onclick=()=>{autoPause=b.dataset.ap==='on';applySet();saveSet();if(!autoPause&&gpsPaused)resumeGps()});
+          document.querySelectorAll('[data-mp]').forEach(b=>b.onclick=()=>{mapOn=b.dataset.mp==='on';applySet();saveSet();covDirty=true});
+          $('tileIn').onchange=()=>{const v=$('tileIn').value.trim();if(v&&!/^https:\/\/\S*\{z\}\S*\{x\}\S*\{y\}\S*$/.test(v)){toast('Use an https URL containing {z} {x} {y}');$('tileIn').value=tileURL;return}tileURL=v;TC.clear();saveSet();covDirty=true};
+          $('attrIn').onchange=()=>{tileAttr=$('attrIn').value.trim().slice(0,120);saveSet();cache.at=null;covDirty=true};
+          function tabTo(t){$('pS').hidden=t!=='scans';$('pK').hidden=t!=='spots';$('pG').hidden=t!=='set';$('tS').classList.toggle('on',t==='scans');$('tK').classList.toggle('on',t==='spots');$('tG').classList.toggle('on',t==='set');$('shT').textContent=t==='scans'?'Saved scans':t==='spots'?'Compare spots':'Settings'}
+          function openSheet(t){tabTo(t);renderList();renderMarks();$('sheet').hidden=false;if(!pushed){try{history.pushState({sf:1},'');pushed=true}catch(e){}}}
+          function closeSheet(pop){$('sheet').hidden=true;if(pushed&&!pop){pushed=false;try{history.back()}catch(e){}}else if(pop)pushed=false}
+          addEventListener('popstate',()=>{if(!$('sheet').hidden)closeSheet(true)});
+          function renderList(){const ss=lsGet('sf-sessions',[]);
+           $('list').innerHTML=ss.length?ss.map((s,i)=>'<div class="it"><div><b>'+esc(s.name)+'</b><small>'+s.S.length+' spots · best '+Math.round(Math.max(...s.S.map(p=>p.score)))+'%</small></div><div><button data-ld="'+i+'">Open</button><button data-dl="'+i+'" aria-label="Delete">🗑</button></div></div>').join(''):'<p class="mu">No saved scans yet. Walk around, then tap “Save current scan”.</p>'}
+          function saveScan(silent){if(S.length<3||!org){if(!silent)toast('Scan at least 3 spots first');return}
+           const ss=lsGet('sf-sessions',[]),d=new Date(),name=(silent?'Auto-saved · ':'Scan · ')+d.toLocaleDateString(undefined,{day:'numeric',month:'short'})+' '+d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+           ss.unshift({name,t:Date.now(),org,S,Tr});if(ss.length>20)ss.length=20;lsSet('sf-sessions',ss);renderList();if(!silent)toast('Scan saved')}
+          $('list').onclick=e=>{const b=e.target.closest('button');if(!b)return;const ss=lsGet('sf-sessions',[]);
+           if(b.dataset.ld!=null){const s=ss[+b.dataset.ld];if(!s)return;if(timer)stop();if(!keep)saveScan(true);
+            org=s.org;S=s.S;Tr=s.Tr||[];keep=true;sel=null;heatD=true;let sx=0,sy=0;S.forEach(p=>{sx+=p.x;sy+=p.y});pos={x:sx/S.length,y:sy/S.length};fix=false;setMode('explore');save();closeSheet();toast('Opened “'+s.name+'”')}
+           else if(b.dataset.dl!=null){if(b.dataset.arm){ss.splice(+b.dataset.dl,1);lsSet('sf-sessions',ss);renderList()}else{b.dataset.arm='1';b.textContent='Delete?';setTimeout(()=>{b.dataset.arm='';b.textContent='🗑'},2500)}}};
+          function csv(){const r=['lat,lon,altitude_m,signal_pct,dbm,sinr_db,band,network,operator,time'];
+           HIST.forEach(p=>r.push([p.la.toFixed(6),p.lo.toFixed(6),p.alt!=null?p.alt:'',Math.round(p.s),p.dbm!=null?p.dbm:'',p.sinr!=null?p.sinr:'',p.band||'',p.net||'',(p.op||'').replace(/,/g,' '),new Date(p.t||0).toISOString()].join(',')));return r.join('\n')}
+          async function exportCSV(){if(!HIST.length)return toast('Nothing to export yet');await shareText('Signal map',csv())}
+          async function speedTest(){const b=$('spB');b.disabled=true;setT('spR','Testing…');
+           try{const t=performance.now(),r=await fetch('https://speed.cloudflare.com/__down?bytes=3000000',{cache:'no-store'}),n=(await r.arrayBuffer()).byteLength;setT('spR',(n*8/((performance.now()-t)/1000)/1e6).toFixed(1)+' Mbps ↓')}catch(e){setT('spR','Unavailable')}b.disabled=false}
+          $('bSc').onclick=()=>openSheet('scans');$('bSt').onclick=()=>openSheet('set');$('shX').onclick=()=>closeSheet();
+          $('tS').onclick=()=>tabTo('scans');$('tK').onclick=()=>{tabTo('spots');renderMarks()};$('tG').onclick=()=>tabTo('set');$('svB').onclick=()=>saveScan();$('exB').onclick=exportCSV;$('spB').onclick=speedTest;
+          $('sheet').onclick=e=>{if(e.target.id==='sheet')closeSheet()};
+          $('clr').onclick=e=>{const b=e.target;if(b.dataset.arm){reset();HIST=[];MK=[];histLast=null;csel=null;try{localStorage.removeItem('sf-sessions');localStorage.removeItem('sf-hist');localStorage.removeItem('sf-marks')}catch(x){}renderMarks();covDirty=true;renderList();b.dataset.arm='';b.textContent='Delete all saved data';toast('All data deleted')}else{b.dataset.arm='1';b.textContent='Tap again to confirm';setTimeout(()=>{b.dataset.arm='';b.textContent='Delete all saved data'},3000)}};
+          $('mk').onclick=startMark;
+          $('cPk').onclick=()=>{const t=peak&&mkXY(peak);if(!t)return toast('No peak yet — start scanning');setMode('return',{x:t.x,y:t.y,score:peak.score});toast('Guiding you to your peak spot')};
+          $('mkList').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+           if(b.dataset.go!=null){const m=MK[+b.dataset.go],t=m&&mkXY(m);if(t){setMode('return',{x:t.x,y:t.y,score:m.score});closeSheet();toast('Guiding you to spot '+m.label)}}
+           else if(b.dataset.rm!=null){if(b.dataset.arm){MK.splice(+b.dataset.rm,1);marksSave();renderMarks();covDirty=true}else{b.dataset.arm='1';b.textContent='Delete?';setTimeout(()=>{b.dataset.arm='';b.textContent='🗑'},2500)}}};
+          $('mkShare').onclick=()=>MK.length?shareText('Spot comparison',marksText()):toast('Mark a spot first');
+          $('mkClear').onclick=e=>{const b=e.target;if(b.dataset.arm){MK=[];marksSave();renderMarks();covDirty=true;b.dataset.arm='';b.textContent='Clear spots'}else{b.dataset.arm='1';b.textContent='Tap again to confirm';setTimeout(()=>{b.dataset.arm='';b.textContent='Clear spots'},3000)}};
+          $('phB').onclick=async()=>{try{const r=await SIG.requestPhone();toast(r&&r.granted?'Exact 5G SA / NSA detection is on':'Not granted — 5G label stays an estimate')}catch(e){toast('Not available on this device')}};
+          $('bld').textContent=BUILD+(NATIVE?' · app':' · browser');
+
+          /* ---- wiring ---- */
+          $('go').onclick=start;$('rs').onclick=reset;$('en').onclick=enable;$('sk').onclick=()=>{pC='skip';permUI()};
+          $('mE').onclick=()=>setMode('explore');$('mR').onclick=()=>setMode('return');
+          $('vm').onclick=()=>{northUp=!northUp;$('vm').textContent=northUp?'N North-up':'⬆ Heading'};
+          $('spots').onclick=e=>{const b=e.target.closest('button');if(!b)return;const s=SP[+b.dataset.i];if(s)setMode('return',{x:s.p.x,y:s.p.y,score:s.l})};
+          cv.addEventListener('pointerdown',e=>{if(!VW)return;const r=cv.getBoundingClientRect(),mx=(e.clientX-r.left)*W/r.width,my=(e.clientY-r.top)*W/r.height;let b=null,bd=26;
+           for(const p of S){const dx=p.x-pos.x,dy=p.y-pos.y,X=VW.c+(dx*VW.co-dy*VW.si)*VW.k,Y=VW.c-(dx*VW.si+dy*VW.co)*VW.k,d=Math.hypot(X-mx,Y-my);if(d<bd){bd=d;b=p}}
+           sel=b});
+          $('ext').href=location.href.split('#')[0];
+          if(!(window.DeviceOrientationEvent&&typeof DeviceOrientationEvent.requestPermission==='function'))listen();
+          try{navigator.permissions.query({name:'geolocation'}).then(q=>{if(q.state==='granted')pL='ok';else if(q.state==='denied')pL='denied';permUI()})}catch(e){}
+          {const st=lsGet('sf-set',{});themeSet=st.themeSet||'auto';units=st.units||'m';eco=!!st.eco;autoPause=st.autoPause!==false;mapOn=st.mapOn!==false;tileURL=st.tileURL||'';tileAttr=st.tileAttr||''}
+          theme();applySet();load();histLoad();marksLoad();size();permUI();requestAnimationFrame(frame);
+          if(!NATIVE&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+          </script><script>
+          /* Navigation + network mapping. Routing: OSRM public server. Search: OpenStreetMap Nominatim. Maps: Leaflet + OpenStreetMap tiles. */
+          const NAVJS=(function(){
+          const g=id=>document.getElementById(id);
+          const OSRM='https://router.project-osrm.org/route/v1/driving/',NOM='https://nominatim.openstreetmap.org/search';
+          const RAD=Math.PI/180;
+          const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+          const HAS_NATIVE=(typeof NATIVE!=='undefined')&&NATIVE;
+          const TTS=HAS_NATIVE?Capacitor.registerPlugin('Tts'):null;
+          const SGN=(typeof SIG!=='undefined')?SIG:null;
+
+          /* ---------- pure helpers (unit-tested) ---------- */
+          function hav(a,b){const dl=(b[0]-a[0])*RAD,dn=(b[1]-a[1])*RAD,x=Math.sin(dl/2)**2+Math.cos(a[0]*RAD)*Math.cos(b[0]*RAD)*Math.sin(dn/2)**2;return 12742000*Math.asin(Math.min(1,Math.sqrt(x)))}
+          function proj(p,a,b){const k=Math.cos(a[0]*RAD)*111320,X=q=>(q[1]-a[1])*k,Y=q=>(q[0]-a[0])*110574,
+           px=X(p),py=Y(p),bx=X(b),by=Y(b),l2=bx*bx+by*by;let t=l2?(px*bx+py*by)/l2:0;t=Math.max(0,Math.min(1,t));return{t,d:Math.hypot(px-t*bx,py-t*by)}}
+          function cumul(pts){const c=[0];for(let i=1;i<pts.length;i++)c.push(c[i-1]+hav(pts[i-1],pts[i]));return c}
+          function bearing(a,b){const y=Math.sin((b[1]-a[1])*RAD)*Math.cos(b[0]*RAD),x=Math.cos(a[0]*RAD)*Math.sin(b[0]*RAD)-Math.sin(a[0]*RAD)*Math.cos(b[0]*RAD)*Math.cos((b[1]-a[1])*RAD);return (Math.atan2(y,x)/RAD+360)%360}
+          function sigCol(d){return d==null?'#555':d>=-85?'#2ecc71':d>=-95?'#f1c40f':d>=-105?'#e67e22':'#e74c3c'}
+          const ANG={'straight':0,'slight right':45,'right':90,'sharp right':135,'uturn':180,'sharp left':-135,'left':-90,'slight left':-45};
+          function words(s){const m=s.maneuver||{},t=m.type||'',md=m.modifier||'',nm=s.name||'',on=nm?' onto '+nm:'';
+           switch(t){
+           case 'depart':return 'Head '+(md&&md!=='straight'?md:'out')+(nm?' on '+nm:'');
+           case 'arrive':return 'Arrive at your destination'+(md==='left'||md==='right'?', on the '+md:'');
+           case 'turn':return md==='uturn'?'Make a U-turn'+on:'Turn '+md+on;
+           case 'end of road':return 'Turn '+md+' at the end of the road'+on;
+           case 'fork':return 'Keep '+(md.indexOf('left')>=0?'left':'right')+' at the fork'+on;
+           case 'merge':return 'Merge'+(md?' '+md:'')+on;
+           case 'on ramp':case 'off ramp':return 'Take the ramp'+(md?' '+md:'')+on;
+           case 'roundabout':case 'rotary':return 'At the roundabout, take exit '+(m.exit||'')+on;
+           default:return (md&&md!=='straight'?'Turn '+md:'Continue')+(nm?(md&&md!=='straight'?on:' on '+nm):'')}}
+          function silent(s){const t=(s.maneuver||{}).type;return t==='new name'||t==='continue'||t==='notification'}
+          function distTxt(m){return m<1000?(Math.max(10,Math.round(m/10)*10))+' m':(m/1000).toFixed(m<10000?1:0)+' km'}
+          function distSay(m){return m<1000?(Math.max(50,Math.round(m/50)*50))+' metres':(m/1000).toFixed(m<10000?1:0)+' kilometres'}
+          function durSay(s){const mn=Math.round(s/60);if(mn<1)return 'less than a minute';const h=Math.floor(mn/60),r=mn%60;return (h?h+(h>1?' hours':' hour'):'')+(h&&r?' ':'')+(r?r+(r>1?' minutes':' minute'):'')}
+          function clock(ms){return new Date(ms).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}
+          function summarize(tr){const v=tr.filter(p=>p[2]!=null),n=tr.length;if(!n)return null;
+           const avg=v.length?Math.round(v.reduce((a,p)=>a+p[2],0)/v.length):null,weak=tr.filter(p=>p[2]!=null&&p[2]<-105).length,none=tr.filter(p=>p[2]==null).length,
+           tech={};v.forEach(p=>{tech[p[3]]=(tech[p[3]]||0)+1});
+           return{n,avg,weakPct:Math.round(100*weak/n),nonePct:Math.round(100*none/n),tech}}
+          function locate(pts,cum,p,from,to){let best=null;for(let i=Math.max(0,from);i<=Math.min(pts.length-2,to);i++){const r=proj(p,pts[i],pts[i+1]);if(!best||r.d<best.d)best={i,t:r.t,d:r.d}}
+           if(!best)return null;best.along=cum[best.i]+best.t*(cum[best.i+1]-cum[best.i]);return best}
+          function stepEnds(steps){let a=0;return steps.map(s=>(a+=s.distance||0))}
+
+          /* ---------- state ---------- */
+          let map=null,tiles=null,me=null,meEl=null,routeL=null,destM=null,trailG=null,histG=null,histOn=false,wid=null,tmr=null,
+           pos=null,heading=0,follow=true,open=false,dest=null,route=null,nav=false,idx=0,offCnt=0,lastRR=0,ends=[],said={},lastAnn=0,
+           trip=[],all=LS.get('sf_nav_pts',[]),lastS=null,dirty=false,voice=LS.get('sf_nv',true),interval=LS.get('sf_ni',5),meas=LS.get('sf_nm',true),pushed=false,busy=false,tStart=0;
+
+          function msg(t){const e=g('nvT');e.textContent=t;e.hidden=false;clearTimeout(msg.h);msg.h=setTimeout(()=>{e.hidden=true},2600)}
+          function say(t,flush){if(!voice||!t)return;try{if(TTS)TTS.speak({text:t,flush:!!flush}).catch(()=>{});else if(window.speechSynthesis){if(flush)speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(t))}}catch(e){}}
+          function awake(on){if(SGN){try{SGN.keepAwake({on:on})}catch(e){}}}
+          function show(id,on){g(id).hidden=!on}
+          function setPanels(mode){show('nvBan',mode==='run');show('nvSearch',mode!=='run');show('nvHint',mode==='idle');show('nvPlan',mode==='plan');show('nvRun',mode==='run');show('nvSum',mode==='sum');if(mode!=='idle')g('nvRes').hidden=true}
+
+          /* ---------- map ---------- */
+          function initMap(){
+           if(map)return true;
+           if(!window.L){msg('Maps need internet. Connect and reopen.');return false}
+           map=window.L.map('nvMap',{zoomControl:false,preferCanvas:true}).setView([20.6,79],5);
+           const url=(typeof tileURL!=='undefined'&&tileURL)?tileURL:'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+           tiles=window.L.tileLayer(url,{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+           trailG=window.L.layerGroup().addTo(map);histG=window.L.layerGroup();
+           meEl=document.createElement('div');meEl.className='nvMe';
+           meEl.innerHTML='<i><svg viewBox="0 0 30 30"><circle cx="15" cy="15" r="9" fill="#4285f4" stroke="#fff" stroke-width="3"/><path d="M15 1 L21 10 H9Z" fill="#4285f4" stroke="#fff" stroke-width="1.5"/></svg></i>';
+           me=window.L.marker([20.6,79],{icon:window.L.divIcon({html:meEl,className:'',iconSize:[30,30],iconAnchor:[15,15]}),interactive:false,zIndexOffset:1000});
+           map.on('dragstart',()=>{follow=false;show('nvRc',true)});
+           map.on('contextmenu',e=>setDest(e.latlng.lat,e.latlng.lng,'Dropped pin'));
+           map.on('moveend',()=>{if(histOn)drawHist()});
+           return true}
+          function drawHist(){histG.clearLayers();if(!map)return;const b=map.getBounds();let n=0;
+           for(let i=all.length-1;i>=0&&n<2500;i--){const p=all[i];if(!b.contains([p[0],p[1]]))continue;n++;
+            window.L.circleMarker([p[0],p[1]],{radius:4,stroke:false,fillColor:sigCol(p[2]),fillOpacity:.7}).addTo(histG)}}
+          function placeMe(){if(!me||!pos)return;if(!map.hasLayer(me))me.addTo(map);me.setLatLng(pos);if(meEl)meEl.firstChild.style.transform='rotate('+heading+'deg)'}
+
+          /* ---------- location ---------- */
+          function startGps(){if(wid!=null||!navigator.geolocation)return;
+           wid=navigator.geolocation.watchPosition(onFix,e=>{if(e.code===1)msg('Location permission is needed')},{enableHighAccuracy:true,maximumAge:1000,timeout:20000})}
+          function stopGps(){if(wid!=null){navigator.geolocation.clearWatch(wid);wid=null}}
+          function onFix(p){const c=p.coords,np=[c.latitude,c.longitude];
+           if(pos&&hav(pos,np)>3&&!(c.heading>=0&&c.speed>1.5))heading=bearing(pos,np);
+           if(c.heading>=0&&c.speed>1.5)heading=c.heading;
+           pos=np;if(!map)return;placeMe();
+           if(follow){if(!nav&&!dest&&map.getZoom()<14)map.setView(pos,16);else map.panTo(pos,{animate:true,duration:.5})}
+           if(nav)progress()}
+
+          /* ---------- search / route ---------- */
+          async function search(){const q=g('nvQ').value.trim();if(!q)return;const box=g('nvRes');box.hidden=false;box.innerHTML='<div>Searching…</div>';
+           try{let u=NOM+'?format=json&limit=6&q='+encodeURIComponent(q);
+            if(pos)u+='&viewbox='+[pos[1]-1.5,pos[0]+1.5,pos[1]+1.5,pos[0]-1.5].join(',');
+            const r=await (await fetch(u,{headers:{'Accept':'application/json'}})).json();
+            box.innerHTML='';if(!r.length){box.innerHTML='<div>No places found</div>';return}
+            r.forEach(x=>{const d=document.createElement('div'),parts=(x.display_name||'').split(',');d.textContent=parts[0];const s=document.createElement('small');s.textContent=parts.slice(1,4).join(',');d.appendChild(s);
+             d.onclick=()=>{box.hidden=true;setDest(+x.lat,+x.lon,parts[0])};box.appendChild(d)})
+           }catch(e){box.innerHTML='<div>Search failed. Check your internet.</div>'}}
+          async function setDest(la,lo,name){
+           if(nav)return;dest={la,lo,name};
+           if(!pos){msg('Waiting for GPS…');return}
+           if(destM)destM.remove();destM=window.L.circleMarker([la,lo],{radius:9,color:'#fff',weight:3,fillColor:'#d93025',fillOpacity:1}).addTo(map);
+           await getRoute(pos,[la,lo],true)}
+          async function getRoute(a,b,preview){
+           if(busy)return;busy=true;
+           try{const u=OSRM+a[1]+','+a[0]+';'+b[1]+','+b[0]+'?overview=full&geometries=geojson&steps=true';
+            const j=await (await fetch(u)).json();if(!j.routes||!j.routes.length)throw 0;
+            const r=j.routes[0];route={pts:r.geometry.coordinates.map(c=>[c[1],c[0]]),dist:r.distance,dur:r.duration,steps:r.legs[0].steps};
+            route.cum=cumul(route.pts);ends=stepEnds(route.steps);idx=0;offCnt=0;said={};
+            if(routeL)routeL.remove();routeL=window.L.polyline(route.pts,{color:'#4285f4',weight:8,opacity:.85,lineCap:'round'}).addTo(map);
+            if(preview){map.fitBounds(routeL.getBounds(),{paddingTopLeft:[20,90],paddingBottomRight:[20,190]});follow=false;show('nvRc',true);
+             g('nvPT').textContent=(dest&&dest.name)||'Destination';
+             g('nvPS').textContent=Math.round(route.dur/60)+' min · '+(route.dist/1000).toFixed(1)+' km · arrive '+clock(Date.now()+route.dur*1000);
+             setPanels('plan')}
+           }catch(e){msg('Could not get a route. Check your internet.')}
+           busy=false}
+
+          /* ---------- navigation ---------- */
+          function startNav(){if(!route)return;nav=true;said={};idx=0;offCnt=0;tStart=Date.now();follow=true;show('nvRc',false);setPanels('run');
+           map.setView(pos,17);lastAnn=route.dist;
+           say('Starting navigation. '+distSay(route.dist)+', about '+durSay(route.dur)+'. Arrival at '+clock(Date.now()+route.dur*1000)+'.',true);progress()}
+          function progress(){if(!route||!pos)return;
+           const far=offCnt>=3,loc=locate(route.pts,route.cum,pos,far?0:idx-5,far?1e9:idx+250);if(!loc)return;
+           if(loc.d>60){offCnt++;if(offCnt>=3&&Date.now()-lastRR>15000){lastRR=Date.now();offCnt=0;say('Rerouting.',true);getRoute(pos,[dest.la,dest.lo],false);return}}else{offCnt=0;idx=loc.i}
+           const along=Math.min(route.dist,Math.max(0,loc.along)),rem=route.dist-along,remT=route.dur*(rem/route.dist);
+           g('nvEta').textContent=clock(Date.now()+remT*1000);g('nvRem').textContent=Math.max(1,Math.round(remT/60));g('nvKm').textContent=rem<10000?(rem/1000).toFixed(1):Math.round(rem/1000);
+           let k=0;while(k<ends.length-1&&ends[k]<=along)k++;
+           const nx=route.steps[Math.min(k+1,route.steps.length-1)],dm=Math.max(0,ends[k]-along),arrive=(nx.maneuver||{}).type==='arrive'||rem<25;
+           g('nvDist').textContent=arrive?distTxt(rem):distTxt(dm);g('nvIns').textContent=words(nx);
+           g('nvArr').style.transform='rotate('+((ANG[(nx.maneuver||{}).modifier]||0))+'deg)';
+           const st=said[k]||(said[k]={far:0,near:0});
+           if(arrive&&rem<35){endNav(true);return}
+           if(!silent(nx)&&!arrive){
+            if(!st.far&&dm<=500&&dm>160&&(ends[k]-(ends[k-1]||0))>600){st.far=1;say('In '+distSay(dm)+', '+words(nx)+'.',false)}
+            if(!st.near&&dm<=110){st.near=1;st.far=1;say(words(nx)+'.',true)}}
+           if(interval>0&&lastAnn-rem>=interval*1000&&rem>1200){lastAnn=rem;status(false)}
+           if(!st.fin&&arrive&&rem<=500){st.fin=1;say('Your destination is '+distSay(rem)+' ahead.',false)}}
+          function status(force){if(!route||!pos)return;const loc=locate(route.pts,route.cum,pos,idx-5,idx+250),along=loc?loc.along:0,rem=Math.max(0,route.dist-along),remT=route.dur*(rem/route.dist);
+           const was=voice;if(force)voice=true;say(distSay(rem)+' left. Arrive in '+durSay(remT)+', at '+clock(Date.now()+remT*1000)+'.',false);voice=was}
+          function endNav(arrived){nav=false;
+           if(arrived)say('You have arrived at your destination.',true);
+           save();const s=summarize(trip);
+           g('nvST').textContent=arrived?'You have arrived':'Navigation ended';
+           g('nvSB').textContent=s?(s.n+' network points measured. Average '+(s.avg==null?'no signal':s.avg+' dBm')+'. Weak (below -105 dBm): '+s.weakPct+'%. No service: '+s.nonePct+'%.'):'Network measuring was off, so nothing was recorded.';
+           setPanels('sum')}
+          function clearRoute(){if(routeL){routeL.remove();routeL=null}if(destM){destM.remove();destM=null}route=null;dest=null;nav=false;trip=[];lastS=null;if(trailG)trailG.clearLayers();setPanels('idle')}
+
+          /* ---------- network measuring ---------- */
+          function save(){if(!dirty)return;dirty=false;if(all.length>30000)all=all.slice(all.length-30000);LS.set('sf_nav_pts',all)}
+          async function sample(){if(!open||!SGN)return;
+           let s=null;try{s=await SGN.getSignal()}catch(e){}if(!s)return;
+           let d=null,t='-';
+           if(s.transport==='wifi'){g('nvDbm').textContent='Wi-Fi';g('nvTech').textContent='not cellular';return}
+           if(s.transport==='cell'&&typeof s.dbm==='number'){d=s.dbm;t=(s.tech||'?').replace('G','')}
+           g('nvDbm').textContent=d==null?'No signal':d+' dBm';g('nvTech').textContent=d==null?'—':((s.tech||'')+(s.band?' · '+s.band:''));
+           if(!meas||!pos)return;
+           if(lastS&&hav(lastS,pos)<12)return;
+           const p=[+pos[0].toFixed(5),+pos[1].toFixed(5),d,t,Date.now()];
+           if(lastS&&map&&hav(lastS,pos)<250)window.L.polyline([lastS,pos],{color:sigCol(d),weight:8,opacity:.95,lineCap:'round'}).addTo(trailG);
+           lastS=pos.slice();trip.push(p);all.push(p);dirty=true}
+          function csv(){return 'lat,lon,dbm,tech,time\n'+trip.map(p=>[p[0],p[1],p[2]==null?'':p[2],p[3],new Date(p[4]).toISOString()].join(',')).join('\n')}
+
+          /* ---------- open / close ---------- */
+          function openNav(){g('nv').hidden=false;open=true;
+           if(!initMap()){}
+           else{setTimeout(()=>map.invalidateSize(),60);startGps();if(pos){placeMe();map.setView(pos,16)}}
+           setPanels(route?(nav?'run':'plan'):'idle');awake(true);
+           if(!tmr)tmr=setInterval(()=>{sample();save()},2000);
+           if(!pushed){try{history.pushState({nv:1},'');pushed=true}catch(e){}}}
+          function closeNav(pop){
+           if(nav&&!pop){msg('Tap ✕ to end navigation first');return}
+           save();open=false;g('nv').hidden=true;stopGps();awake(false);clearInterval(tmr);tmr=null;
+           if(pushed&&!pop){pushed=false;try{history.back()}catch(e){}}else if(pop)pushed=false;
+           if(!nav)clearRoute()}
+
+          /* ---------- wiring ---------- */
+          function wire(){
+           g('bNav').onclick=openNav;g('nvBack').onclick=()=>closeNav(false);
+           g('nvGo').onclick=search;g('nvQ').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();search();g('nvQ').blur()}});
+           g('nvStart').onclick=startNav;g('nvSay').onclick=()=>status(true);
+           g('nvEnd').onclick=()=>{endNav(false)};
+           g('nvDone').onclick=()=>{trip=[];if(trailG)trailG.clearLayers();clearRoute();lastS=null};
+           g('nvShare').onclick=()=>{try{shareText('Drive network map',csv())}catch(e){}};
+           g('nvRc').onclick=()=>{follow=true;show('nvRc',false);if(pos)map.setView(pos,Math.max(map.getZoom(),16))};
+           g('nvLay').onclick=()=>{histOn=!histOn;g('nvLay').style.outline=histOn?'3px solid var(--ac)':'none';if(histOn){histG.addTo(map);drawHist();msg('Showing network you measured before')}else map&&map.removeLayer(histG)};
+           const m=g('nvMeas');m.checked=meas;m.onchange=()=>{meas=m.checked;LS.set('sf_nm',meas);msg(meas?'Measuring network':'Network measuring off')};
+           const v=g('nvVoice');v.textContent=voice?'🔊':'🔇';v.onclick=()=>{voice=!voice;LS.set('sf_nv',voice);v.textContent=voice?'🔊':'🔇'};
+           const it=g('nvInt');it.value=String(interval);it.onchange=()=>{interval=+it.value;LS.set('sf_ni',interval);lastAnn=route?route.dist:0};
+           addEventListener('popstate',()=>{if(open){if(nav){msg('Tap ✕ to end navigation first');try{history.pushState({nv:1},'');pushed=true}catch(e){}}else closeNav(true)}});
+          }
+          if(typeof document!=='undefined'&&document.getElementById&&document.getElementById('bNav'))wire();
+          return{hav,proj,cumul,bearing,words,silent,distTxt,distSay,durSay,summarize,locate,stepEnds,sigCol,csv};
+          })();
+          </script>
+          </body></html>
+          SF_EOF
+          cat > build.gradle.kts <<'SF_EOF'
+          plugins {
+              id("com.android.application") version "8.9.1" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          SF_EOF
+          cat > gradle.properties <<'SF_EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          SF_EOF
+          cat > settings.gradle.kts <<'SF_EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "SignalFinder"
+          include(":app")
+          SF_EOF
+      - name: Build APK
+        run: |
+          cd $HOME/signalfinder
+          gradle assembleDebug --no-daemon
+      - name: Publish APK to Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: signalfinder-${{ github.run_number }}
+          name: Signal Finder APK ${{ github.run_number }}
+          prerelease: true
+          make_latest: false
+          files: /home/runner/signalfinder/app/build/outputs/apk/debug/app-debug.apk
