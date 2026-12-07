@@ -27,11 +27,11 @@ jobs:
               namespace = "com.pickup.app"
               signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
               compileSdk = 36
-              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0); versionName = "1.7." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0") }
+              defaultConfig { applicationId = "com.pickup.app"; minSdk = 29; targetSdk = 36; versionCode = 1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0); versionName = "2.0." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0") }
               compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
               kotlinOptions { jvmTarget = "17" }
           }
-          dependencies { implementation("androidx.core:core-ktx:1.13.1") }
+          dependencies { implementation("androidx.core:core-ktx:1.13.1"); implementation("ai.picovoice:porcupine-android:3.0.3") }
           PICKUP_EOF
           mkdir -p app/src/main
           cat > app/src/main/AndroidManifest.xml <<'PICKUP_EOF'
@@ -49,14 +49,11 @@ jobs:
           <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.CALL_PHONE"/>
-              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
               <queries>
                   <intent><action android:name="android.speech.RecognitionService"/></intent>
                   <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
-                  <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
               </queries>
               <application android:allowBackup="false" android:label="Pickup" android:icon="@android:drawable/sym_action_call" android:theme="@android:style/Theme.Material.Light.NoActionBar">
                   <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
@@ -70,26 +67,8 @@ jobs:
                       <intent-filter><action android:name="android.telecom.CallScreeningService"/></intent-filter>
                   </service>
                   <service android:name=".AssistantService" android:exported="false" android:foregroundServiceType="microphone"/>
-                  <service android:name=".LiveService" android:exported="false" android:foregroundServiceType="specialUse">
-                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Receives remote commands from the owner website"/>
-                  </service>
+                  <service android:name=".BroService" android:exported="false" android:foregroundServiceType="microphone"/>
                   <receiver android:name=".ActionReceiver" android:exported="false"/>
-                  <service android:name=".OfflineTile" android:exported="true" android:label="Pickup offline"
-                      android:icon="@drawable/tile_offline"
-                      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-                      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
-                  </service>
-                  <receiver android:name=".HeartbeatReceiver" android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.BOOT_COMPLETED"/>
-                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
-                      </intent-filter>
-                  </receiver>
-                  <service android:name=".NotifAnnouncer" android:exported="true"
-                      android:label="Pickup notification announcer"
-                      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-                      <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
-                  </service>
                   <receiver android:name=".PickupWidget" android:exported="false">
                       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
                       <meta-data android:name="android.appwidget.provider" android:resource="@xml/pickup_widget_info"/>
@@ -419,19 +398,9 @@ jobs:
                   if (id == "q") { if (preview) stopSelf() else listen() } else if (id == "ack") stopSelf()
               }
 
-              /** Cloud voice if selected (falls back to the built-in voice on any problem), else the built-in voice. */
+              /** Speaks with the phone's built-in voice. */
               private fun say(t: String, id: String) {
-                  val sp = Store.sp(this)
-                  val provider = sp.getString("tts_provider", "builtin") ?: "builtin"
-                  if (provider == "builtin" || Net.offline(this)) { speakTts(t, id); return }
-                  val lang = sp.getString("lang", "") ?: ""
-                  Thread {
-                      val f = try { Cloud.fetch(this, provider, t, lang) } catch (e: Exception) { null }
-                      h.post {
-                          if (destroyed) { f?.delete(); return@post }
-                          if (f == null) speakTts(t, id) else play(f, t, id)
-                      }
-                  }.start()
+                  speakTts(t, id)
               }
 
               private fun play(f: File, text: String, id: String) {
@@ -774,6 +743,7 @@ jobs:
                       return
                   }
 
+                  try { BroService.pause() } catch (e: Exception) { }
                   // Start the voice assistant FIRST. If Android refuses, ring normally instead of leaving the call silent.
                   try {
                       val svc = Intent(this, AssistantService::class.java).putExtra("number", number)
@@ -803,10 +773,8 @@ jobs:
 
           import android.Manifest
           import android.app.Activity
-          import android.app.TimePickerDialog
           import android.app.role.RoleManager
           import android.content.Intent
-          import android.content.res.ColorStateList
           import android.content.pm.PackageManager
           import android.graphics.Color
           import android.graphics.Typeface
@@ -815,9 +783,8 @@ jobs:
           import android.os.Bundle
           import android.os.PowerManager
           import android.provider.ContactsContract
+          import android.provider.OpenableColumns
           import android.provider.Settings
-          import android.speech.tts.TextToSpeech
-          import android.speech.tts.Voice
           import android.text.Editable
           import android.text.InputType
           import android.text.TextWatcher
@@ -825,24 +792,15 @@ jobs:
           import android.view.View
           import android.view.ViewGroup
           import android.widget.*
+          import java.io.File
+          import java.text.SimpleDateFormat
+          import java.util.Date
           import java.util.Locale
 
+          /** Minimal screen: status, busy mode, "bro" assistant, VIPs and the permanent list of handled calls. */
           class MainActivity : Activity() {
-              private lateinit var vipBox: LinearLayout
-              private lateinit var voiceBox: LinearLayout
-              private lateinit var logView: TextView
-              private lateinit var statusBox: LinearLayout
-              private lateinit var readyPill: TextView
-              private lateinit var busyRefresh: () -> Unit
-              private var annRefresh: () -> Unit = {}
-              private var handledRefresh: () -> Unit = {}
-              private val fields = mutableListOf<Pair<String, EditText>>()
-              private var tts: TextToSpeech? = null
-
-              // ---- palette ----
               private val cPrimary = Color.parseColor("#00796B")
               private val cPrimaryDark = Color.parseColor("#004D40")
-              private val cTint = Color.parseColor("#E0F2F1")
               private val cBg = Color.parseColor("#F4F6F6")
               private val cCard = Color.WHITE
               private val cText = Color.parseColor("#1C2B2A")
@@ -850,6 +808,21 @@ jobs:
               private val cLine = Color.parseColor("#D5DDDC")
               private val cOk = Color.parseColor("#2E7D32")
               private val cBad = Color.parseColor("#C62828")
+
+              private lateinit var headStatus: TextView
+              private lateinit var headLast: TextView
+              private lateinit var setupCard: LinearLayout
+              private lateinit var setupRows: LinearLayout
+              private lateinit var busyInfo: TextView
+              private lateinit var wakeInfo: TextView
+              private lateinit var vipBox: LinearLayout
+              private lateinit var callsBox: LinearLayout
+              private val busyBtns = mutableListOf<Pair<Button, Int>>()
+              private var pendingCall = ""
+
+              private val perms = arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
+                  Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.POST_NOTIFICATIONS, Manifest.permission.RECORD_AUDIO,
+                  Manifest.permission.READ_PHONE_STATE, Manifest.permission.CALL_PHONE)
 
               private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
               private fun shape(fill: Int, radius: Int, stroke: Int = 0, strokeColor: Int = cLine) = GradientDrawable().apply {
@@ -859,45 +832,39 @@ jobs:
               private fun lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT,
                              l: Int = 0, t: Int = 0, r: Int = 0, b: Int = 0, wt: Float = 0f) =
                   LinearLayout.LayoutParams(w, h, wt).apply { setMargins(dp(l), dp(t), dp(r), dp(b)) }
+              private fun tv(t: String, s: Float = 14f, color: Int = cText, bold: Boolean = false) = TextView(this).apply {
+                  text = t; textSize = s; setTextColor(color)
+                  typeface = Typeface.create("sans-serif" + if (bold) "-medium" else "", Typeface.NORMAL)
+              }
 
               override fun onCreate(b: Bundle?) {
                   super.onCreate(b)
-                  try { build() } catch (e: Throwable) { showCrash(e) }
-              }
-
-              /** If building the screen ever fails, show the error instead of silently closing. */
-              private fun showCrash(e: Throwable) {
-                  val tvv = TextView(this).apply {
-                      text = "Pickup could not draw its screen. Please send a screenshot of this:\n\n" + android.util.Log.getStackTraceString(e)
-                      textSize = 12f; setTextIsSelectable(true); setPadding(dp(16), dp(48), dp(16), dp(16))
+                  try { build() } catch (e: Throwable) {
+                      setContentView(ScrollView(this).apply {
+                          addView(TextView(this@MainActivity).apply {
+                              text = "Pickup could not draw its screen:\n\n" + android.util.Log.getStackTraceString(e)
+                              textSize = 12f; setTextIsSelectable(true); setPadding(dp(16), dp(48), dp(16), dp(16))
+                          })
+                      })
                   }
-                  setContentView(ScrollView(this).apply { addView(tvv) })
               }
 
               private fun build() {
                   val sp = Store.sp(this)
                   window.statusBarColor = cBg
                   window.navigationBarColor = cBg
-
                   val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(32)) }
-                  voiceBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-                  // ---------- small builders ----------
-                  fun tv(t: String, s: Float = 14f, color: Int = cText, bold: Boolean = false) = TextView(this).apply {
-                      text = t; textSize = s; setTextColor(color)
-                      typeface = Typeface.create("sans-serif" + if (bold) "-medium" else "", Typeface.NORMAL)
-                  }
                   fun card(title: String, subtitle: String? = null): LinearLayout {
                       val c = LinearLayout(this).apply {
                           orientation = LinearLayout.VERTICAL; background = shape(cCard, 16, 1)
-                          setPadding(dp(16), dp(14), dp(16), dp(14)); elevation = dp(1).toFloat()
+                          setPadding(dp(16), dp(14), dp(16), dp(14))
                       }
                       c.addView(tv(title, 17f, cText, true))
                       if (subtitle != null) c.addView(tv(subtitle, 13f, cMuted), lp(t = 2))
                       col.addView(c, lp(t = 14))
                       return c
                   }
-                  fun space(c: LinearLayout, h: Int = 10) = c.addView(View(this), lp(h = h))
                   fun btn(t: String, primary: Boolean = false, a: () -> Unit) = Button(this).apply {
                       text = t; isAllCaps = false; textSize = 14f; stateListAnimator = null
                       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -906,570 +873,215 @@ jobs:
                       minHeight = dp(46); minimumHeight = dp(46)
                       setOnClickListener { a() }
                   }
-                  fun tint(s: Switch) {
-                      val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-                      s.thumbTintList = ColorStateList(states, intArrayOf(cPrimary, Color.parseColor("#ECEFEF")))
-                      s.trackTintList = ColorStateList(states, intArrayOf(Color.parseColor("#80CBC4"), Color.parseColor("#B0BEC5")))
-                  }
-                  fun sw(t: String, k: String, def: Boolean, sub: String? = null, onChange: ((Boolean) -> Unit)? = null): View {
+                  fun switchRow(title: String, sub: String?, key: String, def: Boolean, light: Boolean = false, onChange: (Boolean) -> Unit = {}): View {
                       val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = dp(52) }
                       val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                      tx.addView(tv(t, 15f))
-                      if (sub != null) tx.addView(tv(sub, 12f, cMuted))
+                      tx.addView(tv(title, 15f, if (light) Color.WHITE else cText))
+                      if (sub != null) tx.addView(tv(sub, 12f, if (light) Color.parseColor("#B2DFDB") else cMuted))
                       val s = Switch(this).apply {
-                          isChecked = sp.getBoolean(k, def); tint(this)
-                          setOnCheckedChangeListener { _, v -> sp.edit().putBoolean(k, v).apply(); onChange?.invoke(v) }
+                          isChecked = sp.getBoolean(key, def)
+                          setOnCheckedChangeListener { _, v -> sp.edit().putBoolean(key, v).apply(); onChange(v) }
                       }
                       row.addView(tx, lp(0, wt = 1f, r = 12)); row.addView(s)
                       row.setOnClickListener { s.toggle() }
                       return row
                   }
-                  fun field(hintText: String, k: String, multiline: Boolean = true): EditText {
-                      val e = EditText(this).apply {
-                          hint = hintText; setText(sp.getString(k, "")); textSize = 14f
-                          setTextColor(cText); setHintTextColor(Color.parseColor("#8A9695"))
-                          background = shape(Color.parseColor("#F8FAFA"), 10, 1)
-                          setPadding(dp(12), dp(10), dp(12), dp(10))
-                          if (multiline) { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; minLines = 2; gravity = Gravity.TOP }
-                          else setSingleLine(true)
-                          addTextChangedListener(object : TextWatcher {
-                              override fun afterTextChanged(s: Editable?) { sp.edit().putString(k, s.toString().trim()).apply() }
-                              override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                              override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                          })
-                      }
-                      fields.add(k to e)
-                      return e
-                  }
-                  fun secret(hintText: String, k: String): EditText = field(hintText, k, false).also {
-                      it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-                  }
-                  fun saveAll() {
-                      val ed = sp.edit()
-                      for ((k, e) in fields) ed.putString(k, e.text.toString().trim())
-                      ed.apply()
-                  }
-                  val is24 = android.text.format.DateFormat.is24HourFormat(this)
-                  fun fmt(m: Int): String = if (is24) String.format("%02d:%02d", m / 60, m % 60)
-                      else String.format("%d:%02d %s", if (m / 60 % 12 == 0) 12 else m / 60 % 12, m % 60, if (m / 60 < 12) "AM" else "PM")
-                  fun timePill(label: String, k: String, def: Int, onChange: () -> Unit): LinearLayout {
-                      val box = LinearLayout(this).apply {
-                          orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                          background = shape(cTint, 12); setPadding(dp(8), dp(8), dp(8), dp(8))
-                      }
-                      box.addView(tv(label, 11f, cMuted))
-                      val v = tv("", 20f, cPrimaryDark, true)
-                      fun upd() { v.text = fmt(sp.getInt(k, def)) }
-                      upd(); box.addView(v)
-                      box.setOnClickListener {
-                          val cur = sp.getInt(k, def)
-                          TimePickerDialog(this, { _, hh, mm -> sp.edit().putInt(k, hh * 60 + mm).apply(); upd(); onChange() }, cur / 60, cur % 60, is24).show()
-                      }
-                      return box
-                  }
-                  fun schedule(host: LinearLayout, i: Int, title: String, msgHint: String) {
-                      val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                      val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                      head.addView(tv(title, 15f, cPrimaryDark, true), lp(0, wt = 1f))
-                      val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                      val summary = tv("", 12f, cMuted)
-                      val dn = listOf("M", "T", "W", "T", "F", "S", "S")
-                      val dnFull = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-                      fun refreshSummary() {
-                          val days = sp.getInt("s${i}_days", 127)
-                          val sel = (0..6).filter { (days shr it) and 1 == 1 }
-                          val dTxt = when { sel.size == 7 -> "Every day"; sel.isEmpty() -> "No days selected"
-                              sel == listOf(0, 1, 2, 3, 4) -> "Mon-Fri"; sel == listOf(5, 6) -> "Weekends"
-                              else -> sel.joinToString(", ") { dnFull[it] } }
-                          val s = sp.getInt("s${i}_start", Store.defStart[i]); val e = sp.getInt("s${i}_end", Store.defEnd[i])
-                          summary.text = "$dTxt  |  ${fmt(s)} to ${fmt(e)}" + if (s > e) " (next day)" else if (s == e) "  (empty window!)" else ""
-                          summary.setTextColor(if (days == 0 || s == e) cBad else cMuted)
-                      }
-                      fun applyActive(a: Boolean) { details.visibility = if (a) View.VISIBLE else View.GONE }
-                      val on = Switch(this).apply {
-                          isChecked = sp.getBoolean("s${i}_on", false); tint(this)
-                          setOnCheckedChangeListener { _, v -> sp.edit().putBoolean("s${i}_on", v).apply(); applyActive(v) }
-                      }
-                      head.addView(on)
-                      box.addView(head)
-                      box.addView(summary, lp(t = 2))
-
-                      details.addView(field("Name (optional, e.g. Night shift)", "s${i}_name", false), lp(t = 10))
-                      val dayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                      for (d in 0..6) {
-                          val chip = TextView(this).apply {
-                              text = dn[d]; gravity = Gravity.CENTER; textSize = 14f
-                              typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                              contentDescription = dnFull[d]
-                          }
-                          fun paint() {
-                              val sel = ((sp.getInt("s${i}_days", 127) shr d) and 1) == 1
-                              chip.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (sel) cPrimary else cTint) }
-                              chip.setTextColor(if (sel) Color.WHITE else cMuted)
-                          }
-                          paint()
-                          chip.setOnClickListener {
-                              sp.edit().putInt("s${i}_days", sp.getInt("s${i}_days", 127) xor (1 shl d)).apply(); paint(); refreshSummary()
-                          }
-                          dayRow.addView(chip, LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-                      }
-                      details.addView(dayRow, lp(t = 12))
-                      val times = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                      times.addView(timePill("FROM", "s${i}_start", Store.defStart[i]) { refreshSummary() }, lp(0, wt = 1f, r = 6))
-                      times.addView(timePill("UNTIL", "s${i}_end", Store.defEnd[i]) { refreshSummary() }, lp(0, wt = 1f, l = 6))
-                      details.addView(times, lp(t = 12))
-                      details.addView(sw("Text the caller", "s${i}_text", true, "Off = just decline silently"), lp(t = 4))
-                      details.addView(field(msgHint, "s${i}_msg"), lp(t = 2))
-                      box.addView(details)
-                      applyActive(on.isChecked); refreshSummary()
-                      host.addView(box)
-                      if (i < 5) host.addView(View(this).apply { setBackgroundColor(cLine) }, lp(h = 1, t = 14, b = 14))
-                  }
-                  fun slider(host: LinearLayout, label: String, k: String, min: Int, max: Int, def: Int, unit: String) {
-                      val t = tv("$label: ${sp.getInt(k, def)}$unit", 14f)
-                      val s = SeekBar(this)
-                      s.max = max - min; s.progress = sp.getInt(k, def) - min
-                      s.progressTintList = ColorStateList.valueOf(cPrimary); s.thumbTintList = ColorStateList.valueOf(cPrimary)
-                      s.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                          override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                              t.text = "$label: ${p + min}$unit"
-                              if (fromUser) sp.edit().putInt(k, p + min).apply()
-                          }
-                          override fun onStartTrackingTouch(sb: SeekBar?) {}
-                          override fun onStopTrackingTouch(sb: SeekBar?) {}
-                      })
-                      host.addView(t, lp(t = 8)); host.addView(s)
-                  }
-                  fun spinner(items: List<String>, sel: Int, onPick: (Int) -> Unit): Spinner {
-                      val s = Spinner(this)
-                      s.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, items)
-                      s.background = shape(Color.parseColor("#F8FAFA"), 10, 1)
-                      s.setPadding(dp(8), dp(6), dp(8), dp(6))
-                      s.setSelection(sel)
-                      s.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                          override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) { onPick(pos) }
-                          override fun onNothingSelected(p: AdapterView<*>?) {}
-                      }
-                      return s
-                  }
-                  fun voiceRun(extra: String) {
-                      saveAll()
-                      if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                          startForegroundService(Intent(this, AssistantService::class.java).putExtra(extra, true))
-                      } else Toast.makeText(this, "Grant permissions first (Setup, step 1)", Toast.LENGTH_SHORT).show()
-                  }
-                  fun two(a: View, b: View, host: LinearLayout) {
-                      val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                      r.addView(a, lp(0, wt = 1f, r = 5)); r.addView(b, lp(0, wt = 1f, l = 5))
-                      host.addView(r, lp(t = 8))
-                  }
-
-                  // ---------- header ----------
-                  val header = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL; background = shape(cPrimary, 20)
-                      setPadding(dp(20), dp(18), dp(20), dp(16))
-                  }
-                  header.addView(tv("Pickup", 28f, Color.WHITE, true))
-                  header.addView(tv("Your voice-controlled call assistant", 13f, Color.parseColor("#B2DFDB")))
-                  readyPill = tv("", 12f, Color.WHITE, true).apply { setPadding(dp(10), dp(4), dp(10), dp(4)) }
-                  header.addView(readyPill, lp(w = ViewGroup.LayoutParams.WRAP_CONTENT, t = 10))
-                  val master = sw("Pickup is ON", "enabled", true, "Turn off to let every call ring normally")
-                  ((master as LinearLayout).getChildAt(0) as LinearLayout).let {
-                      (it.getChildAt(0) as TextView).setTextColor(Color.WHITE); (it.getChildAt(1) as TextView).setTextColor(Color.parseColor("#B2DFDB"))
-                  }
-                  header.addView(master, lp(t = 6))
-                  col.addView(header, lp(t = 8))
-
-                  // ---------- setup ----------
-                  val setup = card("Setup", "Do these once. After reinstalling, redo steps 1 and 2.")
-                  space(setup, 6)
-                  val steps = listOf<Pair<String, () -> Unit>>(
-                      "1. Grant permissions" to {
-                          requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.SEND_SMS,
-                              Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.POST_NOTIFICATIONS,
-                              Manifest.permission.RECORD_AUDIO, Manifest.permission.READ_PHONE_STATE), 1)
-                      },
-                      "2. Set as call screening app" to {
-                          startActivityForResult(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING), 2)
-                      },
-                      "3. Battery: set Pickup to Unrestricted" to {
-                          try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
-                          catch (e: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-                      },
-                      "4. Allow display over other apps" to {
-                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                      },
-                      "5. App settings (allow auto-launch)" to {
-                          startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
-                      })
-                  steps.forEach { (t, a) -> setup.addView(btn(t, false, a), lp(t = 6)) }
-                  setup.addView(tv("If Send SMS stays red: open App settings, tap the three dots, choose Allow restricted settings, then grant again.", 12f, cMuted), lp(t = 10))
-
-                  // ---------- offline mode ----------
-                  val net = card("Offline mode", "No internet use at all: website link, AI, cloud voices and update checks pause. Calls are still handled and logged; the log is sent when you turn this off. Also on the widget and in quick settings.")
-                  shownOffline = Net.offline(this)
-                  net.addView(sw("Offline", "offline", false) { shownOffline = it; Net.changed(this) }, lp(t = 4))
-
-                  // ---------- status ----------
-                  val st = card("Status")
-                  statusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  st.addView(statusBox, lp(t = 6))
-                  two(btn("Test voice", true) { voiceRun("test") },
-                      btn("Refresh") { onResume() }, st)
-                  val testNum = field("Test SMS number (your other phone)", "test_number", false).apply { inputType = InputType.TYPE_CLASS_PHONE }
-                  st.addView(testNum, lp(t = 12))
-                  two(btn("Send test SMS") {
-                      saveAll()
-                      val tn = testNum.text.toString().trim()
-                      if (tn.isEmpty()) Toast.makeText(this, "Enter a number first", Toast.LENGTH_SHORT).show()
-                      else { Actions.sms(this, tn, "Pickup test message"); Toast.makeText(this, "Sending... tap Refresh in a few seconds", Toast.LENGTH_LONG).show() }
-                  }, btn("Test notification") { Notifier.ask(this, "9999999999") }, st)
-
-                  // ---------- call rules ----------
-                  val rules = card("Call rules")
-                  vipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  rules.addView(tv("VIP contacts", 14f, cPrimaryDark, true), lp(t = 8))
-                  rules.addView(vipBox)
-                  rules.addView(btn("+ Add VIP contact") {
-                      startActivityForResult(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI), 3)
-                  }, lp(t = 6))
-                  space(rules, 6)
-                  rules.addView(sw("VIP calls ring normally", "vipring", true, "Skips the voice assistant"))
-                  rules.addView(sw("Repeat callers ring through", "repeat", true, "Same person calls twice within 3 minutes"))
-                  rules.addView(sw("Auto-decline unknown callers", "blockunknown", false, "Numbers not in your contacts"))
-                  rules.addView(sw("Never text unknown numbers", "notextunknown", false, "Only reply to saved contacts"))
-                  rules.addView(sw("Auto loudspeaker on answer", "speaker", true, "Skipped when a headset is connected"))
-                  rules.addView(tv("SMS reply SIM", 13f, cMuted), lp(t = 8))
-                  val simOpts = listOf("Phone default SIM", "Same SIM that got the call", "Always SIM 1", "Always SIM 2")
-                  rules.addView(spinner(simOpts, sp.getInt("sms_sim", if (sp.getBoolean("simreply2", false)) 1 else 0)) {
-                      sp.edit().putInt("sms_sim", it).apply()
-                  }, lp(t = 4))
-
-                  // ---------- busy ----------
-                  val busy = card("Busy mode", "Handle every call for a while")
-                  val busyInfo = tv("", 14f, cMuted)
-                  busy.addView(busyInfo, lp(t = 8))
-                  val busyRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                  val busyBtns = mutableListOf<Pair<Button, Int>>()
-                  fun busyActive() = sp.getLong("busy_until", 0L) > System.currentTimeMillis()
-                  busyRefresh = {
-                      val u = sp.getLong("busy_until", 0L)
-                      val chosen = if (busyActive()) sp.getInt("busy_h", 0) else 0
-                      busyInfo.text = if (busyActive()) "Busy until " + java.text.SimpleDateFormat("h:mm a", Locale.getDefault()).format(java.util.Date(u)) else "Busy mode is off"
-                      busyInfo.setTextColor(if (busyActive()) cPrimaryDark else cMuted)
-                      busyBtns.forEach { (bt, h) ->
-                          val sel = h == chosen
-                          bt.background = if (sel) shape(cPrimary, 12) else shape(cCard, 12, 1, cPrimary)
-                          bt.setTextColor(if (sel) Color.WHITE else cPrimary)
-                      }
-                  }
-                  for (h in listOf(1, 2, 4, 0)) {
-                      val bt = btn(if (h == 0) "Off" else "${h}h") {
-                          sp.edit().putLong("busy_until", if (h == 0) 0L else System.currentTimeMillis() + h * 3_600_000L).putInt("busy_h", h).putInt("busy_voice_mins", 0).remove("busy_custom").apply(); if (h == 0) Notifier.summary(this); busyRefresh(); PickupWidget.refresh(this)
-                      }
-                      busyBtns.add(bt to h)
-                      busyRow.addView(bt, lp(0, wt = 1f, l = 3, r = 3))
-                  }
-                  busy.addView(busyRow, lp(t = 8))
-                  busy.addView(field("Busy message (empty = default)", "busy_msg"), lp(t = 10))
-
-                  // ---------- handled calls ----------
-                  val hc = card("Handled calls", "Calls Pickup dealt with, with a Call button to ring them back")
-                  hc.addView(sw("No busy tone", "ringout", true, "Busy mode, shifts and the not-in-contacts rule let the caller hear normal ringing (or your carrier voicemail) instead of a busy tone"))
-                  val handledBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  hc.addView(handledBox, lp(t = 8))
-                  handledRefresh = {
-                      handledBox.removeAllViews()
-                      val items = Store.handled(this).take(25)
-                      if (items.isEmpty()) handledBox.addView(tv("Nothing yet.", 13f, cMuted))
-                      val fmt = java.text.SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
-                      for ((time, num, what) in items) {
-                          val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
-                          val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                          info.addView(tv(Notifier.name(this, num), 15f, cText, true))
-                          info.addView(tv(num + "  -  " + fmt.format(java.util.Date(time)) + "\n" + what, 12f, cMuted))
-                          row.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                          row.addView(Button(this).apply {
-                              text = "Call"; isAllCaps = false; textSize = 13f; stateListAnimator = null
-                              setTextColor(Color.WHITE); background = shape(cPrimary, 20)
-                              minHeight = dp(40); minimumHeight = dp(40); minWidth = dp(72); minimumWidth = dp(72)
-                              setOnClickListener { callNumber(num) }
-                          })
-                          handledBox.addView(row)
-                          handledBox.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
-                      }
-                  }
-                  // ---------- voice command widget ----------
-                  val vw = card("Voice command widget", "Add the Pickup widget to your home screen (long-press > Widgets > Pickup), tap its mic and say \"I'm going for a bath, handle calls for half an hour\"")
-                  space(vw, 8)
-                  vw.addView(btn("Try the mic now", true) { startActivity(Intent(this, VoiceActivity::class.java)) })
-                  vw.addView(tv("Callers get a polite text to call back after the time left (once per caller). VIPs and repeat callers still ring through. Say \"I'm back\" to stop early; you get a list of who called.", 12f, cMuted), lp(t = 8))
-
-                  // ---------- announce notifications ----------
-                  val ann = card("Announce notifications", "Says only \"Notification from WhatsApp\" - never the message")
-                  ann.addView(sw("Announce notifications", "announce", false, "Skipped during calls, silent mode, Do Not Disturb and the Sleeping schedule") { on ->
-                      if (on && !NotifAnnouncer.hasAccess(this)) startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                  })
-                  val annInfo = tv("", 13f, cMuted)
-                  ann.addView(annInfo, lp(t = 4))
-                  annRefresh = {
-                      val ok = NotifAnnouncer.hasAccess(this)
-                      annInfo.text = (if (ok) "Notification access: allowed" else "Notification access: NOT allowed - tap the button below") + "\nApps selected: " + Store.announceApps(this).size
-                      annInfo.setTextColor(if (ok) cMuted else cBad)
-                  }
-                  ann.addView(btn("Choose apps") { pickApps { annRefresh() } }, lp(t = 8))
-                  ann.addView(btn("Allow notification access") { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }, lp(t = 8))
-                  // ---------- call log on my website ----------
-                  val cl = card("Call log on my website", "Every call event is encrypted on this phone and sent to your private calls page, so you can follow calls while the phone is away")
-                  cl.addView(sw("Send call log to website", "cloud_log", false, "Needs the website password below"))
-                  cl.addView(sw("Instant commands", "live_cmds", false, "Keeps a small notification on, so website buttons act in seconds instead of minutes") { LiveService.sync(this) })
-                  cl.addView(btn("Allow background running") { try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(Uri.parse("package:$packageName"))) } catch (e: Exception) { } }, lp(t = 8))
-                  val clPass = EditText(this).apply {
-                      hint = "Website password (the same one you type on the website)"; textSize = 14f
+                  fun field(hintText: String, key: String, secret: Boolean = false): EditText = EditText(this).apply {
+                      hint = hintText; setText(sp.getString(key, "")); textSize = 14f
                       setTextColor(cText); setHintTextColor(Color.parseColor("#8A9695"))
                       background = shape(Color.parseColor("#F8FAFA"), 10, 1)
                       setPadding(dp(12), dp(10), dp(12), dp(10)); setSingleLine(true)
-                      inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                      if (secret) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                      addTextChangedListener(object : TextWatcher {
+                          override fun afterTextChanged(s: Editable?) { sp.edit().putString(key, s.toString().trim()).apply() }
+                          override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                          override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                      })
                   }
-                  cl.addView(clPass, lp(t = 8))
-                  val clInfo = tv("", 12f, cMuted)
-                  cl.addView(clInfo, lp(t = 6))
-                  cl.addView(btn("Save and test") {
-                      val pass = clPass.text.toString()
-                      if (pass.length < 6) { clInfo.text = "Use a password of at least 6 characters."; return@btn }
-                      clInfo.text = "Working... this takes a few seconds"
-                      CloudLog.setup(this, pass) { ok, msg -> runOnUiThread { clInfo.text = msg; if (ok) clPass.setText("") } }
-                  }, lp(t = 8))
-                  // ---------- schedules ----------
-                  val sch = card("Weekly schedules", "VIPs and repeat callers still ring through")
-                  space(sch, 8)
-                  schedule(sch, 1, "Sleeping", "Message (empty = default sleeping text)")
-                  schedule(sch, 2, "Shift A", "Message (empty = default working text)")
-                  schedule(sch, 3, "Shift B", "Message (empty = default working text)")
-                  schedule(sch, 4, "Shift C (overnight)", "Message (empty = default working text)")
-                  schedule(sch, 5, "Custom", "Message (empty = default working text)")
 
-                  // ---------- language & voice ----------
-                  val vc = card("Language and voice")
-                  val langs = listOf("" to "Phone default", "en-IN" to "English (India)", "en-US" to "English (US)",
-                      "hi-IN" to "Hindi", "te-IN" to "Telugu", "kn-IN" to "Kannada", "ta-IN" to "Tamil")
-                  vc.addView(tv("Language", 13f, cMuted), lp(t = 10))
-                  vc.addView(spinner(langs.map { it.second }, langs.indexOfFirst { it.first == sp.getString("lang", "") }.coerceAtLeast(0)) {
-                      sp.edit().putString("lang", langs[it].first).apply(); refreshVoices()
-                  }, lp(t = 4))
-                  val provs = listOf("builtin" to "Built-in voice (free, offline)", "sarvam" to "Sarvam AI (natural, Indian languages, online)",
-                      "eleven" to "ElevenLabs (natural, online: English, Hindi, Tamil)")
-                  val sarvamBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  val elevenBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  sarvamBox.addView(secret("Sarvam API key", "sarvam_key"), lp(t = 8))
-                  sarvamBox.addView(field("Sarvam speaker (default: shubh)", "sarvam_speaker", false), lp(t = 8))
-                  elevenBox.addView(secret("ElevenLabs API key", "eleven_key"), lp(t = 8))
-                  elevenBox.addView(field("ElevenLabs voice ID (default: Rachel)", "eleven_voice", false), lp(t = 8))
-                  fun showProv(p: String) {
-                      sarvamBox.visibility = if (p == "sarvam") View.VISIBLE else View.GONE
-                      elevenBox.visibility = if (p == "eleven") View.VISIBLE else View.GONE
+                  // ---------- header: current status ----------
+                  val header = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL; background = shape(cPrimary, 20)
+                      setPadding(dp(20), dp(18), dp(20), dp(12))
                   }
-                  vc.addView(tv("Voice engine", 13f, cMuted), lp(t = 12))
-                  vc.addView(spinner(provs.map { it.second }, provs.indexOfFirst { it.first == sp.getString("tts_provider", "builtin") }.coerceAtLeast(0)) {
-                      sp.edit().putString("tts_provider", provs[it].first).apply(); showProv(provs[it].first)
-                  }, lp(t = 4))
-                  vc.addView(tv("Cloud voices need internet during the call and fall back to the built-in voice if anything fails.", 12f, cMuted), lp(t = 6))
-                  vc.addView(sarvamBox); vc.addView(elevenBox)
-                  showProv(sp.getString("tts_provider", "builtin") ?: "builtin")
+                  header.addView(tv("Pickup", 26f, Color.WHITE, true))
+                  headStatus = tv("", 18f, Color.WHITE, true)
+                  headLast = tv("", 13f, Color.parseColor("#B2DFDB"))
+                  header.addView(headStatus, lp(t = 6))
+                  header.addView(headLast, lp(t = 2))
+                  header.addView(switchRow("Pickup is ON", "Off = every call rings normally", "enabled", true, true) { render(); PickupWidget.refresh(this) }, lp(t = 8))
+                  col.addView(header, lp(t = 8))
 
-                  vc.addView(tv("Built-in voice", 14f, cPrimaryDark, true), lp(t = 16))
-                  vc.addView(voiceBox, lp(t = 4))
-                  slider(vc, "Speed", "rate", 50, 150, 100, "%")
-                  slider(vc, "Pitch", "pitch", 50, 150, 100, "%")
-                  slider(vc, "Pause between phrases", "pause", 0, 100, 50, "")
-                  space(vc, 6)
-                  two(btn("Install voice data") {
-                      try { startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }
-                      catch (e: Exception) { Toast.makeText(this, "Open Settings > Text-to-speech", Toast.LENGTH_LONG).show() }
-                  }, btn("TTS settings") {
-                      try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-                      catch (e: Exception) { Toast.makeText(this, "Open Settings > Text-to-speech", Toast.LENGTH_LONG).show() }
-                  }, vc)
-                  vc.addView(btn("Preview voice", true) { voiceRun("preview") }, lp(t = 8))
+                  // ---------- setup (only while something is missing) ----------
+                  setupCard = card("Finish setup")
+                  setupRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  setupCard.addView(setupRows, lp(t = 6))
+                  setupCard.addView(btn("Fix next step", true) { fixNext() }, lp(t = 8))
 
-                  // ---------- replies ----------
-                  val rp = card("Your text replies", "Leave empty to use the defaults")
-                  rp.addView(field("I'll call later", "msg_later"), lp(t = 10))
-                  rp.addView(field("In a meeting", "msg_meeting"), lp(t = 8))
-                  rp.addView(field("Driving", "msg_driving"), lp(t = 8))
-                  rp.addView(tv("You can say: yes, no, I'll call later, call back in 30 minutes, in a meeting, I'm driving, ask who it is, or tell him I'll be there in 10 minutes.", 12f, cMuted), lp(t = 10))
-
-                  // ---------- AI ----------
-                  val ai = card("AI mode (optional)", "Understands any phrasing and writes your texts")
-                  ai.addView(field("Your name", "name", false), lp(t = 10))
-                  ai.addView(secret("Anthropic API key (sk-ant-...)", "key"), lp(t = 8))
-                  ai.addView(btn("Save", true) { saveAll(); Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show() }, lp(t = 10))
-
-                  // ---------- activity ----------
-                  val upd = card("App update")
-                  upd.addView(tv("Installed: v" + Updater.installedName(this), 13f, cText), lp(t = 8))
-                  upd.addView(btn("Check for updates") { Updater.checkNow(this) }, lp(t = 8))
-
-                  val act = card("Recent activity")
-                  logView = tv("", 12f, cText).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
-                  act.addView(logView, lp(t = 8))
-                  act.addView(btn("Clear activity") { sp.edit().remove("log").apply(); onResume() }, lp(t = 8))
-
-                  val scroll = ScrollView(this).apply { setBackgroundColor(cBg); isFillViewport = true; clipToPadding = false; addView(col) }
-                  scroll.setOnApplyWindowInsetsListener { v, ins ->
-                      @Suppress("DEPRECATION")
-                      v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom)
-                      ins
-                  }
-                  setContentView(scroll)
-                  try {
-                      if (android.os.Build.VERSION.SDK_INT >= 30) {
-                          val f = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                          window.insetsController?.setSystemBarsAppearance(f, f)
+                  // ---------- busy mode ----------
+                  val busy = card("Busy mode", "Handle every call for a while")
+                  busyInfo = tv("", 14f, cMuted)
+                  busy.addView(busyInfo, lp(t = 8))
+                  val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                  for (h in listOf(1, 2, 4, 0)) {
+                      val bt = btn(if (h == 0) "Off" else "${h}h") {
+                          if (h == 0) Store.stopBusy(this)
+                          else sp.edit().putLong("busy_until", System.currentTimeMillis() + h * 3_600_000L).putInt("busy_h", h).putInt("busy_voice_mins", 0)
+                              .remove("busy_callers").remove("busy_texted").remove("busy_custom").apply()
+                          render(); PickupWidget.refresh(this)
                       }
-                  } catch (e: Throwable) { }
-                  refreshVips()
-                  tts = TextToSpeech(this) { s -> if (s == TextToSpeech.SUCCESS) refreshVoices() }
+                      busyBtns.add(bt to h)
+                      row.addView(bt, lp(0, wt = 1f, l = 3, r = 3))
+                  }
+                  busy.addView(row, lp(t = 8))
+
+                  // ---------- bro assistant ----------
+                  val bro = card("Bro assistant", "Say \"bro\" or \"dude\", then a command")
+                  bro.addView(switchRow("Listen for bro / dude", "Keeps the microphone on. Calls and texts need you to say yes.", "bro_on", false) { on ->
+                      if (on && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) requestPermissions(perms, 1)
+                      BroService.sync(this); render()
+                  }, lp(t = 4))
+                  bro.addView(field("Your name", "name"), lp(t = 8))
+                  bro.addView(field("Anthropic API key (sk-ant-...)", "key", true), lp(t = 8))
+                  bro.addView(tv("Without a key, bro only understands busy mode, status and last call.", 12f, cMuted), lp(t = 6))
+                  bro.addView(field("Picovoice AccessKey (optional)", "pv_key", true), lp(t = 12))
+                  wakeInfo = tv("", 12f, cMuted)
+                  bro.addView(wakeInfo, lp(t = 6))
+                  bro.addView(btn("Import wake word file (.ppn)") {
+                      startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 4)
+                  }, lp(t = 8))
+                  bro.addView(btn("Apply and restart listening") { BroService.restart(this); Toast.makeText(this, "Restarting...", Toast.LENGTH_SHORT).show() }, lp(t = 8))
+                  bro.addView(btn("Remove wake word files") {
+                      File(filesDir, "wake").listFiles()?.forEach { it.delete() }
+                      BroService.restart(this); render()
+                  }, lp(t = 8))
+
+                  // ---------- VIPs ----------
+                  val vip = card("VIP contacts", "Always ring normally")
+                  vipBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  vip.addView(vipBox, lp(t = 6))
+                  vip.addView(btn("+ Add VIP") {
+                      startActivityForResult(Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI), 3)
+                  }, lp(t = 6))
+
+                  // ---------- handled calls (kept permanently) ----------
+                  val calls = card("Handled calls", "Saved permanently, with the caller's name")
+                  callsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  calls.addView(callsBox, lp(t = 8))
+
+                  setContentView(ScrollView(this).apply {
+                      setBackgroundColor(cBg); isFillViewport = true; clipToPadding = false; addView(col)
+                      setOnApplyWindowInsetsListener { v, ins ->
+                          @Suppress("DEPRECATION")
+                          v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom)
+                          ins
+                      }
+                  })
               }
 
               override fun onResume() {
                   super.onResume()
                   try {
-                      if (shownOffline != Net.offline(this)) { recreate(); return }   // switched from the widget or quick settings
-                      logView.text = Store.logText(this).ifBlank { "Nothing yet." }
-                      refreshStatus(); busyRefresh(); annRefresh(); handledRefresh(); Heartbeat.schedule(this); LiveService.sync(this); PickupWidget.refresh(this); Updater.autoCheck(this)
+                      if (Store.flag(this, "bro_on", false) && !BroService.running) BroService.sync(this)
+                      render(); PickupWidget.refresh(this)
                   } catch (e: Throwable) { }
               }
 
-              override fun onPause() {
-                  val ed = Store.sp(this).edit()
-                  for ((k, e) in fields) ed.putString(k, e.text.toString().trim())
-                  ed.apply()
-                  super.onPause()
+              private fun perm(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
+              private fun roleOk() = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+              private fun batteryOk() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+
+              private fun render() {
+                  val sp = Store.sp(this)
+                  headStatus.text = Status.line(this)
+                  headLast.text = Status.last(this)
+                  val nWake = File(filesDir, "wake").listFiles { f -> f.name.endsWith(".ppn") }?.size ?: 0
+                  val hasPv = (sp.getString("pv_key", "") ?: "").isNotBlank()
+                  wakeInfo.text = if (nWake > 0 && hasPv) "Wake engine: Picovoice ($nWake file" + (if (nWake > 1) "s" else "") + "), low power"
+                      else "Wake engine: speech recognition (uses more battery). Add a Picovoice AccessKey and a .ppn file to switch."
+
+                  val items = listOf(
+                      (perms.all { perm(it) }) to "Permissions",
+                      roleOk() to "Call screening app",
+                      batteryOk() to "Battery unrestricted",
+                      Settings.canDrawOverlays(this) to "Display over other apps")
+                  setupRows.removeAllViews()
+                  for ((ok, label) in items) setupRows.addView(tv((if (ok) "\u2713  " else "\u2717  ") + label, 14f, if (ok) cOk else cBad), lp(t = 2))
+                  setupCard.visibility = if (items.all { it.first }) View.GONE else View.VISIBLE
+
+                  val until = sp.getLong("busy_until", 0L)
+                  val active = until > System.currentTimeMillis()
+                  val chosen = if (active) sp.getInt("busy_h", 0) else 0
+                  busyInfo.text = if (active) "Busy until " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(until)) else "Busy mode is off"
+                  busyInfo.setTextColor(if (active) cPrimaryDark else cMuted)
+                  busyBtns.forEach { (bt, h) ->
+                      val sel = h == chosen
+                      bt.background = if (sel) shape(cPrimary, 12) else shape(cCard, 12, 1, cPrimary)
+                      bt.setTextColor(if (sel) Color.WHITE else cPrimary)
+                  }
+
+                  vipBox.removeAllViews()
+                  val vips = Store.vips(this)
+                  if (vips.isEmpty()) vipBox.addView(tv("No VIPs yet.", 13f, cMuted))
+                  vips.forEach { (k, n) ->
+                      val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                      r.addView(tv(n.ifBlank { k }, 15f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                      r.addView(tv("Remove", 13f, cBad).apply {
+                          setPadding(dp(12), dp(12), dp(4), dp(12))
+                          setOnClickListener { Store.removeVip(this@MainActivity, k); render() }
+                      })
+                      vipBox.addView(r)
+                  }
+
+                  callsBox.removeAllViews()
+                  val items2 = Store.handledNamed(this).take(40)
+                  if (items2.isEmpty()) callsBox.addView(tv("Nothing yet.", 13f, cMuted))
+                  val f = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
+                  for (h in items2) {
+                      val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, dp(6)) }
+                      val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                      info.addView(tv(h.name.ifBlank { h.number }, 15f, cText, true))
+                      info.addView(tv(h.number + "  -  " + f.format(Date(h.time)) + "\n" + h.what, 12f, cMuted))
+                      r.addView(info, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                      r.addView(Button(this).apply {
+                          text = "Call"; isAllCaps = false; textSize = 13f; stateListAnimator = null
+                          setTextColor(Color.WHITE); background = shape(cPrimary, 20)
+                          minHeight = dp(40); minimumHeight = dp(40); minWidth = dp(72); minimumWidth = dp(72)
+                          setOnClickListener { callNumber(h.number) }
+                      })
+                      callsBox.addView(r)
+                      callsBox.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+                  }
               }
 
-              override fun onDestroy() {
-                  tts?.shutdown()
-                  super.onDestroy()
+              /** One button walks through whatever is still missing, in order. */
+              private fun fixNext() {
+                  val missing = perms.filter { !perm(it) }
+                  when {
+                      missing.isNotEmpty() -> requestPermissions(missing.toTypedArray(), 1)
+                      !roleOk() -> startActivityForResult(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING), 2)
+                      !batteryOk() -> try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+                          catch (e: Exception) { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                      !Settings.canDrawOverlays(this) -> startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                      else -> Toast.makeText(this, "Everything is set", Toast.LENGTH_SHORT).show()
+                  }
               }
-
-              private var pendingCall = ""
-              private var shownOffline = false
 
               private fun callNumber(n: String) {
                   if (n.none { it.isDigit() }) { Toast.makeText(this, "No number to call", Toast.LENGTH_SHORT).show(); return }
                   val uri = Uri.parse("tel:" + Uri.encode(n))
-                  if (checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) startActivity(Intent(Intent.ACTION_CALL, uri))
+                  if (perm(Manifest.permission.CALL_PHONE)) startActivity(Intent(Intent.ACTION_CALL, uri))
                   else { pendingCall = n; requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), 77) }
               }
 
               override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
                   super.onRequestPermissionsResult(requestCode, permissions, grantResults)
                   if (requestCode == 77 && pendingCall.isNotEmpty()) {
-                      val n = pendingCall; pendingCall = ""
-                      val uri = Uri.parse("tel:" + Uri.encode(n))
+                      val uri = Uri.parse("tel:" + Uri.encode(pendingCall)); pendingCall = ""
                       if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) startActivity(Intent(Intent.ACTION_CALL, uri))
-                      else startActivity(Intent(Intent.ACTION_DIAL, uri))   // permission refused: open the dialer instead
+                      else startActivity(Intent(Intent.ACTION_DIAL, uri))
                   }
-              }
-              /** Lets you tick which apps get announced. */
-              private fun pickApps(done: () -> Unit) {
-                  val pm = packageManager
-                  val sel = Store.announceApps(this).toMutableSet()
-                  val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-                      .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                      .filter { it.first != packageName }.distinctBy { it.first }
-                      .sortedWith(compareBy({ it.first !in sel }, { it.second.lowercase() }))
-                  val checked = BooleanArray(apps.size) { apps[it].first in sel }
-                  android.app.AlertDialog.Builder(this).setTitle("Announce these apps")
-                      .setMultiChoiceItems(apps.map { it.second }.toTypedArray(), checked) { _, w, on -> if (on) sel.add(apps[w].first) else sel.remove(apps[w].first) }
-                      .setPositiveButton("Save") { _, _ -> Store.sp(this).edit().putStringSet("announce_apps", sel).apply(); done() }
-                      .setNegativeButton("Cancel", null).show()
-              }
-              private fun refreshVoices() {
-                  val t = tts ?: return
-                  val sp = Store.sp(this)
-                  val lang = sp.getString("lang", "") ?: ""
-                  val want = if (lang.isEmpty()) Locale.getDefault().language else Locale.forLanguageTag(lang).language
-                  val list: List<Voice> = try {
-                      (t.voices ?: emptySet<Voice>()).filter { it.locale.language == want }
-                          .sortedWith(compareByDescending<Voice> { it.quality }.thenBy { it.name })
-                  } catch (e: Exception) { emptyList() }
-                  voiceBox.removeAllViews()
-                  if (list.isEmpty()) {
-                      voiceBox.addView(TextView(this).apply {
-                          text = "No voices installed for this language. Tap \"Install voice data\" below."; textSize = 13f; setTextColor(cMuted)
-                      })
-                      return
-                  }
-                  val names = listOf("Auto (best available)") + list.map {
-                      "${it.locale.displayName} - ${it.name}${if (it.isNetworkConnectionRequired) " (online)" else ""}"
-                  }
-                  val s = Spinner(this)
-                  s.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
-                  s.background = shape(Color.parseColor("#F8FAFA"), 10, 1)
-                  s.setPadding(dp(8), dp(6), dp(8), dp(6))
-                  val cur = sp.getString("voice", "") ?: ""
-                  s.setSelection(list.indexOfFirst { it.name == cur } + 1)
-                  s.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                      override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                          sp.edit().putString("voice", if (pos == 0) "" else list[pos - 1].name).apply()
-                      }
-                      override fun onNothingSelected(p: AdapterView<*>?) {}
-                  }
-                  voiceBox.addView(s)
-              }
-
-              private fun refreshStatus() {
-                  fun perm(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
-                  val voice = Store.sp(this).getString("voice_last", "") ?: ""
-                  val items = listOf(
-                      Triple(perm(Manifest.permission.RECORD_AUDIO), "Microphone", true),
-                      Triple(perm(Manifest.permission.SEND_SMS), "Send SMS", true),
-                      Triple(perm(Manifest.permission.READ_CONTACTS), "Contacts", true),
-                      Triple(perm(Manifest.permission.ANSWER_PHONE_CALLS), "Answer calls", true),
-                      Triple(perm(Manifest.permission.READ_PHONE_STATE), "Phone state (SIM detection)", true),
-                      Triple(perm(Manifest.permission.POST_NOTIFICATIONS), "Notifications", true),
-                      Triple(getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING), "Call screening app", true),
-                      Triple(getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName), "Battery unrestricted", true),
-                      Triple(Settings.canDrawOverlays(this), "Display over other apps", true))
-                  statusBox.removeAllViews()
-                  for ((ok, label, _) in items) {
-                      val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                      r.addView(TextView(this).apply {
-                          text = if (ok) "\u2713" else "\u2717"; setTextColor(Color.WHITE); textSize = 11f; gravity = Gravity.CENTER
-                          background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (ok) cOk else cBad) }
-                      }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { setMargins(0, dp(4), dp(10), dp(4)) })
-                      r.addView(TextView(this).apply { text = label; textSize = 14f; setTextColor(if (ok) cText else cBad) })
-                      statusBox.addView(r)
-                  }
-                  val vTxt = when {
-                      voice == "ok" -> "Last real call: voice assistant started"
-                      voice.isBlank() -> "No real call yet (voice not verified)"
-                      else -> "Last real call: voice $voice. Use the notification buttons."
-                  }
-                  statusBox.addView(TextView(this).apply {
-                      text = vTxt; textSize = 12f; setTextColor(if (voice.isNotBlank() && voice != "ok") cBad else cMuted); setPadding(0, dp(6), 0, 0)
-                  })
-                  val good = items.count { it.first }
-                  readyPill.text = if (good == items.size) "\u2713 All set" else "$good of ${items.size} ready - finish Setup"
-                  readyPill.background = shape(if (good == items.size) Color.parseColor("#2E7D32") else Color.parseColor("#E65100"), 20)
-              }
-
-              private fun refreshVips() {
-                  vipBox.removeAllViews()
-                  val l = Store.vips(this)
-                  if (l.isEmpty()) vipBox.addView(TextView(this).apply { text = "No VIPs yet."; textSize = 13f; setTextColor(cMuted) })
-                  l.forEach { (k, n) ->
-                      val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-                      row.addView(TextView(this).apply { text = n.ifBlank { k }; textSize = 15f; setTextColor(cText) },
-                          LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                      row.addView(TextView(this).apply {
-                          text = "Remove"; textSize = 13f; setTextColor(cBad); setPadding(dp(12), dp(12), dp(4), dp(12))
-                          setOnClickListener { Store.removeVip(this@MainActivity, k); refreshVips() }
-                      })
-                      vipBox.addView(row)
-                  }
+                  try { BroService.sync(this); render() } catch (e: Throwable) { }
               }
 
               override fun onActivityResult(req: Int, res: Int, data: Intent?) {
@@ -1481,11 +1093,26 @@ jobs:
                               ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME), null, null, null)?.use {
                               if (it.moveToFirst()) Store.addVip(this, it.getString(0) ?: "", it.getString(1) ?: "")
                           }
-                      } catch (e: Exception) {
-                          Toast.makeText(this, "Couldn't read that contact", Toast.LENGTH_SHORT).show()
-                      }
-                      refreshVips()
+                      } catch (e: Exception) { Toast.makeText(this, "Couldn't read that contact", Toast.LENGTH_SHORT).show() }
                   }
+                  if (req == 4 && res == RESULT_OK) {
+                      val uri = data?.data
+                      if (uri != null) {
+                          try {
+                              var name = "wake_" + System.currentTimeMillis() + ".ppn"
+                              contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                                  if (it.moveToFirst()) it.getString(0)?.let { n -> name = n }
+                              }
+                              if (!name.endsWith(".ppn")) Toast.makeText(this, "Choose a .ppn file from Picovoice", Toast.LENGTH_LONG).show()
+                              else {
+                                  val dir = File(filesDir, "wake"); dir.mkdirs()
+                                  contentResolver.openInputStream(uri)?.use { i -> File(dir, name.replace("/", "_")).outputStream().use { o -> i.copyTo(o) } }
+                                  BroService.restart(this)
+                              }
+                          } catch (e: Exception) { Toast.makeText(this, "Couldn't import that file", Toast.LENGTH_SHORT).show() }
+                      }
+                  }
+                  try { render() } catch (e: Throwable) { }
               }
           }
           PICKUP_EOF
@@ -1689,20 +1316,25 @@ jobs:
               /** Calls the app dealt with. Shown in the app with a Call button, because the phone's own call log may not show them. */
               fun addHandled(c: Context, number: String, what: String) {
                   val clean = what.replace("|", "/").replace("\n", " ")
+                  val nm = ((try { Notifier.lookup(c, number) } catch (e: Exception) { null }) ?: "").replace("|", " ").replace("\n", " ")
                   val old = (sp(c).getString("handled", "") ?: "").split("\n").filter { it.isNotBlank() }
-                  sp(c).edit().putString("handled", (listOf("${System.currentTimeMillis()}|${number.replace("|", "")}|$clean") + old).take(60).joinToString("\n")).apply()
+                  val line = "${System.currentTimeMillis()}|${number.replace("|", "")}|$clean|$nm"
+                  sp(c).edit().putString("handled", (listOf(line) + old).take(500).joinToString("\n")).apply()
+                  try { PickupWidget.refresh(c) } catch (e: Exception) { }
               }
 
-              fun handled(c: Context): List<Triple<Long, String, String>> =
+              /** Every handled call, newest first, with the caller's name saved at the time (older entries have none). */
+              fun handledNamed(c: Context): List<Handled> =
                   (sp(c).getString("handled", "") ?: "").split("\n").mapNotNull {
-                      val p = it.split("|", limit = 3)
-                      if (p.size == 3) Triple(p[0].toLongOrNull() ?: 0L, p[1], p[2]) else null
+                      val p = it.split("|", limit = 4)
+                      if (p.size >= 3) Handled(p[0].toLongOrNull() ?: 0L, p[1], p[2], if (p.size == 4) p[3] else "") else null
                   }
+
+              fun handled(c: Context): List<Triple<Long, String, String>> = handledNamed(c).map { Triple(it.time, it.number, it.what) }
               fun log(c: Context, line: String) {
                   val t = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date())
                   val old = (sp(c).getString("log", "") ?: "").split("\n").filter { it.isNotBlank() }
                   sp(c).edit().putString("log", (listOf("$t - $line") + old).take(40).joinToString("\n")).apply()
-                  CloudLog.push(c, line)
               }
 
               fun logText(c: Context): String = sp(c).getString("log", "") ?: ""
@@ -1839,197 +1471,7 @@ jobs:
           }
           PICKUP_EOF
           mkdir -p app/src/main/java/com/pickup/app
-          cat > app/src/main/java/com/pickup/app/Cloud.kt <<'PICKUP_EOF'
-          package com.pickup.app
-
-          import android.content.Context
-          import android.util.Base64
-          import org.json.JSONObject
-          import java.io.File
-          import java.net.HttpURLConnection
-          import java.net.URL
-
-          /** Optional natural cloud voices. Returns an audio file, or null on any failure (caller falls back to the built-in voice). */
-          object Cloud {
-              private fun open(url: String): HttpURLConnection {
-                  val con = URL(url).openConnection() as HttpURLConnection
-                  con.requestMethod = "POST"; con.connectTimeout = 5000; con.readTimeout = 8000; con.doOutput = true
-                  con.setRequestProperty("content-type", "application/json")
-                  return con
-              }
-
-              private fun save(c: Context, bytes: ByteArray, ext: String): File {
-                  val f = File.createTempFile("pickup_tts", ".$ext", c.cacheDir)
-                  f.writeBytes(bytes)
-                  return f
-              }
-
-              fun fetch(c: Context, provider: String, text: String, lang: String): File? {
-                  val sp = Store.sp(c)
-                  if (provider == "sarvam") {
-                      val key = (sp.getString("sarvam_key", "") ?: "").trim()
-                      if (key.isEmpty()) return null
-                      val code = if (lang in setOf("hi-IN", "te-IN", "kn-IN", "ta-IN")) lang else "en-IN"
-                      val speaker = (sp.getString("sarvam_speaker", "") ?: "").trim().ifEmpty { "shubh" }
-                      val body = JSONObject().put("text", text).put("language_code", code).put("model", "bulbul:v3")
-                          .put("speaker", speaker).put("output_audio_codec", "mp3").put("speech_sample_rate", 24000)
-                      val con = open("https://api.sarvam.ai/text-to-speech")
-                      con.setRequestProperty("api-subscription-key", key)
-                      con.outputStream.use { it.write(body.toString().toByteArray()) }
-                      if (con.responseCode != 200) return null
-                      val j = JSONObject(con.inputStream.bufferedReader().readText())
-                      return save(c, Base64.decode(j.getJSONArray("audios").getString(0), Base64.DEFAULT), "mp3")
-                  }
-                  if (provider == "eleven") {
-                      val key = (sp.getString("eleven_key", "") ?: "").trim()
-                      if (key.isEmpty()) return null
-                      val voice = (sp.getString("eleven_voice", "") ?: "").trim().ifEmpty { "21m00Tcm4TlvDq8ikWAM" }
-                      val body = JSONObject().put("text", text).put("model_id", "eleven_multilingual_v2")
-                      val con = open("https://api.elevenlabs.io/v1/text-to-speech/$voice?output_format=mp3_44100_128")
-                      con.setRequestProperty("xi-api-key", key)
-                      con.outputStream.use { it.write(body.toString().toByteArray()) }
-                      if (con.responseCode != 200) return null
-                      return save(c, con.inputStream.readBytes(), "mp3")
-                  }
-                  return null
-              }
-          }
-          PICKUP_EOF
           mkdir -p app/src/main/res/layout app/src/main/res/drawable app/src/main/res/xml
-          cat > app/src/main/java/com/pickup/app/NotifAnnouncer.kt <<'PICKUP_EOF'
-          package com.pickup.app
-
-          import android.app.Notification
-          import android.app.NotificationManager
-          import android.content.Context
-          import android.media.AudioAttributes
-          import android.media.AudioFocusRequest
-          import android.media.AudioManager
-          import android.os.SystemClock
-          import android.service.notification.NotificationListenerService
-          import android.service.notification.StatusBarNotification
-          import android.speech.tts.TextToSpeech
-          import android.speech.tts.UtteranceProgressListener
-          import android.telephony.TelephonyManager
-          import androidx.core.app.NotificationManagerCompat
-          import java.util.Locale
-
-          /** Says "Notification from WhatsApp" (app name only, never the message) for the apps you picked. */
-          class NotifAnnouncer : NotificationListenerService(), TextToSpeech.OnInitListener {
-              private var tts: TextToSpeech? = null
-              private var ready = false
-              private var eff = ""
-              private val last = HashMap<String, Long>()
-              private var focusReq: AudioFocusRequest? = null
-              private var pending = 0
-              private val lock = Any()
-
-              /** Lowers whatever media is playing while the announcement is spoken. */
-              private fun duck() {
-                  try {
-                      val am = getSystemService(AudioManager::class.java)
-                      if (focusReq == null) {
-                          focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                              .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                                  .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                              .setOnAudioFocusChangeListener { }
-                              .build()
-                      }
-                      am.requestAudioFocus(focusReq!!)
-                  } catch (e: Exception) { }
-              }
-
-              /** Gives the volume back to the media once every queued announcement is finished. */
-              private fun unduck(all: Boolean = false) {
-                  synchronized(lock) {
-                      pending = if (all) 0 else maxOf(0, pending - 1)
-                      if (pending == 0) {
-                          try { focusReq?.let { getSystemService(AudioManager::class.java).abandonAudioFocusRequest(it) } } catch (e: Exception) { }
-                      }
-                  }
-              }
-
-              companion object {
-                  fun hasAccess(c: Context): Boolean = NotificationManagerCompat.getEnabledListenerPackages(c).contains(c.packageName)
-              }
-
-              override fun onCreate() {
-                  super.onCreate()
-                  tts = TextToSpeech(this, this)
-              }
-
-              override fun onInit(status: Int) {
-                  if (status != TextToSpeech.SUCCESS) return
-                  tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                      .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                  tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                      override fun onStart(id: String?) { }
-                      override fun onDone(id: String?) { unduck() }
-                      @Deprecated("Deprecated in Java")
-                      override fun onError(id: String?) { unduck() }
-                      override fun onStop(id: String?, interrupted: Boolean) { unduck() }
-                  })
-                  ready = true
-              }
-
-              /** Same language / voice / speed as the call assistant. Re-applied before each announcement so setting changes take effect. */
-              private fun configure() {
-                  val t = tts ?: return
-                  val sp = Store.sp(this)
-                  val lang = sp.getString("lang", "") ?: ""
-                  eff = lang
-                  if (lang.isNotEmpty()) {
-                      val r = t.setLanguage(Locale.forLanguageTag(lang))
-                      if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) { t.setLanguage(Locale.US); eff = "" }
-                  }
-                  val want = if (lang.isEmpty()) Locale.getDefault().language else Locale.forLanguageTag(lang).language
-                  val vn = sp.getString("voice", "") ?: ""
-                  if (vn.isNotEmpty()) {
-                      val v = try { t.voices?.firstOrNull { it.name == vn && it.locale.language == want } } catch (e: Exception) { null }
-                      if (v != null) t.voice = v
-                  }
-                  t.setSpeechRate(sp.getInt("rate", 100) / 100f)
-                  t.setPitch(sp.getInt("pitch", 100) / 100f)
-              }
-
-              private fun label(pkg: String): String = try {
-                  packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-              } catch (e: Exception) { pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() } }
-
-              @Suppress("DEPRECATION")
-              override fun onNotificationPosted(sbn: StatusBarNotification?) {
-                  try {
-                      val s = sbn ?: return
-                      if (!ready || !Store.flag(this, "announce", false)) return
-                      val pkg = s.packageName
-                      if (pkg == packageName || pkg !in Store.announceApps(this)) return
-                      val n = s.notification
-                      if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0 || s.isOngoing) return
-                      val rank = Ranking()
-                      if (currentRanking.getRanking(s.key, rank) && rank.importance < NotificationManager.IMPORTANCE_DEFAULT) return
-                      if (Store.activeSchedule(this) == 1) return   // sleeping schedule
-                      if (currentInterruptionFilter > INTERRUPTION_FILTER_ALL) return   // Do Not Disturb
-                      if (getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL) return
-                      val inCall = try { getSystemService(TelephonyManager::class.java).callState != TelephonyManager.CALL_STATE_IDLE } catch (e: Exception) { false }
-                      if (inCall) return
-                      val now = SystemClock.elapsedRealtime()
-                      if (now - (last[pkg] ?: 0L) < 6000) return   // a burst of messages is announced once
-                      last[pkg] = now
-                      configure()
-                      synchronized(lock) { pending++ }
-                      duck()
-                      val r = tts?.speak(Strings.notif(eff, label(pkg)), TextToSpeech.QUEUE_ADD, null, "n")
-                      if (r != TextToSpeech.SUCCESS) unduck()
-                  } catch (e: Exception) { }
-              }
-
-              override fun onDestroy() {
-                  unduck(true)
-                  try { tts?.shutdown() } catch (e: Exception) { }
-                  super.onDestroy()
-              }
-          }
-          PICKUP_EOF
           cat > app/src/main/java/com/pickup/app/PickupWidget.kt <<'PICKUP_EOF'
           package com.pickup.app
 
@@ -2040,13 +1482,11 @@ jobs:
           import android.content.ComponentName
           import android.content.Context
           import android.content.Intent
+          import android.graphics.Color
           import android.view.View
           import android.widget.RemoteViews
-          import java.text.SimpleDateFormat
-          import java.util.Date
-          import java.util.Locale
 
-          /** Home-screen widget: mic button (voice command) + status + Stop. */
+          /** Home-screen widget: live status, last handled call, 30 min / Stop, and the mic. */
           class PickupWidget : AppWidgetProvider() {
               override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
                   for (id in ids) m.updateAppWidget(id, build(c))
@@ -2058,7 +1498,6 @@ jobs:
                   when (i.action) {
                       ACTION_STOP -> { Store.stopBusy(c); refresh(c) }
                       ACTION_QUICK -> { Store.startBusy(c, 30); refresh(c) }
-                      ACTION_OFFLINE -> Net.set(c, !Net.offline(c))
                       ACTION_REFRESH -> { if (Store.busyUntil(c) <= System.currentTimeMillis()) Notifier.summary(c); refresh(c) }
                   }
               }
@@ -2067,7 +1506,6 @@ jobs:
                   const val ACTION_STOP = "com.pickup.app.WIDGET_STOP"
                   const val ACTION_QUICK = "com.pickup.app.WIDGET_QUICK"
                   const val ACTION_REFRESH = "com.pickup.app.WIDGET_REFRESH"
-                  const val ACTION_OFFLINE = "com.pickup.app.WIDGET_OFFLINE"
                   private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
                   private fun broadcast(c: Context, action: String, code: Int) =
@@ -2075,33 +1513,31 @@ jobs:
 
                   fun build(c: Context): RemoteViews {
                       val v = RemoteViews(c.packageName, R.layout.widget_pickup)
-                      val until = Store.busyUntil(c)
-                      val active = until > System.currentTimeMillis()
-                      v.setTextViewText(R.id.status, if (active)
-                          "Handling calls until " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(until))
-                          else if (Net.offline(c)) "Offline mode: no internet use" else "Tap the mic and tell me")
-                      val off = Net.offline(c)
-                      v.setTextViewText(R.id.offline, if (off) "Offline" else "Online")
-                      v.setTextColor(R.id.offline, android.graphics.Color.parseColor(if (off) "#B71C1C" else "#00796B"))
-                      v.setOnClickPendingIntent(R.id.offline, broadcast(c, ACTION_OFFLINE, 94))
+                      val active = Status.isBusy(c) && Status.isOn(c)
+                      v.setTextViewText(R.id.status, Status.line(c))
+                      v.setTextColor(R.id.status, Color.parseColor(Status.color(c)))
+                      v.setTextViewText(R.id.last, Status.last(c))
                       v.setViewVisibility(R.id.stop, if (active) View.VISIBLE else View.GONE)
                       v.setViewVisibility(R.id.quick, if (active) View.GONE else View.VISIBLE)
                       v.setOnClickPendingIntent(R.id.quick, broadcast(c, ACTION_QUICK, 93))
+                      v.setOnClickPendingIntent(R.id.stop, broadcast(c, ACTION_STOP, 92))
+                      v.setOnClickPendingIntent(R.id.info, PendingIntent.getActivity(c, 89,
+                          Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), FLAGS))
                       v.setOnClickPendingIntent(R.id.mic, PendingIntent.getActivity(c, 90,
                           Intent(c, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), FLAGS))
-                      v.setOnClickPendingIntent(R.id.stop, broadcast(c, ACTION_STOP, 92))
                       return v
                   }
 
                   fun refresh(c: Context) {
                       try {
-                          val m = AppWidgetManager.getInstance(c)
-                          for (id in m.getAppWidgetIds(ComponentName(c, PickupWidget::class.java))) m.updateAppWidget(id, build(c))
-                          scheduleExpiry(c)
+                          val app = c.applicationContext
+                          val m = AppWidgetManager.getInstance(app)
+                          for (id in m.getAppWidgetIds(ComponentName(app, PickupWidget::class.java))) m.updateAppWidget(id, build(app))
+                          scheduleExpiry(app)
                       } catch (e: Exception) { }
                   }
 
-                  /** Wake the widget when busy mode runs out so it goes back to its idle text. */
+                  /** Wake the widget when busy mode runs out so it goes back to "Ready". */
                   fun scheduleExpiry(c: Context) {
                       try {
                           val am = c.getSystemService(AlarmManager::class.java)
@@ -2356,16 +1792,13 @@ jobs:
               android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="horizontal" android:gravity="center_vertical"
               android:padding="10dp" android:background="@drawable/widget_bg">
-              <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+              <LinearLayout android:id="@+id/info" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                   android:orientation="vertical" android:paddingStart="6dp">
-                  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                      android:text="Pickup" android:textColor="#004D40" android:textSize="15sp" android:textStyle="bold"/>
                   <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                      android:text="Tap the mic and tell me" android:textColor="#5F6F6E" android:textSize="12sp" android:maxLines="2"/>
+                      android:text="Ready" android:textColor="#00796B" android:textSize="15sp" android:textStyle="bold" android:maxLines="1"/>
+                  <TextView android:id="@+id/last" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                      android:text="No calls handled yet" android:textColor="#5F6F6E" android:textSize="12sp" android:maxLines="2"/>
               </LinearLayout>
-              <TextView android:id="@+id/offline" android:layout_width="wrap_content" android:layout_height="36dp"
-                  android:gravity="center" android:paddingStart="10dp" android:paddingEnd="10dp" android:layout_marginEnd="6dp"
-                  android:text="Online" android:textColor="#00796B" android:textSize="12sp" android:background="@drawable/pill_bg"/>
               <TextView android:id="@+id/quick" android:layout_width="wrap_content" android:layout_height="36dp"
                   android:gravity="center" android:paddingStart="12dp" android:paddingEnd="12dp" android:layout_marginEnd="8dp"
                   android:text="30 min" android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
@@ -2399,621 +1832,548 @@ jobs:
               <corners android:radius="18dp"/>
           </shape>
           PICKUP_EOF
-          cat > app/src/main/res/drawable/tile_offline.xml <<'PICKUP_EOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="24dp" android:height="24dp"
-              android:viewportWidth="24" android:viewportHeight="24">
-              <path android:fillColor="#FFFFFFFF"
-                  android:pathData="M21,16v-2l-8,-5V3.5c0,-0.83 -0.67,-1.5 -1.5,-1.5S10,2.67 10,3.5V9l-8,5v2l8,-2.5V19l-2,1.5V22l3.5,-1l3.5,1v-1.5L13,19v-5.5L21,16z"/>
-          </vector>
-          PICKUP_EOF
           cat > app/src/main/res/xml/pickup_widget_info.xml <<'PICKUP_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
               android:minWidth="290dp" android:minHeight="56dp" android:minResizeWidth="180dp"
               android:targetCellWidth="5" android:targetCellHeight="1"
-              android:updatePeriodMillis="0" android:resizeMode="horizontal"
+              android:updatePeriodMillis="1800000" android:resizeMode="horizontal"
               android:initialLayout="@layout/widget_pickup" android:widgetCategory="home_screen"/>
-          PICKUP_EOF
-          cat > app/src/main/java/com/pickup/app/CloudLog.kt <<'PICKUP_EOF'
-          package com.pickup.app
-
-          import android.app.role.RoleManager
-          import android.content.Context
-          import android.content.Intent
-          import android.content.IntentFilter
-          import android.os.BatteryManager
-          import android.util.Base64
-          import org.json.JSONArray
-          import org.json.JSONObject
-          import java.net.HttpURLConnection
-          import java.net.URL
-          import java.security.SecureRandom
-          import javax.crypto.Cipher
-          import javax.crypto.SecretKeyFactory
-          import javax.crypto.spec.GCMParameterSpec
-          import javax.crypto.spec.PBEKeySpec
-          import javax.crypto.spec.SecretKeySpec
-
-          /**
-           * Sends call events to your private Firestore, end-to-end encrypted (PBKDF2 + AES-256-GCM, same scheme as the vault).
-           * Only the phone-account can add entries; only the admin account can read them, and only your passphrase can decrypt them.
-           */
-          object CloudLog {
-              private const val API_KEY = "AIzaSyAF1nxXeZhz7LvWpQFTnFYNifuZII_R-mE"   // public Firebase web key (same as vault.html)
-              private const val PROJECT = "onekey-5067d"
-              private const val EMAIL = "phone@calls.nir8.invalid"
-              private const val ITER = 600_000
-              private val lock = Any()
-              private var token = ""
-              private var tokenExp = 0L
-              private val pollLock = Any()
-              @Volatile private var lastGetCode = 0
-              private var lastLive = 0L
-              private var lastDiagMsg = ""
-              private var lastDiagAt = 0L
-              private var lastDiagSent = ""
-
-              private fun setDiag(c: Context, s: String) { Store.sp(c).edit().putString("cmd_diag", s).apply() }
-
-              /** Writes a problem to the call log at most once an hour, so you can read it on the website. */
-              private fun diag(c: Context, msg: String) {
-                  val now = System.currentTimeMillis()
-                  if (msg == lastDiagMsg && now - lastDiagAt < 3_600_000L) return
-                  lastDiagMsg = msg; lastDiagAt = now
-                  Store.log(c, msg)
-              }
-              private val skip = listOf("Listening error", "Heard:", "Test:", "Foreground mode", "Call watching", "No speech",
-                  "Voice command", "Screening error", "SMS to ", "Call answered or ended")
-
-              private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
-
-              /** Derives the key from your passphrase once (a few seconds), stores only the key, signs in as a test. */
-              fun setup(c: Context, pass: String, done: (Boolean, String) -> Unit) {
-                  val app = c.applicationContext
-                  Thread {
-                      var ok = false
-                      var msg = ""
-                      try {
-                          val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-                          val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-                              .generateSecret(PBEKeySpec(pass.toCharArray(), salt, ITER, 256)).encoded
-                          Store.sp(app).edit().putString("cl_salt", b64(salt)).putString("cl_key", b64(key)).putString("cl_pw", pass).putBoolean("cloud_log", true).apply()
-                          token = ""
-                          if (signIn(app) == null) {
-                              msg = "Saved, but sign-in failed. Check your internet, and that the phone account in Firebase uses this same password."
-                          } else {
-                              enqueue(app, "Call log connected")
-                              if (flush(app)) {
-                                  ok = true; msg = "Connected. Open your calls page and unlock it with this password."
-                                  Heartbeat.schedule(app)
-                                  heartbeat(app)
-                              }
-                              else msg = "Signed in, but the test entry was not accepted. Publish the new Firestore rules, then try again."
-                          }
-                      } catch (e: Exception) { msg = "Failed: " + e.javaClass.simpleName }
-                      done(ok, msg)
-                  }.start()
-              }
-
-              /** Offline mode just ended: send everything that was kept on the phone. */
-              fun sendQueued(c: Context) {
-                  if (!Store.flag(c, "cloud_log", false)) return
-                  val app = c.applicationContext
-                  Thread { try { if (Net.usable(app)) flush(app) } catch (e: Exception) { } }.start()
-              }
-
-              /** Called from Store.log for every event. Runs in the background; failed sends are kept and retried later. */
-              fun push(c: Context, line: String) {
-                  if (!Store.flag(c, "cloud_log", false)) return
-                  if (skip.any { line.startsWith(it) }) return
-                  val app = c.applicationContext
-                  Thread { try { enqueue(app, line); if (Net.usable(app)) flush(app) } catch (e: Exception) { } }.start()
-              }
-
-              private fun encrypt(c: Context, line: String): Triple<String, String, String>? =
-                  encryptJson(c, JSONObject().put("t", System.currentTimeMillis()).put("l", line))
-
-              private fun encryptJson(c: Context, obj: JSONObject): Triple<String, String, String>? {
-                  val sp = Store.sp(c)
-                  val ks = sp.getString("cl_key", "") ?: ""
-                  val salt = sp.getString("cl_salt", "") ?: ""
-                  if (ks.isEmpty() || salt.isEmpty()) return null
-                  val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-                  val ci = Cipher.getInstance("AES/GCM/NoPadding")
-                  ci.init(Cipher.ENCRYPT_MODE, SecretKeySpec(Base64.decode(ks, Base64.NO_WRAP), "AES"), GCMParameterSpec(128, iv))
-                  val ts = System.currentTimeMillis()
-                  val ct = ci.doFinal(obj.toString().toByteArray(Charsets.UTF_8))
-                  return Triple(ts.toString(), salt, b64(iv + ct))
-              }
-
-              private fun decryptStr(c: Context, b64: String): String {
-                  val raw = Base64.decode(b64, Base64.NO_WRAP)
-                  val ci = Cipher.getInstance("AES/GCM/NoPadding")
-                  val key = Base64.decode(Store.sp(c).getString("cl_key", "") ?: "", Base64.NO_WRAP)
-                  ci.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, raw.copyOfRange(0, 12)))
-                  return String(ci.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
-              }
-
-              private fun enqueue(c: Context, line: String) {
-                  val e = encrypt(c, line) ?: return
-                  synchronized(lock) {
-                      val q = (Store.sp(c).getString("cl_queue", "") ?: "").split("\n").filter { it.isNotBlank() } + "${e.first}|${e.second}|${e.third}"
-                      Store.sp(c).edit().putString("cl_queue", q.takeLast(100).joinToString("\n")).apply()
-                  }
-              }
-
-              /** Sends everything waiting. Returns true when every entry was accepted. */
-              private fun flush(c: Context): Boolean {
-                  synchronized(lock) {
-                      val q = (Store.sp(c).getString("cl_queue", "") ?: "").split("\n").filter { it.isNotBlank() }.toMutableList()
-                      if (q.isEmpty()) return true
-                      val tk = signIn(c) ?: return false
-                      var allOk = true
-                      while (q.isNotEmpty()) {
-                          val p = q.first().split("|")
-                          if (p.size != 3) { q.removeAt(0); continue }
-                          val body = JSONObject().put("fields", JSONObject()
-                              .put("ts", JSONObject().put("integerValue", p[0]))
-                              .put("salt", JSONObject().put("stringValue", p[1]))
-                              .put("data", JSONObject().put("stringValue", p[2]))).toString()
-                          val (code, _) = post("https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents/calllogs", body, tk)
-                          if (code == 200) { q.removeAt(0); continue }
-                          allOk = false
-                          if (code == 401) token = ""
-                          if (code in 400..499 && code != 401 && code != 429) q.removeAt(0) else break   // rejected for good: drop; otherwise retry later
-                      }
-                      Store.sp(c).edit().putString("cl_queue", q.joinToString("\n")).apply()
-                      return allOk
-                  }
-              }
-
-              /** Every ~2 minutes (see Heartbeat): retry unsent logs, report phone status, run commands sent from the website. */
-              fun heartbeat(c: Context) {
-                  if (!Net.usable(c)) return
-                  flush(c)
-                  val tk = signIn(c) ?: return
-                  sendStatus(c, tk)
-                  if (synchronized(pollLock) { pollCommands(c, tk) }) sendStatus(c, tk)
-              }
-
-          /** Called every ~10 s by LiveService: runs website commands almost at once. False means the network or login failed, so the caller backs off. */
-          fun fastPoll(c: Context): Boolean {
-              if (!Net.usable(c)) return false
-              val tk = signIn(c) ?: run { setDiag(c, "login failed or no internet"); return false }
-              lastGetCode = 0
-              val applied = synchronized(pollLock) { pollCommands(c, tk) }
-              val dg = Store.sp(c).getString("cmd_diag", "") ?: ""
-              if (applied || dg != lastDiagSent) { lastDiagSent = dg; sendStatus(c, tk) }   // also report when the check result changes
-              val now = System.currentTimeMillis()
-              if (now - lastLive > 5 * 60_000L) { lastLive = now; flush(c); sendStatus(c, tk) }   // keeps "last seen" fresh without waiting for the alarm
-              return lastGetCode == 200
-          }
-
-              private fun sendStatus(c: Context, tk: String) {
-                  val bi = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                  val level = bi?.let {
-                      val l = it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1); val sc = it.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
-                      if (l >= 0 && sc > 0) l * 100 / sc else -1
-                  } ?: -1
-                  val st = bi?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-                  val charging = st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL
-                  val screening = try { c.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING) } catch (e: Exception) { false }
-                  val queued = (Store.sp(c).getString("cl_queue", "") ?: "").split("\n").count { it.isNotBlank() }
-                  val obj = JSONObject().put("t", System.currentTimeMillis()).put("bat", level).put("chg", charging)
-                      .put("busy", Store.busyUntil(c)).put("on", Store.flag(c, "enabled", true)).put("scr", screening)
-                      .put("q", queued).put("ver", Updater.installedName(c)).put("off", Net.offline(c)).put("live", Store.flag(c, "live_cmds", false)).put("pd", Store.sp(c).getString("cmd_diag", "") ?: "")
-                      .put("lc", Store.sp(c).getLong("cmd_last_t", 0L)).put("lcm", Store.sp(c).getString("cmd_last", "") ?: "")
-                  val e = encryptJson(c, obj) ?: return
-                  val doc = JSONObject().put("name", "projects/$PROJECT/databases/(default)/documents/status/phone").put("fields", JSONObject()
-                      .put("ts", JSONObject().put("integerValue", e.first))
-                      .put("salt", JSONObject().put("stringValue", e.second))
-                      .put("data", JSONObject().put("stringValue", e.third)))
-                  commit(JSONArray().put(JSONObject().put("update", doc)), tk)
-              }
-
-              /** Reads commands the website left for us, runs the ones that decrypt with our key, then deletes them all. */
-              private fun pollCommands(c: Context, tk: String): Boolean {
-                  val (code, txt) = get("https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents/commands?pageSize=20", tk)
-                  lastGetCode = code
-                  if (code == 401) token = ""
-                  if (code != 200) {
-                      setDiag(c, "HTTP $code" + (if (code == 403) " (Firestore rules refuse the phone)" else if (code == -1) " (no internet)" else ""))
-                      if (code == 403 || code == 401) diag(c, "Command check failed: HTTP $code. Publish the latest Firestore rules and check the website password.")
-                      return false
-                  }
-                  val docs = JSONObject(txt).optJSONArray("documents")
-                  setDiag(c, "HTTP 200, " + (docs?.length() ?: 0) + " waiting")
-                  if (docs == null) return false
-                  val mySalt = Store.sp(c).getString("cl_salt", "") ?: ""
-                  var applied = false
-                  val dels = JSONArray()
-                  val items = ArrayList<Pair<Long, JSONObject>>()
-                  for (i in 0 until docs.length()) {
-                      val d = docs.getJSONObject(i)
-                      dels.put(JSONObject().put("delete", d.getString("name")))
-                      try {
-                          val f = d.getJSONObject("fields")
-                          if (f.getJSONObject("salt").getString("stringValue") != mySalt) { diag(c, "Command ignored: the website used a different key salt. Unlock the Calls page again, or set the call log up again in the app."); continue }
-                          val j = JSONObject(decryptStr(c, f.getJSONObject("data").getString("stringValue")))
-                          items.add(j.optLong("t", 0L) to j)
-                      } catch (e: Exception) { diag(c, "Command ignored: could not decrypt it. The website passphrase must be the same as in the app.") }
-                  }
-                  items.sortBy { it.first }   // "30 min" then "I'm back" must run in that order
-                  for ((_, j) in items) {
-                      try { if (runCommand(c, j)) applied = true } catch (e: Exception) { }
-                  }
-                  if (dels.length() > 0) commit(dels, tk)
-                  return applied
-              }
-
-              private fun ack(c: Context, sent: Long, what: String) {
-                  val sp = Store.sp(c)
-                  if (sent >= sp.getLong("cmd_last_t", 0L)) sp.edit().putLong("cmd_last_t", sent).putString("cmd_last", what.take(120)).apply()
-              }
-
-              private fun runCommand(c: Context, j: JSONObject): Boolean {
-                  val sent = j.optLong("t", 0L)
-                  val age = System.currentTimeMillis() - sent
-                  if (age > 30 * 60_000L || age < -10 * 60_000L) { ack(c, sent, "Ignored (too old, or the clocks differ)"); return true }
-                  when (j.optString("c")) {
-                      "busy" -> {
-                          val asked = j.optInt("m", 0).coerceIn(5, 720)
-                          val left = asked - (maxOf(age, 0L) / 60_000L).toInt()   // time already spent waiting for this phone check-in counts
-                          if (left < 1) { ack(c, sent, "Ignored (the time had already passed)"); return true }
-                          Store.startBusy(c, left); PickupWidget.refresh(c)
-                          val msg = j.optString("msg", "").trim().take(300)
-                          if (msg.isNotEmpty()) Store.sp(c).edit().putString("busy_custom", msg).apply()
-                          Store.log(c, "Remote command: handle calls for ${Actions.human(left)}" + if (msg.isNotEmpty()) " (custom reply)" else "")
-                          ack(c, sent, "Handling calls for ${Actions.human(left)}")
-                      }
-                      "stop" -> {
-                          Store.stopBusy(c); PickupWidget.refresh(c)
-                          Store.log(c, "Remote command: back to normal")
-                          ack(c, sent, "Back to normal")
-                      }
-                      "sms" -> {
-                          val to = j.optString("to", "").filter { it.isDigit() || it == '+' }
-                          val text = j.optString("text", "").trim().take(480)
-                          if (to.count { it.isDigit() } < 5 || text.isEmpty()) { ack(c, sent, "Text refused (bad number or empty)"); return true }
-                          Actions.sms(c, to, text, true)
-                          Store.log(c, "Remote command: text sent to $to")
-                          ack(c, sent, "Text sent to $to")
-                      }
-                      else -> { ack(c, sent, "Unknown command"); }
-                  }
-                  return true
-              }
-
-              private fun commit(writes: JSONArray, tk: String): Int =
-                  post("https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents:commit",
-                      JSONObject().put("writes", writes).toString(), tk).first
-
-              private fun signIn(c: Context): String? {
-                  if (token.isNotEmpty() && System.currentTimeMillis() < tokenExp - 60_000) return token
-                  val pw = Store.sp(c).getString("cl_pw", "") ?: ""
-                  if (pw.isEmpty()) return null
-                  val body = JSONObject().put("email", EMAIL).put("password", pw).put("returnSecureToken", true).toString()
-                  val (code, txt) = post("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$API_KEY", body, null)
-                  if (code != 200) return null
-                  val j = JSONObject(txt)
-                  token = j.getString("idToken")
-                  tokenExp = System.currentTimeMillis() + (j.optString("expiresIn", "3600").toLongOrNull() ?: 3600L) * 1000
-                  return token
-              }
-
-              private fun post(url: String, body: String, bearer: String?): Pair<Int, String> {
-                  return try {
-                      val cn = URL(url).openConnection() as HttpURLConnection
-                      cn.requestMethod = "POST"; cn.connectTimeout = 10_000; cn.readTimeout = 15_000; cn.doOutput = true
-                      cn.setRequestProperty("Content-Type", "application/json")
-                      if (bearer != null) cn.setRequestProperty("Authorization", "Bearer $bearer")
-                      cn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                      val code = cn.responseCode
-                      val txt = (if (code in 200..299) cn.inputStream else cn.errorStream)?.bufferedReader()?.readText() ?: ""
-                      cn.disconnect()
-                      code to txt
-                  } catch (e: Exception) { -1 to "" }
-              }
-
-              private fun get(url: String, bearer: String): Pair<Int, String> {
-                  return try {
-                      val cn = URL(url).openConnection() as HttpURLConnection
-                      cn.requestMethod = "GET"; cn.connectTimeout = 10_000; cn.readTimeout = 15_000
-                      cn.setRequestProperty("Authorization", "Bearer $bearer")
-                      val code = cn.responseCode
-                      val txt = (if (code in 200..299) cn.inputStream else cn.errorStream)?.bufferedReader()?.readText() ?: ""
-                      cn.disconnect()
-                      code to txt
-                  } catch (e: Exception) { -1 to "" }
-              }
-          }
-          PICKUP_EOF
-          cat > app/src/main/java/com/pickup/app/Updater.kt <<'PICKUP_EOF'
-          package com.pickup.app
-
-          import android.app.Activity
-          import android.app.AlertDialog
-          import android.app.NotificationChannel
-          import android.app.NotificationManager
-          import android.app.PendingIntent
-          import android.content.Context
-          import android.content.Intent
-          import android.net.Uri
-          import android.widget.Toast
-          import androidx.core.app.NotificationCompat
-          import org.json.JSONObject
-          import java.net.HttpURLConnection
-          import java.net.URL
-
-          /** Looks for a newer GitHub release (rarely) and opens its APK download in the browser. Never installs anything itself. */
-          object Updater {
-              private const val CH = "pickup_update"
-              @Volatile private var dialogOpen = false
-
-              fun installedCode(c: Context): Long = try { c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode } catch (e: Exception) { 0L }
-              fun installedName(c: Context): String = try { c.packageManager.getPackageInfo(c.packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
-              fun available(c: Context): Boolean = Store.sp(c).getLong("upd_code", 0L) > installedCode(c)
-
-              /** True when the once-a-day background look is due and the internet may be used. */
-              fun due(c: Context): Boolean = Net.usable(c) && System.currentTimeMillis() - Store.sp(c).getLong("upd_checked", 0L) >= 24 * 3600_000L
-
-              /** Asks GitHub for the newest release and remembers it. True when it is newer than the installed app. Throws when GitHub cannot be reached. */
-              private fun fetch(c: Context): Boolean {
-                  val sp = Store.sp(c)
-                  val con = URL("https://api.github.com/repos/" + Cfg.REPO + "/releases/latest").openConnection() as HttpURLConnection
-                  try {
-                      con.connectTimeout = 15000; con.readTimeout = 15000
-                      con.setRequestProperty("Accept", "application/vnd.github+json")
-                      if (con.responseCode != 200) throw IllegalStateException("HTTP " + con.responseCode)
-                      val j = JSONObject(con.inputStream.bufferedReader().use { it.readText() })
-                      val n = j.getString("tag_name").substringAfterLast('-').toIntOrNull() ?: throw IllegalStateException("bad tag")
-                      val assets = j.getJSONArray("assets")
-                      var url = ""
-                      for (i in 0 until assets.length()) {
-                          val a = assets.getJSONObject(i)
-                          if (a.getString("name").endsWith(".apk")) { url = a.getString("browser_download_url"); break }
-                      }
-                      if (url.isEmpty()) throw IllegalStateException("no apk")
-                      val code = 1000L + n
-                      sp.edit().putLong("upd_checked", System.currentTimeMillis()).putLong("upd_code", code)
-                          .putString("upd_name", j.optString("name", "Pickup APK " + n)).putString("upd_url", url).apply()
-                      return code > installedCode(c)
-                  } finally { con.disconnect() }
-              }
-
-              /** App opened: ask about a known update, and look for a new one at most every 6 hours. */
-              fun autoCheck(a: Activity) {
-                  val sp = Store.sp(a)
-                  if (available(a) && sp.getLong("upd_snooze", 0L) != sp.getLong("upd_code", 0L)) { showDialog(a); return }
-                  if (!Net.usable(a) || System.currentTimeMillis() - sp.getLong("upd_checked", 0L) < 6 * 3600_000L) return
-                  Thread {
-                      try {
-                          if (fetch(a) && sp.getLong("upd_snooze", 0L) != sp.getLong("upd_code", 0L)) a.runOnUiThread { if (!a.isFinishing) showDialog(a) }
-                      } catch (e: Exception) { }
-                  }.start()
-              }
-
-              /** "Check for updates" button. */
-              fun checkNow(a: Activity) {
-                  if (Net.offline(a)) { Toast.makeText(a, "Offline mode is on", Toast.LENGTH_SHORT).show(); return }
-                  Toast.makeText(a, "Checking for updates...", Toast.LENGTH_SHORT).show()
-                  Thread {
-                      val r: Boolean? = try { fetch(a) } catch (e: Exception) { null }
-                      a.runOnUiThread {
-                          if (!a.isFinishing) {
-                              when (r) {
-                                  true -> showDialog(a)
-                                  false -> Toast.makeText(a, "You already have the latest version", Toast.LENGTH_SHORT).show()
-                                  null -> Toast.makeText(a, "Could not check. Check the internet; the repository must be public.", Toast.LENGTH_LONG).show()
-                              }
-                          }
-                      }
-                  }.start()
-              }
-
-              /** Heartbeat, at most once a day: post a notification when a new release appears. */
-              fun backgroundCheck(c: Context) {
-                  try {
-                      if (!due(c)) return
-                      val sp = Store.sp(c)
-                      if (!fetch(c)) return
-                      val code = sp.getLong("upd_code", 0L)
-                      if (sp.getLong("upd_notified", 0L) == code) return
-                      sp.edit().putLong("upd_notified", code).apply()
-                      val nm = c.getSystemService(NotificationManager::class.java)
-                      nm.createNotificationChannel(NotificationChannel(CH, "App updates", NotificationManager.IMPORTANCE_LOW))
-                      val pi = PendingIntent.getActivity(c, 77, Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                      nm.notify(77, NotificationCompat.Builder(c, CH).setSmallIcon(android.R.drawable.stat_sys_download_done)
-                          .setContentTitle("Pickup update available").setContentText((sp.getString("upd_name", "") ?: "") + " - tap to download")
-                          .setContentIntent(pi).setAutoCancel(true).build())
-                  } catch (e: Exception) { }
-              }
-
-              fun showDialog(a: Activity) {
-                  if (dialogOpen) return
-                  val sp = Store.sp(a)
-                  val code = sp.getLong("upd_code", 0L)
-                  val url = sp.getString("upd_url", "") ?: ""
-                  if (url.isEmpty()) return
-                  dialogOpen = true
-                  AlertDialog.Builder(a).setTitle("Update available")
-                      .setMessage((sp.getString("upd_name", "A new version") ?: "A new version") + " is ready. Download it, then open the file to install. Your settings are kept.")
-                      .setPositiveButton("Download") { _, _ ->
-                          sp.edit().putLong("upd_snooze", code).apply()
-                          try { a.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (e: Exception) { Toast.makeText(a, "No browser found", Toast.LENGTH_SHORT).show() }
-                      }
-                      .setNegativeButton("Later") { _, _ -> sp.edit().putLong("upd_snooze", code).apply() }
-                      .setOnCancelListener { sp.edit().putLong("upd_snooze", code).apply() }
-                      .setOnDismissListener { dialogOpen = false }
-                      .show()
-              }
-          }
           PICKUP_EOF
           cat > app/src/main/java/com/pickup/app/Net.kt <<'PICKUP_EOF'
           package com.pickup.app
 
-          import android.content.ComponentName
           import android.content.Context
           import android.net.ConnectivityManager
           import android.net.NetworkCapabilities
-          import android.service.quicksettings.Tile
-          import android.service.quicksettings.TileService
 
-          /** Offline mode: while on, Pickup makes no internet requests at all (website link, AI, cloud voices, update checks). Calls are still handled and logged. */
+          /** Small helper: is there a usable internet connection right now? */
           object Net {
               fun offline(c: Context): Boolean = Store.flag(c, "offline", false)
 
-              /** Is there a working connection right now? Used to skip pointless network wake-ups. */
               fun connected(c: Context): Boolean = try {
                   val cm = c.getSystemService(ConnectivityManager::class.java)
                   cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
               } catch (e: Exception) { true }
 
               fun usable(c: Context): Boolean = !offline(c) && connected(c)
+          }
+          PICKUP_EOF
+          cat > app/src/main/java/com/pickup/app/Status.kt <<'PICKUP_EOF'
+          package com.pickup.app
 
-              /** Switch from the app, the widget or the quick-settings tile. */
-              fun set(c: Context, off: Boolean) {
-                  val app = c.applicationContext
-                  Store.sp(app).edit().putBoolean("offline", off).apply()
-                  changed(app)
+          import android.Manifest
+          import android.app.role.RoleManager
+          import android.content.Context
+          import android.content.pm.PackageManager
+          import java.text.SimpleDateFormat
+          import java.util.Date
+          import java.util.Locale
+
+          /** One place that answers "what is Pickup doing right now?" for the app, the widget and the voice assistant. */
+          object Status {
+              private fun fmt(t: Long) = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(t))
+
+              fun setupOk(c: Context): Boolean = try {
+                  c.getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_CALL_SCREENING) &&
+                      c.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED &&
+                      c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+              } catch (e: Exception) { false }
+
+              fun isOn(c: Context) = Store.flag(c, "enabled", true)
+              fun isBusy(c: Context) = Store.busyUntil(c) > System.currentTimeMillis()
+
+              /** Short headline, e.g. "Busy until 6:30 PM | Bro listening". */
+              fun line(c: Context): String {
+                  val base = when {
+                      !isOn(c) -> "Pickup is OFF"
+                      !setupOk(c) -> "Setup needed"
+                      isBusy(c) -> "Busy until " + fmt(Store.busyUntil(c))
+                      else -> "Ready"
+                  }
+                  val bro = if (Store.flag(c, "bro_on", false)) (if (BroService.running) " | Bro listening" else " | Bro paused") else ""
+                  return base + bro
               }
 
-              /** Starts or stops everything that uses the internet to match the mode. */
-              fun changed(c: Context) {
-                  val app = c.applicationContext
-                  try { Heartbeat.schedule(app); LiveService.sync(app) } catch (e: Exception) { }
-                  try { PickupWidget.refresh(app); OfflineTile.refresh(app) } catch (e: Exception) { }
-                  if (!offline(app)) CloudLog.sendQueued(app)   // back online: send what piled up
+              fun color(c: Context): String = when {
+                  !isOn(c) || !setupOk(c) -> "#B71C1C"
+                  isBusy(c) -> "#E65100"
+                  else -> "#00796B"
+              }
+
+              /** Latest handled call, kept permanently with the caller's name as it was at the time. */
+              fun last(c: Context): String {
+                  val h = Store.handledNamed(c).firstOrNull() ?: return "No calls handled yet"
+                  val who = h.name.ifBlank { h.number }
+                  return "Last: $who - ${h.what} at ${fmt(h.time)}"
+              }
+
+              fun spoken(c: Context): String = when {
+                  !isOn(c) -> "Pickup is switched off."
+                  !setupOk(c) -> "Setup is not finished. Open the app and fix the red items."
+                  isBusy(c) -> "I am handling your calls until " + fmt(Store.busyUntil(c)) + "."
+                  else -> "Pickup is ready. Calls will ask you what to do."
+              }
+
+              fun lastSpoken(c: Context): String {
+                  val h = Store.handledNamed(c).firstOrNull() ?: return "I have not handled any calls yet."
+                  val who = h.name.ifBlank { "an unknown number" }
+                  return "The last call was from $who. ${h.what}."
               }
           }
 
-          /** Quick-settings tile (swipe down from the top) to flip offline mode. */
-          class OfflineTile : TileService() {
-              override fun onStartListening() { paint() }
-              override fun onClick() { Net.set(this, !Net.offline(this)); paint() }
+          /** A call Pickup dealt with. Stored permanently with the caller's name as it was at the time. */
+          data class Handled(val time: Long, val number: String, val what: String, val name: String)
+          PICKUP_EOF
+          cat > app/src/main/java/com/pickup/app/BroBrain.kt <<'PICKUP_EOF'
+          package com.pickup.app
 
-              private fun paint() {
-                  val t = qsTile ?: return
-                  val off = Net.offline(this)
-                  t.state = if (off) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-                  t.label = "Pickup offline"
-                  t.subtitle = if (off) "On" else "Off"
-                  t.updateTile()
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          data class Plan(
+              val tool: String,
+              val name: String? = null,
+              val text: String? = null,
+              val minutes: Int? = null,
+              val reply: String = "",
+              val number: String? = null
+          )
+
+          /** Turns what you said after "bro" / "dude" into one of a few safe actions. */
+          object BroBrain {
+              private val TOOLS = setOf("CALL", "TEXT", "BUSY_ON", "BUSY_OFF", "STATUS", "LAST", "SAY")
+
+              fun plan(key: String, me: String, heard: String): Plan? {
+                  val prompt = """You are "Bro", the voice assistant inside the user's Pickup app on their Android phone.
+          The user${if (me.isNotBlank()) " ($me)" else ""} said (speech-to-text, may contain errors): "$heard"
+          Reply with ONLY a JSON object, no other text:
+          {"tool":"CALL|TEXT|BUSY_ON|BUSY_OFF|STATUS|LAST|SAY","name":"","text":"","minutes":0,"reply":""}
+          - CALL: user wants to phone someone. Put the contact name in "name".
+          - TEXT: user wants to send an SMS. "name" is the contact, "text" is the message written in first person, warm and short, same language the user spoke.
+          - BUSY_ON: user wants calls handled for a while (set "minutes", default 30). BUSY_OFF: user is back / wants calls ringing normally.
+          - STATUS: asks whether Pickup is on or what it is doing. LAST: asks about the last call.
+          - SAY: anything else, a question or chat. Put a short answer in "reply" (under 25 words, plain speech, no markdown).
+          - "reply" is always spoken aloud: one short friendly sentence, same language as the user."""
+                  val body = JSONObject().put("model", "claude-haiku-5-5").put("max_tokens", 300)
+                      .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+                  val con = URL("https://api.anthropic.com/v1/messages").openConnection() as HttpURLConnection
+                  con.requestMethod = "POST"; con.connectTimeout = 6000; con.readTimeout = 10000; con.doOutput = true
+                  con.setRequestProperty("x-api-key", key)
+                  con.setRequestProperty("anthropic-version", "2023-06-01")
+                  con.setRequestProperty("content-type", "application/json")
+                  con.outputStream.use { it.write(body.toString().toByteArray()) }
+                  if (con.responseCode != 200) return null
+                  val txt = JSONObject(con.inputStream.bufferedReader().readText())
+                      .getJSONArray("content").getJSONObject(0).getString("text")
+                  val j = JSONObject(txt.substring(txt.indexOf('{'), txt.lastIndexOf('}') + 1))
+                  val tool = j.optString("tool", "SAY").uppercase()
+                  if (tool !in TOOLS) return null
+                  val mins = j.optInt("minutes", 0).let { if (it > 0) it.coerceAtMost(1440) else null }
+                  return Plan(tool, j.optString("name", "").ifBlank { null }, j.optString("text", "").ifBlank { null }, mins, j.optString("reply", ""))
               }
 
-              companion object {
-                  fun refresh(c: Context) {
-                      try { TileService.requestListeningState(c, ComponentName(c, OfflineTile::class.java)) } catch (e: Exception) { }
+              /** No key or no internet: still understands busy mode, status and the last call. */
+              fun offline(heard: String): Plan {
+                  val l = heard.lowercase()
+                  if (Regex("last call|who called|who rang|missed").containsMatchIn(l)) return Plan("LAST")
+                  if (Regex("status|are you on|are you ready|what are you doing").containsMatchIn(l)) return Plan("STATUS")
+                  val cmd = VoiceCmd.parse(listOf(heard))
+                  return when (cmd.kind) {
+                      "BUSY" -> Plan("BUSY_ON", minutes = cmd.minutes)
+                      "OFF" -> Plan("BUSY_OFF")
+                      else -> Plan("SAY", reply = "I can handle your calls without internet. For anything else, add your AI key and turn off offline mode.")
                   }
               }
           }
           PICKUP_EOF
-          cat > app/src/main/java/com/pickup/app/Heartbeat.kt <<'PICKUP_EOF'
+          cat > app/src/main/java/com/pickup/app/BroService.kt <<'PICKUP_EOF'
           package com.pickup.app
 
-          import android.app.AlarmManager
-          import android.app.PendingIntent
-          import android.content.BroadcastReceiver
-          import android.content.Context
-          import android.content.Intent
+          import android.Manifest
           import android.app.NotificationChannel
           import android.app.NotificationManager
+          import android.app.PendingIntent
           import android.app.Service
+          import android.content.Context
+          import android.content.Intent
+          import android.content.pm.PackageManager
           import android.content.pm.ServiceInfo
-          import android.os.Build
+          import android.media.AudioManager
+          import android.media.ToneGenerator
+          import android.net.Uri
+          import android.os.Bundle
+          import android.os.Handler
           import android.os.IBinder
-          import android.os.PowerManager
+          import android.os.Looper
+          import android.provider.ContactsContract
+          import android.speech.RecognitionListener
+          import android.speech.RecognizerIntent
+          import android.speech.SpeechRecognizer
+          import android.speech.tts.TextToSpeech
+          import android.speech.tts.UtteranceProgressListener
+          import android.telecom.TelecomManager
+          import android.telephony.TelephonyManager
           import androidx.core.app.NotificationCompat
           import androidx.core.content.ContextCompat
+          import ai.picovoice.porcupine.PorcupineManager
+          import ai.picovoice.porcupine.PorcupineManagerCallback
+          import java.io.File
 
-          /** Wakes every ~5 minutes (and after a reboot / app update) to report status and fetch website commands. */
-          class HeartbeatReceiver : BroadcastReceiver() {
-              override fun onReceive(c: Context, i: Intent) {
-                  val app = c.applicationContext
-                  Heartbeat.schedule(app)   // book the next one first, so a slow network never breaks the chain
-                  LiveService.sync(app)     // starts or stops the instant-commands link after a reboot, update or toggle
-                  if (Net.offline(app)) return
-                  if (Updater.due(app)) Thread { Updater.backgroundCheck(app) }.start()   // new GitHub release: once a day at most
-                  if (!Store.flag(app, "cloud_log", false)) return
-                  val pr = goAsync()
-                  Thread {
-                      try { CloudLog.heartbeat(app) } catch (e: Exception) { } finally { pr.finish() }
-                  }.start()
-              }
-          }
+          /**
+           * Always-on helper: say "bro" or "dude" and then a command ("bro, handle my calls for an hour",
+           * "dude, text Mom I'm running late"). Calls and texts are read back and need a spoken "yes".
+           */
+          class BroService : Service(), TextToSpeech.OnInitListener {
+              private enum class Mode { WAKE, COMMAND, CONFIRM }
 
-          object Heartbeat {
-              private const val ACTION = "com.pickup.app.HEARTBEAT"
-
-              fun schedule(c: Context) {
-                  try {
-                      val am = c.getSystemService(AlarmManager::class.java)
-                      val pi = PendingIntent.getBroadcast(c, 95, Intent(c, HeartbeatReceiver::class.java).setAction(ACTION),
-                          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                      if (Store.flag(c, "cloud_log", false) && !Net.offline(c)) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 5 * 60_000L, pi)
-                      else am.cancel(pi)
-                  } catch (e: Exception) { }
-              }
-          }
-
-          /** Optional always-on link: asks for website commands every ~10 s while there is internet, so website buttons act in seconds instead of minutes. */
-          class LiveService : Service() {
-              @Volatile private var running = false
-              private var worker: Thread? = null
+              private val h = Handler(Looper.getMainLooper())
+              private var sr: SpeechRecognizer? = null
+              private var tts: TextToSpeech? = null
+              private var ttsReady = false
+              private var mode = Mode.WAKE
+              private var pending: Plan? = null
+              private var speaking = false
+              private var thinking = false
+              private var chimed = false
+              private var errStreak = 0
+              private var lastEvent = 0L
+              private var tone: ToneGenerator? = null
+              private var porcupine: PorcupineManager? = null
+              private var usingPorcupine = false
+              private var pvRunning = false
+              private val startRunnable = Runnable { startRec() }
 
               override fun onBind(i: Intent?): IBinder? = null
 
+              override fun onCreate() { super.onCreate(); inst = this }
+
               override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
                   try {
-                      getSystemService(NotificationManager::class.java)
-                          .createNotificationChannel(NotificationChannel(CH, "Remote link", NotificationManager.IMPORTANCE_MIN))
-                      val n = NotificationCompat.Builder(this, CH).setSmallIcon(android.R.drawable.ic_menu_share)
-                          .setContentTitle("Pickup is connected").setContentText("Ready for commands from your website")
-                          .setOngoing(true).setPriority(NotificationCompat.PRIORITY_MIN).build()
-                      if (Build.VERSION.SDK_INT >= 34) startForeground(8, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(8, n)
-                  } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
+                      val nm = getSystemService(NotificationManager::class.java)
+                      nm.createNotificationChannel(NotificationChannel(CH, "Bro listening", NotificationManager.IMPORTANCE_LOW))
+                      val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                      val n = NotificationCompat.Builder(this, CH).setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                          .setContentTitle("Pickup is listening")
+                          .setContentText("Say \"bro\" or \"dude\", then your command")
+                          .setOngoing(true).setContentIntent(open).setPriority(NotificationCompat.PRIORITY_LOW).build()
+                      startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                  } catch (e: Exception) {
+                      Store.log(this, "Bro could not start (${e.javaClass.simpleName})")
+                      stopSelf(); return START_NOT_STICKY
+                  }
+                  if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                      Store.log(this, "Bro needs the microphone permission")
+                      stopSelf(); return START_NOT_STICKY
+                  }
                   if (!running) {
                       running = true
-                      worker = Thread { loop() }.also { it.isDaemon = true; it.start() }
+                      lastEvent = System.currentTimeMillis()
+                      tts = TextToSpeech(this, this)
+                      initPorcupine()
+                      h.postDelayed(tick, 1500)
+                      listen(500)
+                      PickupWidget.refresh(this)
                   }
                   return START_STICKY
               }
 
-              private fun loop() {
-                  val app = applicationContext
-                  while (running) {
-                      if (!Store.flag(app, "cloud_log", false) || !Store.flag(app, "live_cmds", false) || Net.offline(app)) break
-                      if (!Net.connected(app)) {   // no signal: do not wake the radio, just look again in a minute
-                          try { Thread.sleep(60_000L) } catch (e: InterruptedException) { break }
-                          continue
-                      }
-                      val ok = try { CloudLog.fastPoll(app) } catch (e: Exception) { false }
-                      val recent = System.currentTimeMillis() - Store.sp(app).getLong("cmd_last_t", 0L) < 3 * 60_000L
-                      val saver = try { app.getSystemService(PowerManager::class.java).isPowerSaveMode } catch (e: Exception) { false }
-                      // fast (10 s) for 3 minutes after a website command, then calm (30 s); 60 s in battery saver
-                      val wait = if (!ok) 40_000L else if (saver) 60_000L else if (recent) 10_000L else 30_000L
-                      try { Thread.sleep(wait) } catch (e: InterruptedException) { break }
-                  }
-                  running = false
-                  stopSelf()
+              override fun onInit(status: Int) {
+                  ttsReady = status == TextToSpeech.SUCCESS
+                  tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                      override fun onStart(id: String?) {}
+                      override fun onDone(id: String?) { h.post { speaking = false; listen(250) } }
+                      override fun onError(id: String?) { h.post { speaking = false; listen(250) } }
+                  })
               }
 
-              override fun onDestroy() { running = false; worker?.interrupt(); super.onDestroy() }
+              // ---------- listening ----------
+
+              private fun listen(delay: Long) {
+                  h.removeCallbacks(startRunnable)
+                  h.postDelayed(startRunnable, delay)
+              }
+
+              @Suppress("DEPRECATION")
+              private fun inCall(): Boolean = try {
+                  getSystemService(TelephonyManager::class.java).callState != TelephonyManager.CALL_STATE_IDLE
+              } catch (e: Exception) { false }
+
+              private fun startRec() {
+                  if (!running || speaking || thinking) return
+                  if (inCall()) { stopPorcupine(); return }   // the call assistant owns the microphone; the tick below resumes later
+                  if (usingPorcupine && mode == Mode.WAKE) {
+                      // low-power wake word: Porcupine holds the microphone, the speech recognizer stays off
+                      if (!pvRunning) { stopRec(); startPorcupine() }
+                      lastEvent = System.currentTimeMillis()
+                      return
+                  }
+                  stopPorcupine()   // the speech recognizer needs the microphone for the command
+                  if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                      Store.log(this, "Bro: speech recognition is not available on this phone")
+                      stopSelf(); return
+                  }
+                  stopRec()
+                  chimed = false
+                  lastEvent = System.currentTimeMillis()
+                  try {
+                      val r = SpeechRecognizer.createSpeechRecognizer(this)
+                      sr = r
+                      r.setRecognitionListener(listener)
+                      r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                          .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                          .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                          .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                          .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName))
+                  } catch (e: Exception) { sr = null; listen(2000) }
+              }
+
+              private fun stopRec() {
+                  try { sr?.cancel(); sr?.destroy() } catch (e: Exception) { }
+                  sr = null
+              }
+
+              private val tick = object : Runnable {
+                  override fun run() {
+                      if (!running) return
+                      val now = System.currentTimeMillis()
+                      if (inCall()) { stopRec(); stopPorcupine() }
+                      else if (speaking && now - lastEvent > 25_000) { speaking = false; listen(0) }
+                      else if (sr != null && now - lastEvent > 20_000) { stopRec(); listen(0) }
+                      else if (sr == null && !speaking && !thinking && now - lastEvent > 8_000) listen(0)
+                      h.postDelayed(this, 1500)
+                  }
+              }
+
+              private val listener = object : RecognitionListener {
+                  override fun onReadyForSpeech(p: Bundle?) {}
+                  override fun onBeginningOfSpeech() {}
+                  override fun onRmsChanged(v: Float) {}
+                  override fun onBufferReceived(b: ByteArray?) {}
+                  override fun onEndOfSpeech() {}
+                  override fun onEvent(t: Int, b: Bundle?) {}
+                  override fun onPartialResults(p: Bundle?) {
+                      if (mode != Mode.WAKE || chimed) return
+                      val t = p?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: return
+                      if (WAKE.containsMatchIn(t.trim())) { chimed = true; beep() }
+                  }
+                  override fun onResults(r: Bundle?) {
+                      errStreak = 0
+                      lastEvent = System.currentTimeMillis()
+                      val l = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.filter { it.isNotBlank() } ?: emptyList()
+                      h.post { stopRec(); onHeard(l) }
+                  }
+                  override fun onError(e: Int) {
+                      lastEvent = System.currentTimeMillis()
+                      h.post {
+                          stopRec()
+                          if (e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                              Store.log(this@BroService, "Bro: microphone permission missing"); stopSelf(); return@post
+                          }
+                          if (mode != Mode.WAKE) { mode = Mode.WAKE; pending = null }
+                          if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) listen(200)
+                          else { errStreak++; listen(minOf(1000L * errStreak, 10_000L)) }
+                      }
+                  }
+              }
+
+              // ---------- Porcupine wake word (optional) ----------
+
+              /** Uses your own Picovoice wake-word files (.ppn) when an AccessKey and at least one file are set; otherwise the speech recognizer listens for the word. */
+              private fun initPorcupine() {
+                  usingPorcupine = false
+                  val key = Store.sp(this).getString("pv_key", "") ?: ""
+                  val files = File(filesDir, "wake").listFiles { f -> f.name.endsWith(".ppn") } ?: emptyArray<File>()
+                  if (key.isBlank() || files.isEmpty()) return
+                  val paths = files.map { it.absolutePath }.toTypedArray()
+                  try {
+                      porcupine = PorcupineManager.Builder()
+                          .setAccessKey(key)
+                          .setKeywordPaths(paths)
+                          .setSensitivities(FloatArray(paths.size) { 0.6f })
+                          .build(applicationContext, PorcupineManagerCallback { _ -> h.post { onWake() } })
+                      usingPorcupine = true
+                  } catch (e: Exception) {
+                      Store.log(this, "Wake word engine failed: " + (e.message ?: e.javaClass.simpleName))
+                      porcupine = null
+                  }
+              }
+
+              private fun startPorcupine() {
+                  try { porcupine?.start(); pvRunning = porcupine != null }
+                  catch (e: Exception) {
+                      Store.log(this, "Wake word engine could not start; using speech recognition instead")
+                      usingPorcupine = false; pvRunning = false
+                      listen(500)
+                  }
+              }
+
+              private fun stopPorcupine() {
+                  if (!pvRunning) return
+                  try { porcupine?.stop() } catch (e: Exception) { }
+                  pvRunning = false
+              }
+
+              /** Porcupine heard your word: free the microphone, beep, then listen for the command. */
+              private fun onWake() {
+                  if (mode != Mode.WAKE || speaking || thinking || inCall()) return
+                  stopPorcupine()
+                  mode = Mode.COMMAND
+                  beep()
+                  listen(250)
+              }
+
+              private fun beep() {
+                  try {
+                      if (tone == null) tone = ToneGenerator(AudioManager.STREAM_MUSIC, 60)
+                      tone?.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
+                  } catch (e: Exception) { }
+              }
+
+              // ---------- understanding ----------
+
+              private fun onHeard(list: List<String>) {
+                  when (mode) {
+                      Mode.WAKE -> {
+                          for (t in list) {
+                              val m = WAKE.find(t.trim()) ?: continue
+                              val cmd = m.groupValues[1].trim()
+                              if (cmd.isEmpty()) { mode = Mode.COMMAND; beep(); listen(100) } else process(cmd)
+                              return
+                          }
+                          listen(150)
+                      }
+                      Mode.COMMAND -> {
+                          mode = Mode.WAKE
+                          val t = list.firstOrNull()
+                          if (t == null) listen(150) else process(t)
+                      }
+                      Mode.CONFIRM -> {
+                          val p = pending; pending = null; mode = Mode.WAKE
+                          val yes = list.any { YES.containsMatchIn(it.lowercase()) && !NO.containsMatchIn(it.lowercase()) }
+                          if (p != null && yes) execute(p) else say("Okay, cancelled.")
+                      }
+                  }
+              }
+
+              private fun process(text: String) {
+                  thinking = true
+                  val app = applicationContext
+                  Thread {
+                      val sp = Store.sp(app)
+                      val key = sp.getString("key", "") ?: ""
+                      val me = sp.getString("name", "") ?: ""
+                      var plan: Plan? = null
+                      if (key.isNotBlank() && Net.usable(app)) plan = try { BroBrain.plan(key, me, text) } catch (e: Exception) { null }
+                      if (plan == null) plan = BroBrain.offline(text)
+                      if ((plan.tool == "CALL" || plan.tool == "TEXT") && plan.name != null) {
+                          val found = findContact(plan.name!!)
+                          plan = if (found == null) Plan("SAY", reply = "I could not find ${plan.name} in your contacts.")
+                                 else plan.copy(name = found.second, number = found.first)
+                      }
+                      val done: Plan = plan ?: BroBrain.offline(text)
+                      h.post { thinking = false; act(done) }
+                  }.start()
+              }
+
+              private fun findContact(name: String): Pair<String, String>? = try {
+                  val p = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+                  contentResolver.query(p, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER, ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME),
+                      ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?", arrayOf("%" + name + "%"), null)
+                      ?.use { if (it.moveToFirst()) (it.getString(0) ?: "") to (it.getString(1) ?: name) else null }
+              } catch (e: Exception) { null }
+
+              // ---------- acting ----------
+
+              private fun act(plan: Plan) {
+                  when (plan.tool) {
+                      "BUSY_ON" -> {
+                          val m = plan.minutes ?: 30
+                          Store.startBusy(this, m); PickupWidget.refresh(this)
+                          say("Okay, I will handle your calls for ${Actions.human(m)}.")
+                      }
+                      "BUSY_OFF" -> { Store.stopBusy(this); PickupWidget.refresh(this); say("Welcome back. Calls will ring normally.") }
+                      "STATUS" -> say(Status.spoken(this))
+                      "LAST" -> say(Status.lastSpoken(this))
+                      "CALL", "TEXT" -> {
+                          if (plan.number.isNullOrBlank()) { say("I could not find that contact."); return }
+                          pending = plan; mode = Mode.CONFIRM
+                          say(if (plan.tool == "CALL") "Call ${plan.name}? Say yes to confirm."
+                              else "Text ${plan.name}: ${plan.text ?: ""}. Say yes to send.")
+                      }
+                      else -> say(plan.reply.ifBlank { "Sorry, I did not get that." })
+                  }
+              }
+
+              private fun execute(p: Plan) {
+                  val num = p.number ?: return
+                  if (p.tool == "CALL") {
+                      try {
+                          if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) { say("I need the phone call permission. Open the app and fix setup."); return }
+                          getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", num, null), Bundle())
+                          Store.addHandled(this, num, "Called by voice")
+                          say("Calling ${p.name}.")
+                      } catch (e: Exception) { Store.log(this, "Bro call failed (${e.javaClass.simpleName})"); say("I could not place the call.") }
+                  } else if (p.tool == "TEXT") {
+                      Actions.sms(this, num, p.text ?: "", true)
+                      Store.addHandled(this, num, "Texted by voice")
+                      say("Sent.")
+                  }
+              }
+
+              private fun say(t: String) {
+                  stopRec(); stopPorcupine()
+                  if (!ttsReady) { listen(200); return }
+                  speaking = true
+                  lastEvent = System.currentTimeMillis()
+                  val r = tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, "bro")
+                  if (r != TextToSpeech.SUCCESS) { speaking = false; listen(200) }
+              }
+
+              override fun onDestroy() {
+                  running = false; inst = null
+                  h.removeCallbacksAndMessages(null)
+                  stopRec(); stopPorcupine()
+                  try { porcupine?.delete() } catch (e: Exception) { }
+                  porcupine = null
+                  try { tts?.stop(); tts?.shutdown() } catch (e: Exception) { }
+                  try { tone?.release() } catch (e: Exception) { }
+                  PickupWidget.refresh(applicationContext)
+                  super.onDestroy()
+              }
 
               companion object {
-                  private const val CH = "pickup_live"
+                  private const val CH = "pickup_bro"
+                  private const val NID = 9
+                  @Volatile var running = false
+                  @Volatile private var inst: BroService? = null
+                  private val WAKE = Regex("^\\W*(?:hey |ok |okay )?(?:bro|dude)\\b[,.!?\\s]*(.*)\$", RegexOption.IGNORE_CASE)
+                  private val YES = Regex("\\b(yes|yeah|yep|yup|sure|ok|okay|confirm|do it|go ahead)\\b|हाँ|हां")
+                  private val NO = Regex("\\b(no|nope|don't|cancel|stop)\\b")
 
-                  /** Starts the link when both "Send call log to website" and "Instant commands" are on, stops it otherwise. */
+                  /** Starts or stops the listener to match the "Wake word" switch. */
                   fun sync(c: Context) {
                       try {
                           val app = c.applicationContext
-                          val i = Intent(app, LiveService::class.java)
-                          if (Store.flag(app, "cloud_log", false) && Store.flag(app, "live_cmds", false)) ContextCompat.startForegroundService(app, i)
-                          else app.stopService(i)
+                          val i = Intent(app, BroService::class.java)
+                          if (Store.flag(app, "bro_on", false) && app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+                              ContextCompat.startForegroundService(app, i)
+                          else { app.stopService(i); running = false }
+                          PickupWidget.refresh(app)
                       } catch (e: Exception) { }
+                  }
+
+                  /** Called when a call arrives so the call assistant gets the microphone. */
+                  fun pause() { inst?.let { s -> s.h.post { s.stopRec(); s.stopPorcupine() } } }
+
+                  /** Restart after the wake-word key or files change. */
+                  fun restart(c: Context) {
+                      val app = c.applicationContext
+                      app.stopService(Intent(app, BroService::class.java))
+                      running = false
+                      Handler(Looper.getMainLooper()).postDelayed({ sync(app) }, 700)
                   }
               }
           }
@@ -3034,9 +2394,6 @@ jobs:
           rootProject.name = "Pickup"
           include(":app")
           PICKUP_EOF
-      - name: Add repository info for the updater
-        run: |
-          printf 'package com.pickup.app\nobject Cfg { const val REPO = "%s" }\n' "${{ github.repository }}" > $HOME/pickup/app/src/main/java/com/pickup/app/Cfg.kt
       - name: Build APK
         run: |
           cd $HOME/pickup
