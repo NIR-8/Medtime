@@ -362,20 +362,30 @@ jobs:
                   Notifier.channel(this)
                   val n = NotificationCompat.Builder(this, Notifier.CH).setSmallIcon(android.R.drawable.ic_btn_speak_now)
                       .setContentTitle("Pickup is listening").build()
-                  var fg = true
-                  try {
-                      startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-                  } catch (e: Exception) {
-                          fg = false
-                      if (!demo) Store.sp(this).edit().putString("voice_last", "foreground refused (${e.javaClass.simpleName}), announcing anyway").apply()
-                      Store.log(this, "Foreground mode refused (${e.javaClass.simpleName}); announcing anyway")
-                  }
-                  if (!demo && fg) Store.sp(this).edit().putString("voice_last", "ok").apply()
+                  Overlay.show(this)   // invisible 1-pixel window: lets Android start the microphone service while a call is ringing
+                  goForeground(n, 0)
                   startAt = android.os.SystemClock.elapsedRealtime()
                   if (!demo) watchCall()
                   tts = TextToSpeech(this, this)
                   h.postDelayed({ stopSelf() }, 60_000)
                   return START_NOT_STICKY
+              }
+
+              private var fgOk = false
+
+              /** Starts the microphone foreground service. Android may refuse for a moment until the overlay window is up, so it retries a few times. */
+              private fun goForeground(n: android.app.Notification, tryNo: Int) {
+                  if (destroyed || fgOk) return
+                  val demo = test || preview
+                  try {
+                      startForeground(7, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                      fgOk = true
+                      if (!demo) Store.sp(this).edit().putString("voice_last", "ok").apply()
+                  } catch (e: Exception) {
+                      if (tryNo < 4) { h.postDelayed({ goForeground(n, tryNo + 1) }, 300L * (tryNo + 1)); return }
+                      if (!demo) Store.sp(this).edit().putString("voice_last", "foreground refused (${e.javaClass.simpleName}), announcing anyway").apply()
+                      Store.log(this, "Foreground mode refused (${e.javaClass.simpleName}); announcing anyway. Check Setup step 4 (display over other apps)")
+                  }
               }
 
               override fun onInit(status: Int) {
@@ -663,7 +673,7 @@ jobs:
 
               override fun onDestroy() {
                   destroyed = true; finished = true
-                  sr?.destroy(); tts?.shutdown(); mp?.release(); h.removeCallbacksAndMessages(null)
+                  sr?.destroy(); tts?.shutdown(); mp?.release(); h.removeCallbacksAndMessages(null); Overlay.hide(this)
                   try {
                       val c = tcb
                       val tm = getSystemService(TelephonyManager::class.java)
@@ -820,6 +830,9 @@ jobs:
           import android.graphics.drawable.GradientDrawable
           import android.net.Uri
           import android.os.Bundle
+          import android.os.Handler
+          import android.os.Looper
+          import android.content.SharedPreferences
           import android.os.PowerManager
           import android.provider.ContactsContract
           import android.provider.Settings
@@ -843,6 +856,12 @@ jobs:
               private lateinit var busyRefresh: () -> Unit
               private var annRefresh: () -> Unit = {}
               private var handledRefresh: () -> Unit = {}
+              private var dashRefresh: () -> Unit = {}
+              private val ticker = Handler(Looper.getMainLooper())
+              private val tick = object : Runnable {
+                  override fun run() { try { dashRefresh() } catch (e: Throwable) { }; ticker.postDelayed(this, 30_000) }
+              }
+              private val prefL = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> try { dashRefresh() } catch (e: Throwable) { } }
               private val fields = mutableListOf<Pair<String, EditText>>()
               private var tts: TextToSpeech? = null
 
@@ -907,7 +926,7 @@ jobs:
                       val key = "open_" + title
                       val store = Store.sp(this)
                       fun show(open: Boolean) { body.visibility = if (open) View.VISIBLE else View.GONE; arrow.rotation = if (open) 90f else 0f }
-                      show(store.getBoolean(key, title == "Status"))
+                      show(store.getBoolean(key, title == "Right now"))
                       head.setOnClickListener {
                           val o = body.visibility != View.VISIBLE
                           show(o); store.edit().putBoolean(key, o).apply()
@@ -1098,6 +1117,89 @@ jobs:
                   }
                   header.addView(master, lp(t = 6))
                   col.addView(header, lp(t = 8))
+                  // ---------- right now (dashboard) ----------
+                  val dash = card("Right now")
+                  val dashHead = tv("", 20f, cPrimaryDark, true)
+                  val dashSub = tv("", 13f, cMuted)
+                  val dashRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  dash.addView(dashHead, lp(t = 8)); dash.addView(dashSub, lp(t = 2)); dash.addView(dashRows, lp(t = 6))
+                  val dGrey = Color.parseColor("#B0BEC5")
+                  val dAmber = Color.parseColor("#E65100")
+                  fun clock(ms: Long): String {
+                      val t = java.util.Calendar.getInstance().apply { timeInMillis = ms }
+                      val n = java.util.Calendar.getInstance()
+                      val hhmm = fmt(t.get(java.util.Calendar.HOUR_OF_DAY) * 60 + t.get(java.util.Calendar.MINUTE))
+                      fun same() = t.get(java.util.Calendar.YEAR) == n.get(java.util.Calendar.YEAR) && t.get(java.util.Calendar.DAY_OF_YEAR) == n.get(java.util.Calendar.DAY_OF_YEAR)
+                      if (same()) return hhmm
+                      n.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                      return if (same()) "tomorrow $hhmm" else java.text.SimpleDateFormat("EEE", Locale.getDefault()).format(java.util.Date(ms)) + " $hhmm"
+                  }
+                  fun timeLeft(ms: Long): String {
+                      val m = ((ms - System.currentTimeMillis() + 59_999) / 60_000).toInt().coerceAtLeast(1)
+                      return if (m >= 60) "${m / 60}h ${m % 60}m left" else "$m min left"
+                  }
+                  fun dRow(state: Int, label: String, value: String) {   // state: 1 = on, 0 = off, 2 = needs attention
+                      val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                      r.addView(View(this).apply {
+                          background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(when (state) { 1 -> cOk; 2 -> dAmber; else -> dGrey }) }
+                      }, LinearLayout.LayoutParams(dp(10), dp(10)).apply { setMargins(0, dp(6), dp(10), 0) })
+                      val tx = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                      tx.addView(tv(label, 12f, cMuted)); tx.addView(tv(value, 14f, cText, state == 1))
+                      r.addView(tx, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                      dashRows.addView(r, lp(t = 8))
+                  }
+                  dashRefresh = {
+                      val now = System.currentTimeMillis()
+                      val pOn = Store.flag(this, "enabled", true)
+                      val bu = Store.busyUntil(this)
+                      val busyOn = bu > now
+                      val curSch = Store.activeSchedule(this)
+                      val nxt = Store.nextSchedule(this)
+                      val netOff = Net.offline(this)
+                      val schEnd = if (curSch != null) Store.scheduleEnd(this, curSch) else 0L
+                      when {
+                          !pOn -> { dashHead.text = "Pickup is OFF"; dashHead.setTextColor(cBad); dashSub.text = "Every call rings normally" }
+                          busyOn -> { dashHead.text = "Busy mode is ON"; dashHead.setTextColor(cPrimaryDark); dashSub.text = "Handling all calls until ${clock(bu)}  (${timeLeft(bu)})" }
+                          curSch != null -> { dashHead.text = Store.scheduleName(this, curSch) + " is ON"; dashHead.setTextColor(cPrimaryDark); dashSub.text = "Auto-handling calls until ${clock(schEnd)}  (${timeLeft(schEnd)})" }
+                          else -> { dashHead.text = "Listening for calls"; dashHead.setTextColor(cPrimaryDark); dashSub.text = "Asking you by voice on every call" }
+                      }
+                      dashRows.removeAllViews()
+                      val missed = if (busyOn) Store.busyCallers(this).size else 0
+                      dRow(if (busyOn) 1 else 0, "Busy mode",
+                          if (busyOn) "ON until ${clock(bu)}  (${timeLeft(bu)})" + (if (missed > 0) "\n$missed caller${if (missed == 1) "" else "s"} so far" else "") else "Off")
+                      if (curSch != null) dRow(1, "Schedule", "${Store.scheduleName(this, curSch)} until ${clock(schEnd)}  (${timeLeft(schEnd)})")
+                      else if (nxt != null) dRow(0, "Schedule", "None active now. Next: ${Store.scheduleName(this, nxt.first)}, ${clock(nxt.second)}")
+                      else dRow(0, "Schedule", "None switched on")
+                      dRow(if (netOff) 2 else 1, "Internet", if (netOff) "Offline mode ON: website, AI and cloud voices paused" else "Online")
+                      val vipRing = Store.flag(this, "vipring", true)
+                      dRow(if (vipRing) 1 else 0, "VIPs", "${Store.vips(this).size} saved, " + (if (vipRing) "ring through" else "not ringing through") +
+                          (if (Store.flag(this, "viptext", true)) ", get my work text" else ""))
+                      val rl = mutableListOf<String>()
+                      if (Store.flag(this, "repeat", true)) rl.add("repeat callers ring through")
+                      if (Store.flag(this, "blockunknown", false)) rl.add("unknown numbers auto-declined")
+                      if (Store.flag(this, "notextunknown", false)) rl.add("no texts to unknown numbers")
+                      dRow(if (rl.isEmpty()) 0 else 1, "Call rules", if (rl.isEmpty()) "No extra rules" else rl.joinToString(", "))
+                      val an = Store.flag(this, "announce", false)
+                      val anOk = NotifAnnouncer.hasAccess(this)
+                      dRow(if (an && anOk) 1 else if (an) 2 else 0, "Notification announcer",
+                          if (!an) "Off" else if (!anOk) "ON, but notification access is not allowed" else "ON for ${Store.announceApps(this).size} app(s)")
+                      val cloud = Store.flag(this, "cloud_log", false)
+                      val live = Store.flag(this, "live_cmds", false)
+                      dRow(if (cloud && !netOff) 1 else if (cloud) 2 else 0, "Call log on website",
+                          if (!cloud) "Off" else "ON" + (if (live) ", instant commands ON" else ", commands checked every ~5 min") + (if (netOff) " (paused: offline)" else ""))
+                      val hasKey = (Store.sp(this).getString("key", "") ?: "").isNotBlank()
+                      dRow(if (hasKey && !netOff) 1 else 0, "Voice understanding",
+                          if (hasKey && !netOff) "AI (Claude) understands any phrasing" else if (hasKey) "Keywords only (offline)" else "Keywords only (no API key)")
+                      val midnight = java.util.Calendar.getInstance().apply {
+                          set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+                      }.timeInMillis
+                      val hl = Store.handled(this)
+                      val todayN = hl.count { it.first >= midnight }
+                      val lastH = hl.firstOrNull()
+                      dRow(if (todayN > 0) 1 else 0, "Handled today",
+                          if (todayN == 0 || lastH == null) "No calls handled yet"
+                          else "$todayN call${if (todayN == 1) "" else "s"}\nLast: ${Notifier.name(this, lastH.second)} - ${lastH.third} (${clock(lastH.first)})")
+                  }
 
                   // ---------- setup ----------
                   val setup = card("Setup", "Do these once. After reinstalling, redo steps 1 and 2.")
@@ -1357,11 +1459,22 @@ jobs:
                   try {
                       if (shownOffline != Net.offline(this)) { recreate(); return }   // switched from the widget or quick settings
                       logView.text = Store.logText(this).ifBlank { "Nothing yet." }
-                      refreshStatus(); busyRefresh(); annRefresh(); handledRefresh(); Heartbeat.schedule(this); LiveService.sync(this); PickupWidget.refresh(this); Updater.autoCheck(this)
+                      refreshStatus(); busyRefresh(); annRefresh(); handledRefresh(); dashRefresh(); startDash(); Heartbeat.schedule(this); LiveService.sync(this); PickupWidget.refresh(this); Updater.autoCheck(this)
                   } catch (e: Throwable) { }
               }
 
+              private fun startDash() {
+                  Store.sp(this).registerOnSharedPreferenceChangeListener(prefL)
+                  ticker.removeCallbacks(tick); ticker.postDelayed(tick, 30_000)
+              }
+
+              private fun stopDash() {
+                  Store.sp(this).unregisterOnSharedPreferenceChangeListener(prefL)
+                  ticker.removeCallbacks(tick)
+              }
+
               override fun onPause() {
+                  stopDash(); PickupWidget.refresh(this)
                   val ed = Store.sp(this).edit()
                   for ((k, e) in fields) ed.putString(k, e.text.toString().trim())
                   ed.apply()
@@ -1646,6 +1759,42 @@ jobs:
               val defStart = intArrayOf(0, 23 * 60, 6 * 60, 14 * 60, 22 * 60, 10 * 60)
               val defEnd = intArrayOf(0, 7 * 60, 14 * 60, 22 * 60, 6 * 60, 18 * 60)
               fun busyUntil(c: Context): Long = sp(c).getLong("busy_until", 0L)
+
+              fun scheduleName(c: Context, i: Int): String =
+                  sp(c).getString("s${i}_name", "")?.takeIf { it.isNotBlank() } ?: when (i) { 1 -> "Sleeping"; 2 -> "Shift A"; 3 -> "Shift B"; 4 -> "Shift C"; else -> "Custom" }
+
+              /** When the currently active window of schedule i ends (millis). Only meaningful while it is active. */
+              fun scheduleEnd(c: Context, i: Int): Long {
+                  val now = Calendar.getInstance().let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
+                  val s = sp(c).getInt("s${i}_start", defStart[i]); val e = sp(c).getInt("s${i}_end", defEnd[i])
+                  val end = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, e / 60); set(Calendar.MINUTE, e % 60); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+                  if (s > e && now >= s) end.add(Calendar.DAY_OF_YEAR, 1)
+                  return end.timeInMillis
+              }
+
+              /** The next schedule window that has not started yet (within a week): schedule number and start time, or null. */
+              fun nextSchedule(c: Context): Pair<Int, Long>? {
+                  var best: Pair<Int, Long>? = null
+                  val now = System.currentTimeMillis()
+                  for (i in 1..5) {
+                      if (!flag(c, "s${i}_on", false)) continue
+                      val days = sp(c).getInt("s${i}_days", 127)
+                      val s = sp(c).getInt("s${i}_start", defStart[i]); val e = sp(c).getInt("s${i}_end", defEnd[i])
+                      if (s == e) continue
+                      for (d in 0..7) {
+                          val cal = Calendar.getInstance().apply {
+                              add(Calendar.DAY_OF_YEAR, d); set(Calendar.HOUR_OF_DAY, s / 60); set(Calendar.MINUTE, s % 60); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+                          }
+                          val dow = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7
+                          if (((days shr dow) and 1) == 1 && cal.timeInMillis > now) {
+                              val b = best
+                              if (b == null || cal.timeInMillis < b.second) best = i to cal.timeInMillis
+                              break
+                          }
+                      }
+                  }
+                  return best
+              }
 
               /** Number (1..5) of the weekly schedule active right now (day + time window, overnight windows supported), or null. */
               fun activeSchedule(c: Context): Int? {
@@ -2111,6 +2260,13 @@ jobs:
                   private fun busyBtn(c: Context, mins: Int, code: Int) =
                       PendingIntent.getBroadcast(c, code, Intent(c, PickupWidget::class.java).setAction(ACTION_QUICK).putExtra("m", mins), FLAGS)
 
+                      /** "8:00 PM", or "tomorrow 8:00 PM" when it is not today. */
+                      private fun at(c: Context, ms: Long): String {
+                          val t = android.text.format.DateFormat.getTimeFormat(c).format(Date(ms))
+                          val a = java.util.Calendar.getInstance().apply { timeInMillis = ms }; val n = java.util.Calendar.getInstance()
+                          return if (a.get(java.util.Calendar.DAY_OF_YEAR) == n.get(java.util.Calendar.DAY_OF_YEAR) && a.get(java.util.Calendar.YEAR) == n.get(java.util.Calendar.YEAR)) t else "tomorrow $t"
+                      }
+
                   fun build(c: Context): RemoteViews {
                       val v = RemoteViews(c.packageName, R.layout.widget_pickup)
                       val until = Store.busyUntil(c)
@@ -2120,6 +2276,14 @@ jobs:
                       val on = Store.flag(c, "enabled", true)
                       val off = Net.offline(c)
                       val vip = Store.flag(c, "viptext", true)
+                      val curSch = Store.activeSchedule(c)
+                      v.setTextViewText(R.id.status, when {
+                          !on -> "Pickup OFF · calls ring normally"
+                          active -> "Busy mode until " + at(c, until)
+                          curSch != null -> Store.scheduleName(c, curSch) + " until " + at(c, Store.scheduleEnd(c, curSch))
+                          else -> "Listening for calls"
+                      })
+                      v.setTextColor(R.id.status, if (on) good else bad)
                       v.setTextViewText(R.id.power, if (on) "Pickup on" else "Pickup off")
                       v.setTextColor(R.id.power, if (on) good else bad)
                       v.setOnClickPendingIntent(R.id.power, broadcast(c, ACTION_POWER, 96))
@@ -2157,6 +2321,11 @@ jobs:
                           val p = broadcast(c, ACTION_REFRESH, 91)
                           val until = Store.busyUntil(c)
                           if (until > System.currentTimeMillis()) am.set(AlarmManager.RTC_WAKEUP, until + 500, p) else am.cancel(p)
+                                // also when a weekly schedule starts or ends, so the status line stays right
+                                val p2 = broadcast(c, ACTION_REFRESH, 100)
+                                val cur = Store.activeSchedule(c)
+                                val edge = if (cur != null) Store.scheduleEnd(c, cur) else Store.nextSchedule(c)?.second
+                                if (edge != null) am.set(AlarmManager.RTC_WAKEUP, edge + 500, p2) else am.cancel(p2)
                       } catch (e: Exception) { }
                   }
               }
@@ -2267,7 +2436,7 @@ jobs:
                       }
                   }
                   h.postDelayed({ listen() }, 250)
-                  h.postDelayed({ if (!closed) { label.text = "I didn't hear anything"; h.postDelayed({ close() }, 1500) } }, 30_000)
+                  h.postDelayed({ if (!closed) { label.text = "I didn't hear anything"; h.postDelayed({ close() }, 1500) } }, 60_000)
               }
 
               private fun configureTts() {
@@ -2331,7 +2500,7 @@ jobs:
                       .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline || Net.offline(this))
             .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
                       .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
-                  if (lang.isNotEmpty()) {
+                  if (useLang && lang.isNotEmpty()) {
                       ri.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
                       if (!lang.startsWith("en")) ri.putExtra("android.speech.extra.ADDITIONAL_LANGUAGES", arrayOf("en-IN"))
                   }
@@ -2340,15 +2509,26 @@ jobs:
 
               private var offline = false
               private var netFail = 0
+              private var useLang = true
+
+              private fun giveUp() { reply { Strings.voiceMiss(eff) } }
 
               private fun miss(code: Int = 7) {
                   if (closed) return
-                  if (code == 1 || code == 2 || code == 4 || code == 10 || code == 11) {
-                      offline = true
-                      if (netFail++ < 3) { label.text = "Connection hiccup, retrying..."; h.postDelayed({ startRecognizer() }, 500L * netFail); return }
+                  when (code) {
+                      // 12 / 13: no offline language pack. Switch to the online recognizer, then drop the language, before giving up.
+                      12, 13 -> {
+                          if (offline) offline = false else if (useLang) useLang = false else { giveUp(); return }
+                          label.text = "Switching voice recognizer..."; h.postDelayed({ startRecognizer() }, 300); return
+                      }
+                      // network / server trouble: alternate between the online and the offline recognizer
+                      1, 2, 4, 10, 11 -> if (netFail++ < 4) {
+                          offline = !offline
+                          label.text = "Connection hiccup, retrying..."; h.postDelayed({ startRecognizer() }, 500L * netFail); return
+                      }
                   }
-                  if (tries++ < 2) { label.text = "Didn't catch that. Try again..."; h.postDelayed({ listen() }, 500) }
-                  else reply { Strings.voiceMiss(eff) }
+                  if (tries++ < 4) { label.text = "Didn't catch that. Try again..."; h.postDelayed({ listen() }, 500) }
+                  else giveUp()
               }
 
               private fun handle(list: List<String>) {
@@ -2407,28 +2587,31 @@ jobs:
               android:padding="8dp" android:background="@drawable/widget_bg">
               <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                   android:orientation="vertical">
+                      <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
+                          android:layout_marginStart="6dp" android:layout_marginBottom="2dp" android:singleLine="true"
+                          android:text="Listening for calls" android:textColor="#00796B" android:textSize="13sp" android:textStyle="bold"/>
                   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-                      <TextView android:id="@+id/power" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                      <TextView android:id="@+id/power" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
                           android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="Pickup on"
                           android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/offline" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                      <TextView android:id="@+id/offline" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
                           android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="Online"
                           android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/vip" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                      <TextView android:id="@+id/vip" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
                           android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="VIP text on"
                           android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
                   </LinearLayout>
                   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-                      <TextView android:id="@+id/quick" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                      <TextView android:id="@+id/quick" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
                           android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="30 min"
                           android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/quick60" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                      <TextView android:id="@+id/quick60" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
                           android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="1 hr"
                           android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/quick120" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                      <TextView android:id="@+id/quick120" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
                           android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="2 hr"
                           android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/stop" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                      <TextView android:id="@+id/stop" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
                           android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="Stop"
                           android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg" android:visibility="gone"/>
                   </LinearLayout>
@@ -2471,7 +2654,7 @@ jobs:
           cat > app/src/main/res/xml/pickup_widget_info.xml <<'PICKUP_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:minWidth="290dp" android:minHeight="110dp" android:minResizeWidth="220dp"
+              android:minWidth="290dp" android:minHeight="120dp" android:minResizeWidth="220dp"
               android:targetCellWidth="5" android:targetCellHeight="2"
               android:updatePeriodMillis="0" android:resizeMode="horizontal"
               android:initialLayout="@layout/widget_pickup" android:widgetCategory="home_screen"/>
@@ -2968,6 +3151,43 @@ jobs:
                   fun refresh(c: Context) {
                       try { TileService.requestListeningState(c, ComponentName(c, OfflineTile::class.java)) } catch (e: Exception) { }
                   }
+              }
+          }
+          PICKUP_EOF
+          cat > app/src/main/java/com/pickup/app/Overlay.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.content.Context
+          import android.graphics.PixelFormat
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.view.View
+          import android.view.WindowManager
+
+          /** A 1-pixel invisible window nobody can touch. While it is on screen Android treats Pickup as visible, which is what allows the microphone to work during an incoming call. */
+          object Overlay {
+              private var view: View? = null
+
+              fun show(c: Context) {
+                  try {
+                      val app = c.applicationContext
+                      if (view != null || !Settings.canDrawOverlays(app)) return
+                      val v = View(app)
+                      val lp = WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                          WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                          PixelFormat.TRANSLUCENT)
+                      lp.gravity = Gravity.TOP or Gravity.START
+                      app.getSystemService(WindowManager::class.java).addView(v, lp)
+                      view = v
+                  } catch (e: Throwable) { view = null }
+              }
+
+              fun hide(c: Context) {
+                  try {
+                      val v = view ?: return
+                      view = null
+                      c.applicationContext.getSystemService(WindowManager::class.java).removeView(v)
+                  } catch (e: Throwable) { }
               }
           }
           PICKUP_EOF
