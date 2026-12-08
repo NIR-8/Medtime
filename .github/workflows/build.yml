@@ -738,6 +738,13 @@ jobs:
 
                   if (Store.flag(this, "vipring", true) && Store.isVip(this, number)) {
                       Store.log(this, "  -> VIP, rang normally")
+                      if (Store.flag(this, "viptext", true)) {
+                          val vSch = Store.activeSchedule(this)
+                          if (vSch != null && vSch != 1 && Store.shouldTextVip(this, k)) {
+                              Actions.sms(this, number, Store.text(this, "s${vSch}_msg", Strings.working(this)), true)
+                              Store.log(this, "  -> VIP also texted: I'm at work")
+                          }
+                      }
                       respond(details, allow); return
                   }
                   if (Store.flag(this, "repeat", true) && seen) {
@@ -1147,6 +1154,7 @@ jobs:
                   }, lp(t = 6))
                   space(rules, 6)
                   rules.addView(sw("VIP calls ring normally", "vipring", true, "Skips the voice assistant"))
+                  rules.addView(sw("Text VIPs when I'm at work", "viptext", true, "VIPs still ring through, and also get your shift message (once per 3 hours). Not sent in busy mode"))
                   rules.addView(sw("Repeat callers ring through", "repeat", true, "Same person calls twice within 3 minutes"))
                   rules.addView(sw("Auto-decline unknown callers", "blockunknown", false, "Numbers not in your contacts"))
                   rules.addView(sw("Never text unknown numbers", "notextunknown", false, "Only reply to saved contacts"))
@@ -1688,6 +1696,17 @@ jobs:
               fun busyCallers(c: Context): List<String> = (sp(c).getString("busy_callers", "") ?: "").split("\n").filter { it.isNotBlank() }
               fun takeBusyCallers(c: Context): List<String> { val l = busyCallers(c); sp(c).edit().remove("busy_callers").apply(); return l }
 
+              /** VIPs get the "I'm at work" text once per 3 hours (they still ring through). */
+              fun shouldTextVip(c: Context, k: String): Boolean {
+                  if (k.isEmpty()) return false
+                  val now = System.currentTimeMillis()
+                  val e = (sp(c).getString("vip_texted", "") ?: "").split(",").filter { it.contains(":") }
+                      .map { it.substringBefore(":") to (it.substringAfter(":").toLongOrNull() ?: 0L) }.filter { now - it.second < 3 * 3_600_000L }
+                  if (e.any { it.first == k }) return false
+                  sp(c).edit().putString("vip_texted", (e + (k to now)).takeLast(30).joinToString(",") { "${it.first}:${it.second}" }).apply()
+                  return true
+              }
+
               /** One polite text per caller per 10 minutes while busy (no spamming someone who keeps calling). */
               fun shouldTextBusy(c: Context, k: String): Boolean {
                   if (k.isEmpty()) return true
@@ -2069,7 +2088,9 @@ jobs:
                   super.onReceive(c, i)
                   when (i.action) {
                       ACTION_STOP -> { Store.stopBusy(c); refresh(c) }
-                      ACTION_QUICK -> { Store.startBusy(c, 30); refresh(c) }
+                      ACTION_QUICK -> { Store.startBusy(c, i.getIntExtra("m", 30)); refresh(c) }
+                      ACTION_POWER -> { Store.sp(c).edit().putBoolean("enabled", !Store.flag(c, "enabled", true)).apply(); refresh(c) }
+                      ACTION_VIP -> { Store.sp(c).edit().putBoolean("viptext", !Store.flag(c, "viptext", true)).apply(); refresh(c) }
                       ACTION_OFFLINE -> Net.set(c, !Net.offline(c))
                       ACTION_REFRESH -> { if (Store.busyUntil(c) <= System.currentTimeMillis()) Notifier.summary(c); refresh(c) }
                   }
@@ -2080,28 +2101,44 @@ jobs:
                   const val ACTION_QUICK = "com.pickup.app.WIDGET_QUICK"
                   const val ACTION_REFRESH = "com.pickup.app.WIDGET_REFRESH"
                   const val ACTION_OFFLINE = "com.pickup.app.WIDGET_OFFLINE"
+                  const val ACTION_POWER = "com.pickup.app.WIDGET_POWER"
+                  const val ACTION_VIP = "com.pickup.app.WIDGET_VIP"
                   private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
                   private fun broadcast(c: Context, action: String, code: Int) =
                       PendingIntent.getBroadcast(c, code, Intent(c, PickupWidget::class.java).setAction(action), FLAGS)
 
+                  private fun busyBtn(c: Context, mins: Int, code: Int) =
+                      PendingIntent.getBroadcast(c, code, Intent(c, PickupWidget::class.java).setAction(ACTION_QUICK).putExtra("m", mins), FLAGS)
+
                   fun build(c: Context): RemoteViews {
                       val v = RemoteViews(c.packageName, R.layout.widget_pickup)
                       val until = Store.busyUntil(c)
                       val active = until > System.currentTimeMillis()
-                      v.setTextViewText(R.id.status, if (active)
-                          "Handling calls until " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(until))
-                          else if (Net.offline(c)) "Offline mode: no internet use" else "Tap the mic and tell me")
+                      val good = android.graphics.Color.parseColor("#00796B")
+                      val bad = android.graphics.Color.parseColor("#B71C1C")
+                      val on = Store.flag(c, "enabled", true)
                       val off = Net.offline(c)
+                      val vip = Store.flag(c, "viptext", true)
+                      v.setTextViewText(R.id.power, if (on) "Pickup on" else "Pickup off")
+                      v.setTextColor(R.id.power, if (on) good else bad)
+                      v.setOnClickPendingIntent(R.id.power, broadcast(c, ACTION_POWER, 96))
                       v.setTextViewText(R.id.offline, if (off) "Offline" else "Online")
-                      v.setTextColor(R.id.offline, android.graphics.Color.parseColor(if (off) "#B71C1C" else "#00796B"))
+                      v.setTextColor(R.id.offline, if (off) bad else good)
                       v.setOnClickPendingIntent(R.id.offline, broadcast(c, ACTION_OFFLINE, 94))
+                      v.setTextViewText(R.id.vip, if (vip) "VIP text on" else "VIP text off")
+                      v.setTextColor(R.id.vip, if (vip) good else bad)
+                      v.setOnClickPendingIntent(R.id.vip, broadcast(c, ACTION_VIP, 97))
+                      val qv = if (active) View.GONE else View.VISIBLE
+                      v.setViewVisibility(R.id.quick, qv); v.setViewVisibility(R.id.quick60, qv); v.setViewVisibility(R.id.quick120, qv)
+                      v.setOnClickPendingIntent(R.id.quick, busyBtn(c, 30, 93))
+                      v.setOnClickPendingIntent(R.id.quick60, busyBtn(c, 60, 98))
+                      v.setOnClickPendingIntent(R.id.quick120, busyBtn(c, 120, 99))
                       v.setViewVisibility(R.id.stop, if (active) View.VISIBLE else View.GONE)
-                      v.setViewVisibility(R.id.quick, if (active) View.GONE else View.VISIBLE)
-                      v.setOnClickPendingIntent(R.id.quick, broadcast(c, ACTION_QUICK, 93))
+                      v.setTextViewText(R.id.stop, if (active) "Stop · until " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(until)) else "Stop")
+                      v.setOnClickPendingIntent(R.id.stop, broadcast(c, ACTION_STOP, 92))
                       v.setOnClickPendingIntent(R.id.mic, PendingIntent.getActivity(c, 90,
                           Intent(c, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), FLAGS))
-                      v.setOnClickPendingIntent(R.id.stop, broadcast(c, ACTION_STOP, 92))
                       return v
                   }
 
@@ -2367,25 +2404,36 @@ jobs:
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="horizontal" android:gravity="center_vertical"
-              android:padding="10dp" android:background="@drawable/widget_bg">
+              android:padding="8dp" android:background="@drawable/widget_bg">
               <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                  android:orientation="vertical" android:paddingStart="6dp">
-                  <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                      android:text="Pickup" android:textColor="#004D40" android:textSize="15sp" android:textStyle="bold"/>
-                  <TextView android:id="@+id/status" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                      android:text="Tap the mic and tell me" android:textColor="#5F6F6E" android:textSize="12sp" android:maxLines="2"/>
+                  android:orientation="vertical">
+                  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                      <TextView android:id="@+id/power" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="Pickup on"
+                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
+                      <TextView android:id="@+id/offline" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="Online"
+                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
+                      <TextView android:id="@+id/vip" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="VIP text on"
+                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                      <TextView android:id="@+id/quick" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="30 min"
+                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
+                      <TextView android:id="@+id/quick60" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="1 hr"
+                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
+                      <TextView android:id="@+id/quick120" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="2 hr"
+                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
+                      <TextView android:id="@+id/stop" android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
+                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="Stop"
+                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg" android:visibility="gone"/>
+                  </LinearLayout>
               </LinearLayout>
-              <TextView android:id="@+id/offline" android:layout_width="wrap_content" android:layout_height="36dp"
-                  android:gravity="center" android:paddingStart="10dp" android:paddingEnd="10dp" android:layout_marginEnd="6dp"
-                  android:text="Online" android:textColor="#00796B" android:textSize="12sp" android:background="@drawable/pill_bg"/>
-              <TextView android:id="@+id/quick" android:layout_width="wrap_content" android:layout_height="36dp"
-                  android:gravity="center" android:paddingStart="12dp" android:paddingEnd="12dp" android:layout_marginEnd="8dp"
-                  android:text="30 min" android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-              <TextView android:id="@+id/stop" android:layout_width="wrap_content" android:layout_height="36dp"
-                  android:gravity="center" android:paddingStart="14dp" android:paddingEnd="14dp" android:layout_marginEnd="8dp"
-                  android:text="Stop" android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"
-                  android:visibility="gone"/>
-              <ImageButton android:id="@+id/mic" android:layout_width="52dp" android:layout_height="52dp"
+              <ImageButton android:id="@+id/mic" android:layout_width="56dp" android:layout_height="56dp" android:layout_marginStart="6dp"
                   android:src="@android:drawable/ic_btn_speak_now" android:tint="#FFFFFF" android:scaleType="centerInside"
                   android:padding="12dp" android:background="@drawable/mic_bg" android:contentDescription="Speak a command"/>
           </LinearLayout>
@@ -2423,8 +2471,8 @@ jobs:
           cat > app/src/main/res/xml/pickup_widget_info.xml <<'PICKUP_EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-              android:minWidth="290dp" android:minHeight="56dp" android:minResizeWidth="180dp"
-              android:targetCellWidth="5" android:targetCellHeight="1"
+              android:minWidth="290dp" android:minHeight="110dp" android:minResizeWidth="220dp"
+              android:targetCellWidth="5" android:targetCellHeight="2"
               android:updatePeriodMillis="0" android:resizeMode="horizontal"
               android:initialLayout="@layout/widget_pickup" android:widgetCategory="home_screen"/>
           PICKUP_EOF
