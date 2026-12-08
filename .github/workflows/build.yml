@@ -853,6 +853,7 @@ jobs:
               private lateinit var logView: TextView
               private lateinit var statusBox: LinearLayout
               private lateinit var readyPill: TextView
+              private lateinit var setupCard: View
               private lateinit var busyRefresh: () -> Unit
               private var annRefresh: () -> Unit = {}
               private var handledRefresh: () -> Unit = {}
@@ -902,6 +903,7 @@ jobs:
 
               private fun build() {
                   val sp = Store.sp(this)
+                  sp.edit().putString("tts_provider", "builtin").remove("key").apply()
                   window.statusBarColor = cBg
                   window.navigationBarColor = cBg
 
@@ -926,7 +928,7 @@ jobs:
                       val key = "open_" + title
                       val store = Store.sp(this)
                       fun show(open: Boolean) { body.visibility = if (open) View.VISIBLE else View.GONE; arrow.rotation = if (open) 90f else 0f }
-                      show(store.getBoolean(key, title == "Right now"))
+                      show(store.getBoolean(key, title == "Right now" || title == "Setup"))
                       head.setOnClickListener {
                           val o = body.visibility != View.VISIBLE
                           show(o); store.edit().putBoolean(key, o).apply()
@@ -1033,7 +1035,6 @@ jobs:
                       box.addView(head)
                       box.addView(summary, lp(t = 2))
 
-                      details.addView(field("Name (optional, e.g. Night shift)", "s${i}_name", false), lp(t = 10))
                       val dayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                       for (d in 0..6) {
                           val chip = TextView(this).apply {
@@ -1116,6 +1117,12 @@ jobs:
                       (it.getChildAt(0) as TextView).setTextColor(Color.WHITE); (it.getChildAt(1) as TextView).setTextColor(Color.parseColor("#B2DFDB"))
                   }
                   header.addView(master, lp(t = 6))
+                  shownOffline = Net.offline(this)
+                  val offRow = sw("Offline mode", "offline", false, "Pauses website, updates and all internet use") { shownOffline = it; Net.changed(this) }
+                  ((offRow as LinearLayout).getChildAt(0) as LinearLayout).let {
+                      (it.getChildAt(0) as TextView).setTextColor(Color.WHITE); (it.getChildAt(1) as TextView).setTextColor(Color.parseColor("#B2DFDB"))
+                  }
+                  header.addView(offRow, lp(t = 0))
                   col.addView(header, lp(t = 8))
                   // ---------- right now (dashboard) ----------
                   val dash = card("Right now")
@@ -1171,25 +1178,6 @@ jobs:
                       else if (nxt != null) dRow(0, "Schedule", "None active now. Next: ${Store.scheduleName(this, nxt.first)}, ${clock(nxt.second)}")
                       else dRow(0, "Schedule", "None switched on")
                       dRow(if (netOff) 2 else 1, "Internet", if (netOff) "Offline mode ON: website, AI and cloud voices paused" else "Online")
-                      val vipRing = Store.flag(this, "vipring", true)
-                      dRow(if (vipRing) 1 else 0, "VIPs", "${Store.vips(this).size} saved, " + (if (vipRing) "ring through" else "not ringing through") +
-                          (if (Store.flag(this, "viptext", true)) ", get my work text" else ""))
-                      val rl = mutableListOf<String>()
-                      if (Store.flag(this, "repeat", true)) rl.add("repeat callers ring through")
-                      if (Store.flag(this, "blockunknown", false)) rl.add("unknown numbers auto-declined")
-                      if (Store.flag(this, "notextunknown", false)) rl.add("no texts to unknown numbers")
-                      dRow(if (rl.isEmpty()) 0 else 1, "Call rules", if (rl.isEmpty()) "No extra rules" else rl.joinToString(", "))
-                      val an = Store.flag(this, "announce", false)
-                      val anOk = NotifAnnouncer.hasAccess(this)
-                      dRow(if (an && anOk) 1 else if (an) 2 else 0, "Notification announcer",
-                          if (!an) "Off" else if (!anOk) "ON, but notification access is not allowed" else "ON for ${Store.announceApps(this).size} app(s)")
-                      val cloud = Store.flag(this, "cloud_log", false)
-                      val live = Store.flag(this, "live_cmds", false)
-                      dRow(if (cloud && !netOff) 1 else if (cloud) 2 else 0, "Call log on website",
-                          if (!cloud) "Off" else "ON" + (if (live) ", instant commands ON" else ", commands checked every ~5 min") + (if (netOff) " (paused: offline)" else ""))
-                      val hasKey = (Store.sp(this).getString("key", "") ?: "").isNotBlank()
-                      dRow(if (hasKey && !netOff) 1 else 0, "Voice understanding",
-                          if (hasKey && !netOff) "AI (Claude) understands any phrasing" else if (hasKey) "Keywords only (offline)" else "Keywords only (no API key)")
                       val midnight = java.util.Calendar.getInstance().apply {
                           set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
                       }.timeInMillis
@@ -1201,8 +1189,11 @@ jobs:
                           else "$todayN call${if (todayN == 1) "" else "s"}\nLast: ${Notifier.name(this, lastH.second)} - ${lastH.third} (${clock(lastH.first)})")
                   }
 
-                  // ---------- setup ----------
-                  val setup = card("Setup", "Do these once. After reinstalling, redo steps 1 and 2.")
+                  // ---------- setup (hidden once everything is ready) ----------
+                  val setup = card("Setup")
+                  setupCard = setup.parent as View
+                  statusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                  setup.addView(statusBox, lp(t = 6))
                   space(setup, 6)
                   val steps = listOf<Pair<String, () -> Unit>>(
                       "1. Grant permissions" to {
@@ -1225,26 +1216,6 @@ jobs:
                       })
                   steps.forEach { (t, a) -> setup.addView(btn(t, false, a), lp(t = 6)) }
                   setup.addView(tv("If Send SMS stays red: open App settings, tap the three dots, choose Allow restricted settings, then grant again.", 12f, cMuted), lp(t = 10))
-
-                  // ---------- offline mode ----------
-                  val net = card("Offline mode", "No internet use at all: website link, AI, cloud voices and update checks pause. Calls are still handled and logged; the log is sent when you turn this off. Also on the widget and in quick settings.")
-                  shownOffline = Net.offline(this)
-                  net.addView(sw("Offline", "offline", false) { shownOffline = it; Net.changed(this) }, lp(t = 4))
-
-                  // ---------- status ----------
-                  val st = card("Status")
-                  statusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  st.addView(statusBox, lp(t = 6))
-                  two(btn("Test voice", true) { voiceRun("test") },
-                      btn("Refresh") { onResume() }, st)
-                  val testNum = field("Test SMS number (your other phone)", "test_number", false).apply { inputType = InputType.TYPE_CLASS_PHONE }
-                  st.addView(testNum, lp(t = 12))
-                  two(btn("Send test SMS") {
-                      saveAll()
-                      val tn = testNum.text.toString().trim()
-                      if (tn.isEmpty()) Toast.makeText(this, "Enter a number first", Toast.LENGTH_SHORT).show()
-                      else { Actions.sms(this, tn, "Pickup test message"); Toast.makeText(this, "Sending... tap Refresh in a few seconds", Toast.LENGTH_LONG).show() }
-                  }, btn("Test notification") { Notifier.ask(this, "9999999999") }, st)
 
                   // ---------- call rules ----------
                   val rules = card("Call rules")
@@ -1293,7 +1264,6 @@ jobs:
                       busyRow.addView(bt, lp(0, wt = 1f, l = 3, r = 3))
                   }
                   busy.addView(busyRow, lp(t = 8))
-                  busy.addView(field("Busy message (empty = default)", "busy_msg"), lp(t = 10))
 
                   // ---------- handled calls ----------
                   val hc = card("Handled calls", "Calls Pickup dealt with, with a Call button to ring them back")
@@ -1321,12 +1291,6 @@ jobs:
                           handledBox.addView(View(this).apply { setBackgroundColor(cLine) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
                       }
                   }
-                  // ---------- voice command widget ----------
-                  val vw = card("Voice command widget", "Add the Pickup widget to your home screen (long-press > Widgets > Pickup), tap its mic and say \"I'm going for a bath, handle calls for half an hour\"")
-                  space(vw, 8)
-                  vw.addView(btn("Try the mic now", true) { startActivity(Intent(this, VoiceActivity::class.java)) })
-                  vw.addView(tv("Callers get a polite text to call back after the time left (once per caller). VIPs and repeat callers still ring through. Say \"I'm back\" to stop early; you get a list of who called.", 12f, cMuted), lp(t = 8))
-
                   // ---------- announce notifications ----------
                   val ann = card("Announce notifications", "Says only \"Notification from WhatsApp\" - never the message")
                   ann.addView(sw("Announce notifications", "announce", false, "Skipped during calls, silent mode, Do Not Disturb and the Sleeping schedule") { on ->
@@ -1345,7 +1309,6 @@ jobs:
                   val cl = card("Call log on my website", "Every call event is encrypted on this phone and sent to your private calls page, so you can follow calls while the phone is away")
                   cl.addView(sw("Send call log to website", "cloud_log", false, "Needs the website password below"))
                   cl.addView(sw("Instant commands", "live_cmds", false, "Keeps a small notification on, so website buttons act in seconds instead of minutes") { LiveService.sync(this) })
-                  cl.addView(btn("Allow background running") { try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(Uri.parse("package:$packageName"))) } catch (e: Exception) { } }, lp(t = 8))
                   val clPass = EditText(this).apply {
                       hint = "Website password (the same one you type on the website)"; textSize = 14f
                       setTextColor(cText); setHintTextColor(Color.parseColor("#8A9695"))
@@ -1379,63 +1342,15 @@ jobs:
                   vc.addView(spinner(langs.map { it.second }, langs.indexOfFirst { it.first == sp.getString("lang", "") }.coerceAtLeast(0)) {
                       sp.edit().putString("lang", langs[it].first).apply(); refreshVoices()
                   }, lp(t = 4))
-                  val provs = listOf("builtin" to "Built-in voice (free, offline)", "sarvam" to "Sarvam AI (natural, Indian languages, online)",
-                      "eleven" to "ElevenLabs (natural, online: English, Hindi, Tamil)")
-                  val sarvamBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  val elevenBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  sarvamBox.addView(secret("Sarvam API key", "sarvam_key"), lp(t = 8))
-                  sarvamBox.addView(field("Sarvam speaker (default: shubh)", "sarvam_speaker", false), lp(t = 8))
-                  elevenBox.addView(secret("ElevenLabs API key", "eleven_key"), lp(t = 8))
-                  elevenBox.addView(field("ElevenLabs voice ID (default: Rachel)", "eleven_voice", false), lp(t = 8))
-                  fun showProv(p: String) {
-                      sarvamBox.visibility = if (p == "sarvam") View.VISIBLE else View.GONE
-                      elevenBox.visibility = if (p == "eleven") View.VISIBLE else View.GONE
-                  }
-                  vc.addView(tv("Voice engine", 13f, cMuted), lp(t = 12))
-                  vc.addView(spinner(provs.map { it.second }, provs.indexOfFirst { it.first == sp.getString("tts_provider", "builtin") }.coerceAtLeast(0)) {
-                      sp.edit().putString("tts_provider", provs[it].first).apply(); showProv(provs[it].first)
-                  }, lp(t = 4))
-                  vc.addView(tv("Cloud voices need internet during the call and fall back to the built-in voice if anything fails.", 12f, cMuted), lp(t = 6))
-                  vc.addView(sarvamBox); vc.addView(elevenBox)
-                  showProv(sp.getString("tts_provider", "builtin") ?: "builtin")
-
-                  vc.addView(tv("Built-in voice", 14f, cPrimaryDark, true), lp(t = 16))
+                  vc.addView(tv("Voice", 13f, cMuted), lp(t = 12))
                   vc.addView(voiceBox, lp(t = 4))
                   slider(vc, "Speed", "rate", 50, 150, 100, "%")
-                  slider(vc, "Pitch", "pitch", 50, 150, 100, "%")
-                  slider(vc, "Pause between phrases", "pause", 0, 100, 50, "")
-                  space(vc, 6)
-                  two(btn("Install voice data") {
-                      try { startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)) }
-                      catch (e: Exception) { Toast.makeText(this, "Open Settings > Text-to-speech", Toast.LENGTH_LONG).show() }
-                  }, btn("TTS settings") {
-                      try { startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
-                      catch (e: Exception) { Toast.makeText(this, "Open Settings > Text-to-speech", Toast.LENGTH_LONG).show() }
-                  }, vc)
-                  vc.addView(btn("Preview voice", true) { voiceRun("preview") }, lp(t = 8))
-
-                  // ---------- replies ----------
-                  val rp = card("Your text replies", "Leave empty to use the defaults")
-                  rp.addView(field("I'll call later", "msg_later"), lp(t = 10))
-                  rp.addView(field("In a meeting", "msg_meeting"), lp(t = 8))
-                  rp.addView(field("Driving", "msg_driving"), lp(t = 8))
-                  rp.addView(tv("You can say: yes, no, I'll call later, call back in 30 minutes, in a meeting, I'm driving, ask who it is, or tell him I'll be there in 10 minutes.", 12f, cMuted), lp(t = 10))
-
-                  // ---------- AI ----------
-                  val ai = card("AI mode (optional)", "Understands any phrasing and writes your texts")
-                  ai.addView(field("Your name", "name", false), lp(t = 10))
-                  ai.addView(secret("Anthropic API key (sk-ant-...)", "key"), lp(t = 8))
-                  ai.addView(btn("Save", true) { saveAll(); Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show() }, lp(t = 10))
 
                   // ---------- activity ----------
                   val upd = card("App update")
                   upd.addView(tv("Installed: v" + Updater.installedName(this), 13f, cText), lp(t = 8))
                   upd.addView(btn("Check for updates") { Updater.checkNow(this) }, lp(t = 8))
 
-                  val act = card("Recent activity")
-                  logView = tv("", 12f, cText).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
-                  act.addView(logView, lp(t = 8))
-                  act.addView(btn("Clear activity") { sp.edit().remove("log").apply(); onResume() }, lp(t = 8))
 
                   val scroll = ScrollView(this).apply { setBackgroundColor(cBg); isFillViewport = true; clipToPadding = false; addView(col) }
                   scroll.setOnApplyWindowInsetsListener { v, ins ->
@@ -1458,7 +1373,6 @@ jobs:
                   super.onResume()
                   try {
                       if (shownOffline != Net.offline(this)) { recreate(); return }   // switched from the widget or quick settings
-                      logView.text = Store.logText(this).ifBlank { "Nothing yet." }
                       refreshStatus(); busyRefresh(); annRefresh(); handledRefresh(); dashRefresh(); startDash(); Heartbeat.schedule(this); LiveService.sync(this); PickupWidget.refresh(this); Updater.autoCheck(this)
                   } catch (e: Throwable) { }
               }
@@ -1531,7 +1445,7 @@ jobs:
                   voiceBox.removeAllViews()
                   if (list.isEmpty()) {
                       voiceBox.addView(TextView(this).apply {
-                          text = "No voices installed for this language. Tap \"Install voice data\" below."; textSize = 13f; setTextColor(cMuted)
+                          text = "No voices installed for this language. Install one in Settings > Text-to-speech."; textSize = 13f; setTextColor(cMuted)
                       })
                       return
                   }
@@ -1587,6 +1501,7 @@ jobs:
                   val good = items.count { it.first }
                   readyPill.text = if (good == items.size) "\u2713 All set" else "$good of ${items.size} ready - finish Setup"
                   readyPill.background = shape(if (good == items.size) Color.parseColor("#2E7D32") else Color.parseColor("#E65100"), 20)
+                  setupCard.visibility = if (good == items.size) View.GONE else View.VISIBLE
               }
 
               private fun refreshVips() {
