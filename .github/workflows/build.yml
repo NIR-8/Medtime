@@ -1,4 +1,4 @@
-name: Build Pickup APK
+name: Buil Pickup APK
 on:
   workflow_dispatch:
   push:
