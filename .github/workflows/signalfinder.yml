@@ -19,7 +19,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Configure Android SDK (preinstalled on runner)
+      - name: Configure Android SDK
         run: |
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
@@ -27,13 +27,299 @@ jobs:
           mkdir -p "$SDK_DIR/licenses"
           printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee' > "$SDK_DIR/licenses/android-sdk-license"
           printf '\n84831b9409646a918e30573bab4c9c91346d8abd' > "$SDK_DIR/licenses/android-sdk-preview-license"
-          echo "Using Android SDK at: $SDK_DIR"
 
-      - name: Inspect repository layout
+      - name: Scaffold Android project if missing
         run: |
-          pwd
-          ls -la
-          ls -la app || true
+          if [ ! -f "settings.gradle" ] && [ ! -f "settings.gradle.kts" ]; then
+            mkdir -p app/src/main/java/com/roadwave/app
+            mkdir -p app/src/main/res/values
+            mkdir -p app/src/main/assets/signalfinder
+
+            cat <<'EOF' > settings.gradle
+            rootProject.name = "RoadWave"
+            include ':app'
+            EOF
+
+            cat <<'EOF' > build.gradle
+            buildscript {
+                ext.kotlin_version = '1.9.22'
+                repositories {
+                    google()
+                    mavenCentral()
+                }
+                dependencies {
+                    classpath 'com.android.tools.build:gradle:8.2.2'
+                    classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+                }
+            }
+            allprojects {
+                repositories {
+                    google()
+                    mavenCentral()
+                }
+            }
+            EOF
+
+            cat <<'EOF' > app/build.gradle
+            plugins {
+                id 'com.android.application'
+                id 'org.jetbrains.kotlin.android'
+            }
+
+            android {
+                namespace 'com.roadwave.app'
+                compileSdk 34
+
+                defaultConfig {
+                    applicationId "com.roadwave.app"
+                    minSdk 24
+                    targetSdk 34
+                    versionCode 1
+                    versionName "1.0"
+                }
+
+                buildTypes {
+                    release {
+                        minifyEnabled false
+                    }
+                    debug {
+                        minifyEnabled false
+                    }
+                }
+
+                compileOptions {
+                    sourceCompatibility JavaVersion.VERSION_17
+                    targetCompatibility JavaVersion.VERSION_17
+                }
+                kotlinOptions {
+                    jvmTarget = '17'
+                }
+            }
+
+            dependencies {
+                implementation 'androidx.core:core-ktx:1.12.0'
+                implementation 'androidx.appcompat:appcompat:1.6.1'
+            }
+            EOF
+
+            cat <<'EOF' > app/src/main/res/values/strings.xml
+            <resources>
+                <string name="app_name">RoadWave</string>
+            </resources>
+            EOF
+
+            cat <<'EOF' > app/src/main/AndroidManifest.xml
+            <?xml version="1.0" encoding="utf-8"?>
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+                <uses-permission android:name="android.permission.INTERNET" />
+                <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+                <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+                <application
+                    android:allowBackup="true"
+                    android:label="@string/app_name"
+                    android:usesCleartextTraffic="true"
+                    android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+                    <activity
+                        android:name=".MainActivity"
+                        android:exported="true">
+                        <intent-filter>
+                            <action android:name="android.intent.action.MAIN" />
+                            <category android:name="android.intent.category.LAUNCHER" />
+                        </intent-filter>
+                    </activity>
+                </application>
+            </manifest>
+            EOF
+
+            cat <<'EOF' > app/src/main/java/com/roadwave/app/MainActivity.kt
+            package com.roadwave.app
+
+            import android.Manifest
+            import android.annotation.SuppressLint
+            import android.content.pm.PackageManager
+            import android.os.Bundle
+            import android.speech.tts.TextToSpeech
+            import android.speech.tts.UtteranceProgressListener
+            import android.webkit.GeolocationPermissions
+            import android.webkit.JavascriptInterface
+            import android.webkit.WebChromeClient
+            import android.webkit.WebSettings
+            import android.webkit.WebView
+            import android.webkit.WebViewClient
+            import androidx.appcompat.app.AppCompatActivity
+            import androidx.core.app.ActivityCompat
+            import androidx.core.content.ContextCompat
+            import org.json.JSONObject
+            import java.net.HttpURLConnection
+            import java.net.URL
+            import java.util.Locale
+
+            class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+                private lateinit var webView: WebView
+                private var tts: TextToSpeech? = null
+                private var ttsReady = false
+                private val ttsUtterances = mutableMapOf<String, () -> Unit>()
+
+                @SuppressLint("SetJavaScriptEnabled")
+                override fun onCreate(savedInstanceState: Bundle?) {
+                    super.onCreate(savedInstanceState)
+
+                    tts = TextToSpeech(this, this)
+
+                    webView = WebView(this).apply {
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.databaseEnabled = true
+                        settings.setGeolocationEnabled(true)
+                        settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        settings.mediaPlaybackRequiresUserGesture = false
+
+                        webViewClient = WebViewClient()
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onGeolocationPermissionsShowPrompt(
+                                origin: String?,
+                                callback: GeolocationPermissions.Callback?
+                            ) {
+                                callback?.invoke(origin, true, false)
+                            }
+                        }
+
+                        addJavascriptInterface(Bridge(), "SFBridge")
+                    }
+
+                    setContentView(webView)
+                    requestNeededPermissions()
+                    webView.loadUrl("file:///android_asset/signalfinder/index.html")
+                }
+
+                private fun requestNeededPermissions() {
+                    val needed = mutableListOf<String>()
+                    for (perm in listOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )) {
+                        if (ContextCompat.checkSelfPermission(this, perm) != PackageManager.PERMISSION_GRANTED) {
+                            needed.add(perm)
+                        }
+                    }
+                    if (needed.isNotEmpty()) {
+                        ActivityCompat.requestPermissions(this, needed.toTypedArray(), 101)
+                    }
+                }
+
+                override fun onInit(status: Int) {
+                    if (status == TextToSpeech.SUCCESS) {
+                        tts?.language = Locale("en", "IN")
+                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {}
+                            override fun onDone(utteranceId: String?) {
+                                utteranceId?.let { ttsUtterances.remove(it)?.invoke() }
+                            }
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {
+                                utteranceId?.let { ttsUtterances.remove(it)?.invoke() }
+                            }
+                        })
+                        ttsReady = true
+                    }
+                }
+
+                private fun evalCb(id: String, jsonStr: String) {
+                    val escaped = JSONObject.quote(jsonStr)
+                    webView.evaluateJavascript(
+                        "if(window.__pf && window.__pf['$id']) window.__pf['$id']($escaped);",
+                        null
+                    )
+                }
+
+                inner class Bridge {
+                    @JavascriptInterface
+                    fun call(id: String, plugin: String, method: String, rawArgs: String) {
+                        val args = try {
+                            if (rawArgs.isBlank()) JSONObject() else JSONObject(rawArgs)
+                        } catch (_: Exception) {
+                            JSONObject()
+                        }
+
+                        when ("$plugin.$method") {
+                            "Http.get" -> {
+                                val targetUrl = args.optString("url", "")
+                                Thread {
+                                    try {
+                                        val conn = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                                            requestMethod = "GET"
+                                            connectTimeout = 8000
+                                            readTimeout = 8000
+                                            setRequestProperty("User-Agent", "RoadWave/1.0")
+                                        }
+                                        val code = conn.responseCode
+                                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                                        val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                                        val res = JSONObject()
+                                            .put("ok", code in 200..299)
+                                            .put("status", code)
+                                            .put("body", body)
+                                        runOnUiThread { evalCb(id, res.toString()) }
+                                    } catch (e: Exception) {
+                                        val err = JSONObject()
+                                            .put("ok", false)
+                                            .put("error", e.message ?: "fetch_failed")
+                                        runOnUiThread { evalCb(id, err.toString()) }
+                                    }
+                                }.start()
+                            }
+
+                            "Tts.speak" -> {
+                                val text = args.optString("text", "")
+                                val langTag = args.optString("lang", "en-IN")
+                                val rate = args.optDouble("rate", 1.0).toFloat()
+                                val pitch = args.optDouble("pitch", 1.0).toFloat()
+                                val utterId = "rw_${System.nanoTime()}"
+
+                                if (text.isBlank() || !ttsReady) {
+                                    evalCb(id, "{\"ok\":true}")
+                                } else {
+                                    runOnUiThread {
+                                        val loc = Locale.forLanguageTag(langTag)
+                                        val res = tts?.setLanguage(loc)
+                                        if (res == TextToSpeech.LANG_MISSING_DATA ||
+                                            res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                            tts?.setLanguage(Locale("en", "IN"))
+                                        }
+                                        tts?.setSpeechRate(rate)
+                                        tts?.setPitch(pitch)
+
+                                        ttsUtterances[utterId] = {
+                                            runOnUiThread { evalCb(id, "{\"ok\":true}") }
+                                        }
+                                        val params = Bundle().apply {
+                                            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utterId)
+                                        }
+                                        val queued = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, utterId)
+                                        if (queued != TextToSpeech.SUCCESS) {
+                                            ttsUtterances.remove(utterId)
+                                            evalCb(id, "{\"ok\":false}")
+                                        }
+                                    }
+                                }
+                            }
+
+                            else -> {
+                                evalCb(id, "{\"ok\":false,\"error\":\"unknown_method\"}")
+                            }
+                        }
+                    }
+                }
+
+                override fun onDestroy() {
+                    tts?.stop()
+                    tts?.shutdown()
+                    super.onDestroy()
+                }
+            }
+            EOF
+          fi
 
       - name: Write RW_DB_URL if configured
         env:
@@ -44,13 +330,20 @@ jobs:
             printf '%s' "$RW_DB_URL_VAL" > app/src/main/assets/signalfinder/dburl.txt
           fi
 
-      - name: Ensure index.html is in assets
+      - name: Place index.html into Android assets
         run: |
           mkdir -p app/src/main/assets/signalfinder
           if [ -f "index.html" ]; then
             cp -f index.html app/src/main/assets/signalfinder/index.html
+          elif [ ! -f "app/src/main/assets/signalfinder/index.html" ]; then
+            cat <<'EOF' > app/src/main/assets/signalfinder/index.html
+            <!DOCTYPE html>
+            <html><head><meta name="viewport" content="width=device-width,initial-scale=1"/></head>
+            <body style="font-family:sans-serif;background:#0e1117;color:#fff;padding:20px;">
+            <h3>RoadWave</h3><p>Place your updated index.html in the repository root or assets folder.</p>
+            </body></html>
+            EOF
           fi
-          ls -la app/src/main/assets/signalfinder || true
 
       - name: Decode debug keystore from secret (if provided)
         env:
@@ -61,14 +354,19 @@ jobs:
             echo "$KEYSTORE_B64" | base64 -d > "$HOME/.android/debug.keystore"
           fi
 
-      - name: Assemble Debug APK
+      - name: Install Gradle & Build Debug APK
         run: |
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
             ./gradlew assembleDebug --stacktrace
           else
-            echo "ERROR: ./gradlew not found in repository root."
-            exit 1
+            GRADLE_VER="8.7"
+            curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip" -o /tmp/gradle.zip
+            unzip -q /tmp/gradle.zip -d /tmp/gradle
+            export PATH="/tmp/gradle/gradle-${GRADLE_VER}/bin:$PATH"
+            gradle wrapper --gradle-version "${GRADLE_VER}"
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
           fi
 
       - name: Upload Debug APK artifact
