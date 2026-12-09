@@ -1008,6 +1008,7 @@ jobs:
                       }
                       return box
                   }
+                  val shiftSw = HashMap<Int, Switch>()
                   fun schedule(host: LinearLayout, i: Int, title: String, msgHint: String) {
                       val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                       val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -1029,9 +1030,16 @@ jobs:
                       fun applyActive(a: Boolean) { details.visibility = if (a) View.VISIBLE else View.GONE }
                       val on = Switch(this).apply {
                           isChecked = sp.getBoolean("s${i}_on", false); tint(this)
-                          setOnCheckedChangeListener { _, v -> sp.edit().putBoolean("s${i}_on", v).apply(); applyActive(v) }
+                          setOnCheckedChangeListener { _, v ->
+                              if (i in Store.SHIFTS) {
+                                  Store.setShift(this@MainActivity, i, v)
+                                  if (v) for (j in Store.SHIFTS) if (j != i) shiftSw[j]?.isChecked = false
+                              } else sp.edit().putBoolean("s${i}_on", v).apply()
+                              applyActive(v)
+                          }
                       }
                       head.addView(on)
+                      if (i in Store.SHIFTS) shiftSw[i] = on
                       box.addView(head)
                       box.addView(summary, lp(t = 2))
 
@@ -1308,7 +1316,7 @@ jobs:
                   // ---------- call log on my website ----------
                   val cl = card("Call log on my website", "Every call event is encrypted on this phone and sent to your private calls page, so you can follow calls while the phone is away")
                   cl.addView(sw("Send call log to website", "cloud_log", false, "Needs the website password below"))
-                  cl.addView(sw("Instant commands", "live_cmds", false, "Keeps a small notification on, so website buttons act in seconds instead of minutes") { LiveService.sync(this) })
+                  cl.addView(sw("Instant commands", "live_cmds", false, "Keeps a small notification on, so website buttons act within about a minute") { LiveService.sync(this) })
                   val clPass = EditText(this).apply {
                       hint = "Website password (the same one you type on the website)"; textSize = 14f
                       setTextColor(cText); setHintTextColor(Color.parseColor("#8A9695"))
@@ -1326,6 +1334,7 @@ jobs:
                       CloudLog.setup(this, pass) { ok, msg -> runOnUiThread { clInfo.text = msg; if (ok) clPass.setText("") } }
                   }, lp(t = 8))
                   // ---------- schedules ----------
+                  Store.normalizeShifts(this)
                   val sch = card("Weekly schedules", "VIPs and repeat callers still ring through")
                   space(sch, 8)
                   schedule(sch, 1, "Sleeping", "Message (empty = default sleeping text)")
@@ -1713,6 +1722,7 @@ jobs:
 
               /** Number (1..5) of the weekly schedule active right now (day + time window, overnight windows supported), or null. */
               fun activeSchedule(c: Context): Int? {
+                  normalizeShifts(c)
                   val cal = Calendar.getInstance()
                   val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
                   val today = (cal.get(Calendar.DAY_OF_WEEK) + 5) % 7   // Monday = 0 ... Sunday = 6
@@ -1728,6 +1738,18 @@ jobs:
                       if (inside) return i
                   }
                   return null
+              }
+
+              /** Shifts A, B and C are schedules 2..4: only one of them may be on at a time. */
+              val SHIFTS = intArrayOf(2, 3, 4)
+              fun setShift(c: Context, i: Int, on: Boolean) {
+                  val e = sp(c).edit()
+                  if (on) for (j in SHIFTS) if (j != i) e.putBoolean("s${j}_on", false)
+                  e.putBoolean("s${i}_on", on).apply()
+              }
+              fun normalizeShifts(c: Context) {
+                  val on = SHIFTS.filter { flag(c, "s${it}_on", false) }
+                  if (on.size > 1) { val e = sp(c).edit(); on.drop(1).forEach { e.putBoolean("s${it}_on", false) }; e.apply() }
               }
 
               fun announceApps(c: Context): Set<String> =
@@ -2745,7 +2767,7 @@ jobs:
               val dg = Store.sp(c).getString("cmd_diag", "") ?: ""
               if (applied || dg != lastDiagSent) { lastDiagSent = dg; sendStatus(c, tk) }   // also report when the check result changes
               val now = System.currentTimeMillis()
-              if (now - lastLive > 5 * 60_000L) { lastLive = now; flush(c); sendStatus(c, tk) }   // keeps "last seen" fresh without waiting for the alarm
+              if (now - lastLive > 15 * 60_000L) { lastLive = now; flush(c); sendStatus(c, tk) }   // keeps "last seen" fresh without waiting for the alarm
               return lastGetCode == 200
           }
 
@@ -3148,13 +3170,13 @@ jobs:
                       val am = c.getSystemService(AlarmManager::class.java)
                       val pi = PendingIntent.getBroadcast(c, 95, Intent(c, HeartbeatReceiver::class.java).setAction(ACTION),
                           PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                      if (Store.flag(c, "cloud_log", false) && !Net.offline(c)) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 5 * 60_000L, pi)
+                      if (Store.flag(c, "cloud_log", false) && !Net.offline(c)) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 15 * 60_000L, pi)
                       else am.cancel(pi)
                   } catch (e: Exception) { }
               }
           }
 
-          /** Optional always-on link: asks for website commands every ~10 s while there is internet, so website buttons act in seconds instead of minutes. */
+          /** Optional always-on link: asks for website commands about once a minute while there is internet, so website buttons act within about a minute. */
           class LiveService : Service() {
               @Volatile private var running = false
               private var worker: Thread? = null
@@ -3188,8 +3210,8 @@ jobs:
                       val ok = try { CloudLog.fastPoll(app) } catch (e: Exception) { false }
                       val recent = System.currentTimeMillis() - Store.sp(app).getLong("cmd_last_t", 0L) < 3 * 60_000L
                       val saver = try { app.getSystemService(PowerManager::class.java).isPowerSaveMode } catch (e: Exception) { false }
-                      // fast (10 s) for 3 minutes after a website command, then calm (30 s); 60 s in battery saver
-                      val wait = if (!ok) 40_000L else if (saver) 60_000L else if (recent) 10_000L else 30_000L
+                      // 15 s for 3 minutes after a website command, then 60 s; 5 min in battery saver; 2 min after an error
+                      val wait = if (!ok) 120_000L else if (saver) 300_000L else if (recent) 15_000L else 60_000L
                       try { Thread.sleep(wait) } catch (e: InterruptedException) { break }
                   }
                   running = false
