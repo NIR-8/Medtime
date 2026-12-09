@@ -47,6 +47,7 @@ jobs:
           <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
           <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
           <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+          <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.CALL_PHONE"/>
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -1811,18 +1812,44 @@ jobs:
               }
 
               fun handled(c: Context): List<Triple<Long, String, String>> =
-                  (sp(c).getString("handled", "") ?: "").split("\n").mapNotNull {
+                  (purgeOld(c).let { sp(c).getString("handled", "") ?: "" }).split("\n").mapNotNull {
                       val p = it.split("|", limit = 3)
                       if (p.size == 3) Triple(p[0].toLongOrNull() ?: 0L, p[1], p[2]) else null
                   }
               fun log(c: Context, line: String) {
                   val t = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date())
+                  purgeOld(c)
                   val old = (sp(c).getString("log", "") ?: "").split("\n").filter { it.isNotBlank() }
-                  sp(c).edit().putString("log", (listOf("$t - $line") + old).take(40).joinToString("\n")).apply()
+                  sp(c).edit().putString("log", (listOf("${System.currentTimeMillis()}|$t - ${line.replace("\n", " ")}") + old).take(40).joinToString("\n")).apply()
                   CloudLog.push(c, line)
               }
 
-              fun logText(c: Context): String = sp(c).getString("log", "") ?: ""
+              fun logText(c: Context): String {
+                  purgeOld(c)
+                  return (sp(c).getString("log", "") ?: "").split("\n").filter { it.isNotBlank() }.joinToString("\n") { it.substringAfter("|") }
+              }
+
+              /** Everything the app keeps on the phone about the past (activity log, handled calls, unsent website logs) is deleted after 6 days. */
+              const val KEEP_MS = 6L * 24 * 60 * 60 * 1000
+              fun purgeOld(c: Context) {
+                  try {
+                      val now = System.currentTimeMillis(); val cut = now - KEEP_MS
+                      val p = sp(c); val ed = p.edit(); var changed = false
+                      fun clean(key: String, stampOld: Boolean) {
+                          val cur = p.getString(key, "") ?: ""
+                          if (cur.isEmpty()) return
+                          val out = cur.split("\n").filter { it.isNotBlank() }.mapNotNull { l ->
+                              val ts = l.substringBefore("|").toLongOrNull()
+                              if (ts == null) (if (stampOld) "$now|$l" else null) else if (ts >= cut) l else null
+                          }.joinToString("\n")
+                          if (out != cur) { ed.putString(key, out); changed = true }
+                      }
+                      clean("log", true)       // older entries without a time stamp start their 6 days now
+                      clean("handled", false)
+                      clean("cl_queue", false)
+                      if (changed) ed.apply()
+                  } catch (e: Exception) { }
+              }
           }
           PICKUP_EOF
           mkdir -p app/src/main/java/com/pickup/app
@@ -2756,6 +2783,14 @@ jobs:
                   val tk = signIn(c) ?: return
                   sendStatus(c, tk)
                   if (synchronized(pollLock) { pollCommands(c, tk) }) sendStatus(c, tk)
+                  applyPending(c)
+              }
+
+              /** "Go offline" from the website: switch only after the answer has been reported. */
+              private fun applyPending(c: Context) {
+                  if (!Store.flag(c, "offline_pending", false)) return
+                  Store.sp(c).edit().putBoolean("offline_pending", false).apply()
+                  Net.set(c, true)
               }
 
           /** Called every ~10 s by LiveService: runs website commands almost at once. False means the network or login failed, so the caller backs off. */
@@ -2768,7 +2803,9 @@ jobs:
               if (applied || dg != lastDiagSent) { lastDiagSent = dg; sendStatus(c, tk) }   // also report when the check result changes
               val now = System.currentTimeMillis()
               if (now - lastLive > 15 * 60_000L) { lastLive = now; flush(c); sendStatus(c, tk) }   // keeps "last seen" fresh without waiting for the alarm
-              return lastGetCode == 200
+              val okCode = lastGetCode == 200
+              applyPending(c)
+              return okCode
           }
 
               private fun sendStatus(c: Context, tk: String) {
@@ -2783,7 +2820,7 @@ jobs:
                   val queued = (Store.sp(c).getString("cl_queue", "") ?: "").split("\n").count { it.isNotBlank() }
                   val obj = JSONObject().put("t", System.currentTimeMillis()).put("bat", level).put("chg", charging)
                       .put("busy", Store.busyUntil(c)).put("on", Store.flag(c, "enabled", true)).put("scr", screening)
-                      .put("q", queued).put("ver", Updater.installedName(c)).put("off", Net.offline(c)).put("live", Store.flag(c, "live_cmds", false)).put("pd", Store.sp(c).getString("cmd_diag", "") ?: "")
+                      .put("q", queued).put("ver", Updater.installedName(c)).put("off", Net.offline(c) || Store.flag(c, "offline_pending", false)).put("rg", try { c.getSystemService(android.media.AudioManager::class.java).ringerMode } catch (e: Exception) { -1 }).put("live", Store.flag(c, "live_cmds", false)).put("pd", Store.sp(c).getString("cmd_diag", "") ?: "")
                       .put("lc", Store.sp(c).getLong("cmd_last_t", 0L)).put("lcm", Store.sp(c).getString("cmd_last", "") ?: "")
                   val e = encryptJson(c, obj) ?: return
                   val doc = JSONObject().put("name", "projects/$PROJECT/databases/(default)/documents/status/phone").put("fields", JSONObject()
@@ -2860,6 +2897,32 @@ jobs:
                           Actions.sms(c, to, text, true)
                           Store.log(c, "Remote command: text sent to $to")
                           ack(c, sent, "Text sent to $to")
+                      }
+                      "offline" -> {
+                          // applied right after the status is sent, so the website still sees the answer; coming back online is done on the phone
+                          Store.sp(c).edit().putBoolean("offline_pending", true).apply()
+                          Store.log(c, "Remote command: going offline")
+                          ack(c, sent, "Going offline (switch it back on the phone)")
+                      }
+                      "ringer" -> {
+                          val am = c.getSystemService(android.media.AudioManager::class.java)
+                          val want = when (j.optString("mode")) {
+                              "normal" -> android.media.AudioManager.RINGER_MODE_NORMAL
+                              "vibrate" -> android.media.AudioManager.RINGER_MODE_VIBRATE
+                              "silent" -> android.media.AudioManager.RINGER_MODE_SILENT
+                              else -> -1
+                          }
+                          if (want < 0) { ack(c, sent, "Ringer refused (unknown mode)"); return true }
+                          var got = want
+                          try {
+                              if (want == android.media.AudioManager.RINGER_MODE_SILENT && !c.getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted)
+                                  got = android.media.AudioManager.RINGER_MODE_VIBRATE
+                              am.ringerMode = got
+                          } catch (e: Exception) { ack(c, sent, "Ringer change refused by the phone"); return true }
+                          val name = when (got) { android.media.AudioManager.RINGER_MODE_NORMAL -> "normal"; android.media.AudioManager.RINGER_MODE_VIBRATE -> "vibrate"; else -> "silent" }
+                          val msg = "Ringer set to $name" + if (got != want) " (silent needs Do Not Disturb access for Pickup)" else ""
+                          Store.log(c, "Remote command: $msg")
+                          ack(c, sent, msg)
                       }
                       else -> { ack(c, sent, "Unknown command"); }
                   }
