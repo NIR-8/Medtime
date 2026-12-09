@@ -245,34 +245,10 @@ jobs:
                   .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                   .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
-              private fun initTts() {
-                  tts = TextToSpeech(this) { st ->
-                      val t = tts
-                      if (st == TextToSpeech.SUCCESS && t != null) {
-                          var r = t.setLanguage(Locale("en", "IN"))
-                          if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) r = t.setLanguage(Locale.US)
-                          t.setAudioAttributes(navAttrs)
-                          t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                              override fun onStart(id: String?) { }
-                              override fun onDone(id: String?) { releaseFocus() }
-                              @Deprecated("Deprecated in Java")
-                              override fun onError(id: String?) { releaseFocus() }
-                          })
-                          ttsReady = true
-                      }
-                  }
-              }
+              private fun initTts() { Speech.init(applicationContext) }
 
-              private fun speak(text: String, flush: Boolean, rate: Float) {
-                  val t = tts ?: return
-                  if (!ttsReady || text.isBlank()) return
-                  try {
-                      val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                      if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(navAttrs).build()
-                      am.requestAudioFocus(focus!!)
-                  } catch (e: Exception) { }
-                  try { t.setSpeechRate(if (rate in 0.5f..2.0f) rate else 1.0f) } catch (e: Exception) { }
-                  t.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "sf" + System.nanoTime())
+              private fun speak(text: String, flush: Boolean, rate: Float, pitch: Float, pause: Int) {
+                  Speech.say(this, text, flush, rate, pitch, pause)
               }
 
               private fun releaseFocus() {
@@ -400,6 +376,15 @@ jobs:
                                       } else reply(id, true, "\"\"")
                                   } catch (e: Throwable) { reply(id, true, "\"\"") }
                               }.start()
+                              "Tts.voices" -> reply(id, true, Speech.voicesJson())
+                              "Tts.setVoice" -> {
+                                  Speech.setVoice(JSONObject(args).optString("name"))
+                                  reply(id, true, "{}")
+                              }
+                              "Tts.stop" -> {
+                                  Speech.stop()
+                                  reply(id, true, "{}")
+                              }
                               "Drive.start" -> runOnUiThread {
                                   try {
                                       if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
@@ -462,7 +447,7 @@ jobs:
                               }
                               "Tts.speak" -> {
                                   val a = JSONObject(args)
-                                  speak(a.optString("text"), a.optBoolean("flush", false), a.optDouble("rate", 1.0).toFloat())
+                                  speak(a.optString("text"), a.optBoolean("flush", false), a.optDouble("rate", 1.0).toFloat(), a.optDouble("pitch", 1.0).toFloat(), a.optInt("pause", 300))
                                   reply(id, true, "{}")
                               }
                               "Share.share" -> {
@@ -799,9 +784,7 @@ jobs:
           import android.content.Intent
           import android.content.SharedPreferences
           import android.content.pm.PackageManager
-          import android.media.AudioAttributes
           import android.media.AudioDeviceInfo
-          import android.media.AudioFocusRequest
           import android.media.AudioManager
           import android.net.Uri
           import android.os.Build
@@ -811,10 +794,7 @@ jobs:
           import android.provider.Telephony
           import android.service.notification.NotificationListenerService
           import android.service.notification.StatusBarNotification
-          import android.speech.tts.TextToSpeech
-          import android.speech.tts.UtteranceProgressListener
           import android.telephony.TelephonyManager
-          import java.util.Locale
 
           /** Settings and helpers shared by the call, SMS and chat-app announcers. Everything stays on the phone. */
           object Ann {
@@ -863,62 +843,6 @@ jobs:
                   s.replace(Regex("https?://\\S+"), "link").replace(Regex("\\s+"), " ").trim().take(220)
           }
 
-          /** One shared text-to-speech voice that can speak even when the app screen is closed. Uses the navigation audio channel so music is ducked. */
-          object Voice {
-              private var tts: TextToSpeech? = null
-              private var ready = false
-              private val pending = ArrayList<String>()
-              private var focus: AudioFocusRequest? = null
-              private val attrs = AudioAttributes.Builder()
-                  .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                  .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-
-              @Synchronized
-              fun say(ctx: Context, text: String) {
-                  if (text.isBlank()) return
-                  val app = ctx.applicationContext
-                  if (tts == null) {
-                      tts = TextToSpeech(app) { st ->
-                          synchronized(this) {
-                              val t = tts
-                              if (st == TextToSpeech.SUCCESS && t != null) {
-                                  var r = t.setLanguage(Locale("en", "IN"))
-                                  if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) r = t.setLanguage(Locale.US)
-                                  t.setAudioAttributes(attrs)
-                                  t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                                      override fun onStart(id: String?) { }
-                                      override fun onDone(id: String?) { release(app) }
-                                      @Deprecated("Deprecated in Java")
-                                      override fun onError(id: String?) { release(app) }
-                                  })
-                                  ready = true
-                                  for (p in pending) speakNow(app, p)
-                                  pending.clear()
-                              }
-                          }
-                      }
-                  }
-                  if (ready) speakNow(app, text) else pending.add(text)
-              }
-
-              private fun speakNow(app: Context, text: String) {
-                  val t = tts ?: return
-                  try {
-                      val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                      if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
-                      am.requestAudioFocus(focus!!)
-                  } catch (e: Exception) { }
-                  t.speak(text, TextToSpeech.QUEUE_ADD, null, "ann" + System.nanoTime())
-              }
-
-              private fun release(app: Context) {
-                  try {
-                      val f = focus ?: return
-                      (app.getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(f)
-                  } catch (e: Exception) { }
-              }
-          }
-
           /** "Incoming call from Mum". Android sends the number a moment after the ring starts, so we wait briefly for it. */
           class PhoneReceiver : BroadcastReceiver() {
               companion object {
@@ -941,7 +865,7 @@ jobs:
                   val app = ctx.applicationContext
                   val pr = goAsync()
                   Handler(Looper.getMainLooper()).postDelayed({
-                      try { Voice.say(app, "Incoming call from " + Ann.who(app, lastNum)) } catch (e: Throwable) { }
+                      try { Speech.say(app, "Incoming call from " + Ann.who(app, lastNum)) } catch (e: Throwable) { }
                       pr.finish()
                   }, 1500)
               }
@@ -960,7 +884,7 @@ jobs:
                       val body = msgs.joinToString("") { it.messageBody ?: "" }
                       var text = "Message from " + Ann.who(ctx, from) + "."
                       if (Ann.on(ctx, "read_body", true)) text += " " + Ann.tidy(body)
-                      Voice.say(ctx, text)
+                      Speech.say(ctx, text)
                   } catch (e: Throwable) { }
               }
           }
@@ -996,8 +920,206 @@ jobs:
                       try { app = packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() } catch (e: Exception) { }
                       var say = (if (app.isNotBlank()) "$app message" else "Message") + (if (title.isNotBlank()) " from $title." else ".")
                       if (Ann.on(this, "read_body", true) && text.isNotBlank()) say += " " + Ann.tidy(text)
-                      Voice.say(this, say)
+                      Speech.say(this, say)
                   } catch (e: Throwable) { }
+              }
+          }
+          SF_EOF
+          cat > app/src/main/java/com/signalfinder/app/Speech.kt <<'SF_EOF'
+          package com.signalfinder.app
+
+          import android.content.Context
+          import android.media.AudioAttributes
+          import android.media.AudioFocusRequest
+          import android.media.AudioManager
+          import android.speech.tts.TextToSpeech
+          import android.speech.tts.UtteranceProgressListener
+          import org.json.JSONArray
+          import org.json.JSONObject
+          import java.util.Locale
+
+          /**
+           * The one voice used by navigation, the radio and call/message announcements.
+           * It speaks a sentence at a time with short pauses and tiny changes in speed and pitch,
+           * so it sounds like a person reading rather than a machine reading a block of text.
+           */
+          object Speech {
+              private class Item(val text: String, val flush: Boolean, val rate: Float, val pitch: Float, val pauseMs: Int)
+              private class Piece(val text: String, val pauseAfter: Int)
+
+              private var tts: TextToSpeech? = null
+              private var ctx: Context? = null
+              private var ready = false
+              private val pending = ArrayList<Item>()
+              private var focus: AudioFocusRequest? = null
+              private val rnd = java.util.Random()
+              private val attrs = AudioAttributes.Builder()
+                  .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                  .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+              @Synchronized
+              fun init(c: Context) {
+                  if (tts != null) return
+                  val app = c.applicationContext
+                  ctx = app
+                  tts = TextToSpeech(app) { st ->
+                      synchronized(this) {
+                          val t = tts
+                          if (st == TextToSpeech.SUCCESS && t != null) {
+                              var r = t.setLanguage(Locale("en", "IN"))
+                              if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) r = t.setLanguage(Locale.US)
+                              t.setAudioAttributes(attrs)
+                              t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                                  override fun onStart(id: String?) { }
+                                  override fun onDone(id: String?) { if (id != null && id.endsWith("_e")) release() }
+                                  @Deprecated("Deprecated in Java")
+                                  override fun onError(id: String?) { release() }
+                              })
+                              applyVoice(t)
+                              ready = true
+                              for (p in pending) run(p)
+                              pending.clear()
+                          }
+                      }
+                  }
+              }
+
+              @Synchronized
+              fun say(c: Context, text: String, flush: Boolean = false, rate: Float = 1.0f, pitch: Float = 1.0f, pauseMs: Int = 300) {
+                  if (text.isBlank()) return
+                  init(c)
+                  val it = Item(text, flush, rate, pitch, pauseMs)
+                  if (ready) run(it) else pending.add(it)
+              }
+
+              @Synchronized
+              fun stop() {
+                  try { tts?.stop() } catch (e: Exception) { }
+                  release()
+              }
+
+              /** English voices installed on the phone, for the voice picker. */
+              @Synchronized
+              fun voicesJson(): String {
+                  val out = JSONArray()
+                  val t = tts
+                  if (t != null && ready) {
+                      try {
+                          val chosen = prefs()?.getString("voice", null)
+                          val auto = best(t)
+                          for (v in t.voices) {
+                              if (v.locale.language != "en") continue
+                              if (v.features != null && v.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) continue
+                              val o = JSONObject()
+                              o.put("name", v.name)
+                              o.put("lang", v.locale.toLanguageTag())
+                              o.put("quality", v.quality)
+                              o.put("net", v.isNetworkConnectionRequired)
+                              o.put("active", if (chosen != null) chosen == v.name else (auto != null && auto.name == v.name))
+                              out.put(o)
+                          }
+                      } catch (e: Exception) { }
+                  }
+                  val r = JSONObject()
+                  r.put("list", out)
+                  r.put("chosen", prefs()?.getString("voice", "") ?: "")
+                  return r.toString()
+              }
+
+              @Synchronized
+              fun setVoice(name: String) {
+                  prefs()?.edit()?.putString("voice", if (name.isBlank()) null else name)?.apply()
+                  val t = tts ?: return
+                  if (ready) applyVoice(t)
+              }
+
+              private fun prefs() = ctx?.let { Ann.prefs(it) }
+
+              private fun best(t: TextToSpeech): android.speech.tts.Voice? {
+                  return try {
+                      t.voices
+                          .filter { it.locale.language == "en" && !(it.features != null && it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) }
+                          .maxWithOrNull(compareBy<android.speech.tts.Voice>(
+                              { if (it.locale.country == "IN") 1 else 0 },
+                              { if (it.isNetworkConnectionRequired) 0 else 1 },
+                              { it.quality },
+                              { -it.latency }
+                          ))
+                  } catch (e: Exception) { null }
+              }
+
+              private fun applyVoice(t: TextToSpeech) {
+                  try {
+                      val chosen = prefs()?.getString("voice", null)
+                      val v = if (chosen != null) t.voices.firstOrNull { it.name == chosen } else null
+                      val pick = v ?: best(t)
+                      if (pick != null) t.setVoice(pick)
+                  } catch (e: Exception) { }
+              }
+
+              private fun run(i: Item) {
+                  val t = tts ?: return
+                  val app = ctx ?: return
+                  try {
+                      val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                      if (focus == null) focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
+                      am.requestAudioFocus(focus!!)
+                  } catch (e: Exception) { }
+                  val pieces = split(tidy(i.text), i.pauseMs)
+                  if (pieces.isEmpty()) return
+                  val base = if (i.rate in 0.5f..2.0f) i.rate else 1.0f
+                  val bp = if (i.pitch in 0.7f..1.4f) i.pitch else 1.0f
+                  val stamp = "u" + System.nanoTime()
+                  var mode = if (i.flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                  for ((n, p) in pieces.withIndex()) {
+                      val last = n == pieces.size - 1
+                      // a little natural variation, and a gentle fall in pitch at the end of what is being said
+                      val rate = base * (0.975f + rnd.nextFloat() * 0.05f)
+                      val pitch = bp * (if (last) 0.97f else 0.99f + rnd.nextFloat() * 0.03f)
+                      try { t.setSpeechRate(rate); t.setPitch(pitch) } catch (e: Exception) { }
+                      t.speak(p.text, mode, null, if (last) stamp + "_e" else stamp + "_" + n)
+                      mode = TextToSpeech.QUEUE_ADD
+                      if (!last && p.pauseAfter > 0) t.playSilentUtterance(p.pauseAfter.toLong(), TextToSpeech.QUEUE_ADD, stamp + "_s" + n)
+                  }
+              }
+
+              private fun release() {
+                  try {
+                      val f = focus ?: return
+                      val app = ctx ?: return
+                      (app.getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(f)
+                  } catch (e: Exception) { }
+              }
+
+              /** Remove things a voice would read out loud badly: emoji, bullets, units and stray symbols. */
+              private fun tidy(s: String): String {
+                  return s
+                      .replace(Regex("[\\p{So}\\p{Cs}\\p{Cn}]"), " ")
+                      .replace("km/h", "kilometres per hour").replace("mph", "miles per hour")
+                      .replace("&", " and ").replace("·", ", ").replace("|", ", ").replace(" – ", ", ").replace(" - ", ", ")
+                      .replace(Regex("\\s+"), " ").trim()
+              }
+
+              /** Split into sentences, and break very long ones at a comma, so each piece is easy to say in one breath. */
+              private fun split(text: String, pauseMs: Int): List<Piece> {
+                  val out = ArrayList<Piece>()
+                  val sentences = text.split(Regex("(?<=[.!?])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+                  val merged = ArrayList<String>()
+                  for (s in sentences) {
+                      if (merged.isNotEmpty() && merged[merged.size - 1].length < 18) merged[merged.size - 1] = merged[merged.size - 1] + " " + s
+                      else merged.add(s)
+                  }
+                  for (s in merged) {
+                      var rest = s
+                      while (rest.length > 170) {
+                          val cut = rest.lastIndexOf(", ", 130)
+                          if (cut < 40) break
+                          out.add(Piece(rest.substring(0, cut + 1), pauseMs / 2))
+                          rest = rest.substring(cut + 2)
+                      }
+                      out.add(Piece(rest, pauseMs))
+                  }
+                  return out
               }
           }
           SF_EOF
@@ -1305,6 +1427,21 @@ jobs:
           #app header .tabs2{flex:1;min-width:0}#app header .tabs2 button{flex:1;padding:7px 4px}
           #bBack{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:12px;width:40px;height:36px;font-size:18px}
           #pgWifi{overflow:auto}
+          #ov.x{display:none!important}
+          #nvBack{visibility:hidden}
+          #nvSearch.has #nvBack,#nv[data-mode=plan] #nvBack,#nv[data-mode=sum] #nvBack{visibility:visible}
+
+          /* rider comfort: big touch targets for gloves, night map, touch lock */
+          #nvSide button{width:56px!important;height:56px!important;font-size:23px!important}
+          #nvRun button{border:0!important}
+          #nvMenu button{padding:15px 14px!important;font-size:16px!important}
+          #nvBot button{min-height:54px}
+          #nvMap.night .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.82) contrast(.92) saturate(.75)}
+          #lock{position:fixed;inset:0;z-index:9000;background:transparent;touch-action:none}
+          #lockB{position:absolute;left:50%;bottom:calc(var(--dashH) + 34px + var(--safe-area-inset-bottom,0px));transform:translateX(-50%);padding:18px 30px;border-radius:34px;border:0;background:rgba(12,16,22,.92);color:#fff;font:800 17px system-ui;overflow:hidden;isolation:isolate;box-shadow:0 6px 24px #000a;touch-action:none;-webkit-user-select:none;user-select:none}
+          #lockB:before{content:"";position:absolute;left:0;top:0;bottom:0;width:0;background:#188038;z-index:-1}
+          #lockB.hold:before{width:100%;transition:width 1s linear}
+          #wfTN{text-transform:none!important;letter-spacing:0!important;font-size:17px!important;color:var(--tx)!important}
           </style></head><body><div id="app" hidden>
           <header><button id="bBack" aria-label="Back to map">←</button><div class="tabs2"><button id="nS" class="on">🧭 Scan</button><button id="nC">🗺️ Cover</button><button id="nW">📶 Wi‑Fi</button></div><span class="chip" id="cG">GPS –</span><div class="hb"><button id="bSc" aria-label="Saved scans">📂</button><button id="bSt" aria-label="Settings">⚙️</button></div></header>
           <div class="pg" id="pgScan">
@@ -1379,8 +1516,12 @@ jobs:
           <div id="nvSide"><button id="nvMenuB" aria-label="Menu">☰</button><button id="nvRc" aria-label="Recentre" hidden>⌖</button><div id="nvRun" hidden><button id="nvSay" aria-label="Announce now">🔊</button><button id="nvEnd" aria-label="End navigation">✕</button></div></div>
           <div id="nvMenu" class="glass" hidden>
           <button data-m="air"><i>📻</i>Radio on air<b id="mAir">off</b></button>
-          <button data-m="radio"><i>🎚️</i>Radio settings</button>
+          <button data-m="near"><i>⛽</i>Fuel, food &amp; medical</button>
+          <button data-m="share"><i>📍</i>Send my location</button>
+          <button data-m="lock"><i>🔒</i>Lock touch</button>
+          <button data-m="style"><i>🌗</i>Map style<b id="mMap">Auto</b></button>
           <button data-m="friends"><i>👥</i>Friends<b id="mFr"></b></button>
+          <button data-m="radio"><i>🎚️</i>Radio settings</button>
           <button data-m="signal"><i>📡</i>Signal &amp; Wi‑Fi</button>
           <button data-m="dark"><i>🌙</i>Screen-off mode</button>
           </div>
@@ -1402,6 +1543,7 @@ jobs:
           <div class="drvnav"><button class="bt" data-back>← Map</button><div class="sg2"><button data-t="radio">📻 Radio</button><button data-t="friends">👥 Friends</button></div></div>
           <div class="th"><h2>📻 RoadWave FM</h2><button class="air" id="rwAir">OFF AIR</button></div>
           <div class="cd2"><div class="rwWhere" id="rwWhere">Waiting for GPS…</div><div class="rwPl" id="rwPl">Go on air and drive. I'll announce roads, villages, towns, cities, districts and states, plus attractions nearby.</div>
+          <div class="rwPl" id="rwWx"></div>
           <div class="rwTick" id="rwTick">—</div>
           <div class="bts"><button class="bt" id="rwVoice">🔊 Voice on</button><button class="bt" id="rwHere">📍 Where am I?</button><button class="bt" id="rwNext">⭐ Next stop</button></div></div>
           <div class="cd2"><h3>Speed &amp; trip</h3><div class="bigspd"><b id="rwSpd">0</b><span id="rwSpdU">km/h</span></div>
@@ -1410,6 +1552,7 @@ jobs:
           <div class="cd2"><h3>Nearby attractions</h3><div id="rwAttr"><p class="sub">Go on air to see attractions around you.</p></div></div>
           <div class="cd2"><h3>On the air</h3><div class="fd" id="rwFeed"><p class="sub">Announcements will appear here.</p></div></div>
           <div class="cd2"><h3>What to announce</h3>
+          <div class="sg2" id="rwLevel"><button data-l="quiet">🤫 Quiet</button><button data-l="normal">🙂 Normal</button><button data-l="chatty">📻 Chatty</button></div>
           <label class="sw2"><span>Roads<small>“Now on NH 48”</small></span><input type="checkbox" data-k="roads"><i></i></label>
           <label class="sw2"><span>Villages, towns &amp; cities<small>“Now entering Hosur, a town”</small></span><input type="checkbox" data-k="places"><i></i></label>
           <label class="sw2"><span>Districts &amp; counties</span><input type="checkbox" data-k="districts"><i></i></label>
@@ -1429,8 +1572,10 @@ jobs:
           <div class="bts"><button class="bt p" id="anPerm">Allow calls, contacts &amp; SMS</button><button class="bt p" id="anNotif">Allow chat apps</button></div>
           <p class="sub">Names come from your contacts. Nothing is uploaded, and it works with the screen off.</p></div>
           <div class="cd2"><h3>Voice, alerts &amp; units</h3>
+          <div id="rwVoiceBox" hidden><div class="sub">Voice</div><select id="rwVoicePick" class="in2"></select><div class="bts"><button class="bt" id="rwVoiceTest">▶ Test voice</button></div><p class="sub">For a more natural voice, install better voice data in Android: Settings → Text-to-speech.</p></div>
           <div class="sg2" id="rwRate"><button data-r="0.85">Slow</button><button data-r="1">Normal</button><button data-r="1.2">Fast</button></div>
           <div class="step"><button id="rwLimM">−</button><b id="rwLim">Off</b><button id="rwLimP">+</button><span class="sub">Speed alert limit</span></div>
+          <div class="sub" style="margin-top:4px">Rest-break reminder</div><div class="sg2" id="rwBrk"><button data-b="0">Off</button><button data-b="60">1 hour</button><button data-b="120">2 hours</button></div>
           <div class="sg2" id="rwTripSel"><button data-n="0">No trip updates</button><button data-n="10">10 km</button><button data-n="25">25 km</button><button data-n="50">50 km</button></div>
           <div class="sg2" id="rwUnits"><button data-u="m">km/h · km</button><button data-u="ft">mph · mi</button></div>
           <p class="sub">Place names come from OpenStreetMap, facts from Wikipedia and headlines from Google News, so this needs internet. Only place names and your position are sent, to look things up.</p></div>
@@ -1452,6 +1597,12 @@ jobs:
           <div class="cd2"><h3>Quick share</h3><p class="sub">No group needed: send your location once as a map link.</p><div class="bts"><button class="bt" id="frOnce">📍 Send my location</button></div></div>
           </div></div>
 
+          <div id="pgNear" class="tp" hidden><div class="tw">
+          <div class="drvnav"><button class="bt" data-back>← Map</button></div>
+          <div class="sg2" id="nearCat"><button data-c="fuel" class="on">⛽ Fuel</button><button data-c="food">🍽 Food</button><button data-c="med">🏥 Medical</button><button data-c="atm">🏧 ATM</button></div>
+          <div class="cd2"><h3 id="nearT">Fuel stations nearby</h3><div id="nearList"><p class="sub">Searching…</p></div></div>
+          </div></div>
+          <div id="lock" hidden><button id="lockB">🔒 Hold to unlock</button></div>
           <div id="rwT" hidden></div>
           <div id="dark" hidden><small id="darkT">Screen-off mode · double-tap to exit</small></div>
           <script>
@@ -1982,7 +2133,7 @@ jobs:
           let map=null,tiles=null,me=null,meEl=null,routeL=null,destM=null,trailG=null,histG=null,histOn=false,wid=null,tmr=null,
            pos=null,heading=0,follow=true,open=false,dest=null,route=null,nav=false,idx=0,offCnt=0,lastRR=0,ends=[],said={},lastAnn=0,
            trip=[],all=LS.get('sf_nav_pts',[]),lastS=null,dirty=false,voice=LS.get('sf_nv',true),interval=LS.get('sf_ni',5),meas=LS.get('sf_nm',true),pushed=false,busy=false,tStart=0,
-           lastSpd=0,gHigh=true,stillSince=0,anchor=null,rotMode=LS.get('rw_ori','heading'),rotAcc=0,lastZ=0,zoomHold=0,prog=0;
+           lastSpd=0,lastT=0,meAcc=0,gHigh=true,stillSince=0,anchor=null,rotMode=LS.get('rw_ori','heading'),rotAcc=0,lastZ=0,zoomHold=0,prog=0;
 
           function msg(t){const e=g('nvT');e.textContent=t;e.hidden=false;clearTimeout(msg.h);msg.h=setTimeout(()=>{e.hidden=true},2600)}
           function say(t,flush){if(!voice||!t)return;try{if(TTS)TTS.speak({text:t,flush:!!flush}).catch(()=>{});else if(window.speechSynthesis){if(flush)speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(t))}}catch(e){}}
@@ -2008,7 +2159,7 @@ jobs:
           function drawHist(){histG.clearLayers();if(!map)return;const b=map.getBounds();let n=0;
            for(let i=all.length-1;i>=0&&n<2500;i--){const p=all[i];if(!b.contains([p[0],p[1]]))continue;n++;
             window.L.circleMarker([p[0],p[1]],{radius:4,stroke:false,fillColor:sigCol(p[2]),fillOpacity:.7}).addTo(histG)}}
-          function placeMe(){if(!me||!pos)return;if(!map.hasLayer(me))me.addTo(map);me.setLatLng(pos);if(meEl)meEl.firstChild.style.transform='rotate('+(heading+rotAcc)+'deg) scale('+(nav?1:.6)+')'}
+          function placeMe(){if(!me||!pos)return;if(!map.hasLayer(me))me.addTo(map);me.setLatLng(pos);if(meEl){const d=((heading-meAcc)%360+540)%360-180;meAcc+=d;meEl.firstChild.style.transform='rotate('+meAcc+'deg) scale('+(nav?1:.6)+')'}}
 
           /* ---------- orientation, follow and zoom ---------- */
           const IMP=()=>typeof units!=='undefined'&&units==='ft';
@@ -2055,8 +2206,10 @@ jobs:
            else if(gHigh&&Date.now()-stillSince>90000)setGps(false)}
           function onFix(p){try{if(typeof RW!=='undefined'&&RW.fix)RW.fix(p)}catch(e){}
            const c=p.coords,np=[c.latitude,c.longitude];
-           lastSpd=c.speed>0?c.speed:0;
-           if(c.heading>=0&&c.speed>1.5)heading=c.heading;
+           let sp=c.speed;
+           if(!(typeof sp==='number'&&sp>=0)){const dt=(p.timestamp-lastT)/1000;sp=(pos&&lastT&&dt>.4&&dt<20)?hav(pos,np)/dt:0}
+           lastT=p.timestamp||Date.now();lastSpd=sp>0?sp:0;
+           if(typeof c.heading==='number'&&c.heading>=0&&sp>1.5)heading=c.heading;
            else if(pos&&lastSpd>1&&hav(pos,np)>10)heading=bearing(pos,np);
            gpsMode(np);
            pos=np;if(!map)return;placeMe();
@@ -2072,7 +2225,7 @@ jobs:
             r.forEach(x=>{const d=document.createElement('div'),parts=(x.display_name||'').split(',');d.textContent=parts[0];const s=document.createElement('small');s.textContent=parts.slice(1,4).join(',');d.appendChild(s);
              d.onclick=()=>{box.hidden=true;setDest(+x.lat,+x.lon,parts[0])};box.appendChild(d)})
            }catch(e){box.innerHTML='<div>Search failed. Check your internet.</div>'}}
-          async function setDest(la,lo,name){
+          async function setDest(la,lo,name){try{if(typeof RW!=='undefined'&&RW.recent)RW.recent(la,lo,name)}catch(e){}
            if(nav)return;dest={la,lo,name};
            if(!pos){msg('Waiting for GPS…');return}
            if(destM)destM.remove();destM=window.L.circleMarker([la,lo],{radius:9,color:'#fff',weight:3,fillColor:'#d93025',fillOpacity:1}).addTo(map);
@@ -2147,7 +2300,7 @@ jobs:
            if(!nav)clearRoute()}
 
           /* ---------- wiring ---------- */
-          function clearAll(){if(nav){msg('Tap ✕ to end navigation first');return}g('nvQ').value='';g('nvRes').hidden=true;clearRoute()}
+          function clearAll(){if(nav){msg('Tap ✕ to end navigation first');return}g('nvQ').value='';g('nvSearch').classList.remove('has');g('nvRes').hidden=true;clearRoute()}
           function backPress(){
           if(nav){msg('Tap ✕ to end navigation first');return true}
           if(!g('nvRes').hidden){g('nvRes').hidden=true;return true}
@@ -2196,7 +2349,8 @@ jobs:
           function fmtT(s){s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h+':'+String(m).padStart(2,'0')}
           function ago(t){const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?s+' s ago':s<3600?Math.round(s/60)+' min ago':Math.round(s/3600)+' h ago'}
           /* ---- settings ---- */
-          const DEF={radio:false,voice:true,roads:true,places:true,districts:true,states:true,hood:false,attr:true,friendsSay:true,news:true,facts:true,nonstop:true,rate:1,limit:0,trip:0};
+          const DEF={radio:false,voice:true,roads:true,places:true,districts:true,states:true,hood:false,attr:true,friendsSay:true,news:true,facts:true,nonstop:true,wx:true,level:'chatty',mapStyle:'auto',brk:0,rate:1,limit:0,trip:0};
+          const LEVELS={quiet:{roads:false,hood:false,places:true,districts:false,states:true,attr:false,news:false,facts:false,nonstop:false,wx:true,friendsSay:true},normal:{roads:true,hood:false,places:true,districts:true,states:true,attr:true,news:false,facts:false,nonstop:false,wx:true,friendsSay:true},chatty:{roads:true,hood:false,places:true,districts:true,states:true,attr:true,news:true,facts:true,nonstop:true,wx:true,friendsSay:true}};
           let set=Object.assign({},DEF,ls.get('rw_set',{}));
           const saveSet=()=>ls.set('rw_set',set);
           /* ---- small helpers ---- */
@@ -2211,10 +2365,10 @@ jobs:
           const Q=[];let busyUntil=0;
           function speakNow(text){
            if(!set.voice)return;
-           try{if(TTSP)TTSP.speak({text,flush:false,rate:+(set.rate*(0.97+Math.random()*0.06)).toFixed(3)}).catch(()=>{});else if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(text);u.rate=set.rate;speechSynthesis.speak(u)}}catch(e){}}
+           try{if(TTSP)TTSP.speak({text,flush:false,rate:set.rate,pitch:1,pause:Math.round(BEAT/2)}).catch(()=>{});else if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(text);u.rate=set.rate;speechSynthesis.speak(u)}}catch(e){}}
           const BEAT=667; /* 90 beats per minute: every gap between items is a whole number of beats */
           let pT=0;
-          function enqueue(text,kind,pri,ttl){if(!text||!set.radio)return;Q.push({text,kind,pri:pri||1,t:Date.now(),ttl:ttl||60000});if(!pT)pT=setTimeout(pump,60)}
+          function enqueue(text,kind,pri,ttl,force){if(!text||(!set.radio&&!force))return;Q.push({text,kind,pri:pri||1,t:Date.now(),ttl:ttl||60000});if(!pT)pT=setTimeout(pump,60)}
           function pump(){
            pT=0;const now=Date.now();
            for(let i=Q.length-1;i>=0;i--)if(now-Q[i].t>Q[i].ttl)Q.splice(i,1);
@@ -2246,9 +2400,11 @@ jobs:
            if(lastFx){const d=hav(lastFx.p,np),dt=(t-lastFx.t)/1000;
             if(spd>.8&&acc<=50&&d<3000&&dt>0&&dt<30){trip.d+=d;trip.t+=dt;if(spd>trip.max&&acc<=30&&spd<100)trip.max=spd}}
            lastFx={p:np,t};
+           const first=!cur;
            cur={la:np[0],lo:np[1],spd,hd:hdg,acc,alt:c.altitude,t};
+           if(first)uiWhere();
            if(Date.now()-tripSaveT>10000){tripSaveT=Date.now();ls.set('rw_trip',trip)}
-           uiSpeed();limitTick();tripTick();radioTick();attrTick();attrPick();frTick();dirDue()}
+           uiSpeed();limitTick();tripTick();radioTick();attrTick();attrPick();frTick();dirDue();brkTick();wxTick();mapStyleTick()}
           function uiSpeed(){
            if(document.hidden)return;
            const sv=spdV(spd),v=Math.round(sv),lim=set.limit>0?set.limit:0,over=!!lim&&sv>lim+1;
@@ -2262,11 +2418,11 @@ jobs:
            setT('rwDist',imp()?(trip.d/1609.34).toFixed(1):(trip.d/1000).toFixed(1));setT('rwDistU',imp()?'mi':'km');
            setT('rwTime',fmtT(trip.t))}
           function limitTick(){
-           if(!set.limit||!set.radio)return;
+           if(!set.limit)return;
            const s=spdV(spd);
            if(s<set.limit-3)overArm=true;
            if(s>set.limit+1&&overArm&&Date.now()-overAt>30000){overArm=false;overAt=Date.now();
-            enqueue('Speed alert. You are doing '+Math.round(s)+(imp()?' miles per hour':' kilometres per hour')+'. The limit you set is '+set.limit+'.','alert',9,8000)}}
+            enqueue('Speed alert. You are doing '+Math.round(s)+(imp()?' miles per hour':' kilometres per hour')+'. The limit you set is '+set.limit+'.','alert',9,8000,true)}}
           function tripTick(){
            if(!set.trip||!set.radio)return;const step=set.trip*(imp()?1609.34:1000);
            if(!nextTripAt)nextTripAt=(Math.floor(trip.d/step)+1)*step;
@@ -2390,6 +2546,52 @@ jobs:
            const moving=cur.spd>3&&cur.hd!=null,dir=moving?(Math.abs(rel)<30?'ahead':rel>0?'on your right':'on your left'):'to the '+cardW(b);
            enqueue('Nearby, '+sayD(d)+' '+dir+': '+clean(x.title)+'. '+blurb(x.txt),'attr',1,90000);uiAttr()}
 
+          /* =================== rider extras: rest breaks, weather, night map =================== */
+          let rideSince=0,stopSince=0,lastBrk=0;
+          function brkTick(){
+           const now=Date.now();
+           if(spd>1.5){stopSince=0;if(!rideSince)rideSince=now}
+           else{if(!stopSince)stopSince=now;if(now-stopSince>5*60000){rideSince=0;lastBrk=0}}
+           if(!set.brk||!rideSince)return;
+           if(now-Math.max(rideSince,lastBrk)>=set.brk*60000){
+            lastBrk=now;const h=Math.round((now-rideSince)/3600000*2)/2;
+            enqueue('You have been riding for '+(h<=1?'about an hour':h+' hours')+'. A short break and some water would do you good.','alert',7,90000,true)}}
+          const WMO={0:'clear sky',1:'mostly clear',2:'partly cloudy',3:'overcast',45:'foggy',48:'foggy',51:'light drizzle',53:'drizzle',55:'heavy drizzle',56:'freezing drizzle',57:'freezing drizzle',61:'light rain',63:'rain',65:'heavy rain',66:'freezing rain',67:'freezing rain',71:'light snow',73:'snow',75:'heavy snow',77:'snow grains',80:'rain showers',81:'rain showers',82:'heavy rain showers',85:'snow showers',86:'snow showers',95:'a thunderstorm',96:'a thunderstorm with hail',99:'a thunderstorm with hail'};
+          let wx=null,wxT=0,wxBusy=false,lastRain=0,lastWxSay=0;
+          const cap=s=>s?s.charAt(0).toUpperCase()+s.slice(1):s;
+          async function fetchWx(){
+           if(!cur||wxBusy)return wx;wxBusy=true;wxT=Date.now();
+           try{
+            const j=await jget('https://api.open-meteo.com/v1/forecast?latitude='+cur.la.toFixed(3)+'&longitude='+cur.lo.toFixed(3)+'&current=temperature_2m,weather_code,wind_speed_10m,precipitation&hourly=precipitation_probability&forecast_hours=3&timezone=auto',9000);
+            const k=j.current||{},pr=(j.hourly&&j.hourly.precipitation_probability)||[0];
+            wx={t:k.temperature_2m,code:k.weather_code,wind:k.wind_speed_10m,rain:k.precipitation||0,prob:Math.max.apply(null,pr)};uiWx()}
+           catch(e){}
+           wxBusy=false;return wx}
+          function wxText(){
+           const w=wx;if(!w||typeof w.t!=='number')return'';
+           const tmp=imp()?Math.round(w.t*9/5+32):Math.round(w.t),wind=imp()?Math.round(w.wind*0.621)+' miles per hour':Math.round(w.wind)+' kilometres per hour';
+           return(WMO[w.code]||'fair weather')+', '+tmp+' degrees, wind '+wind}
+          function uiWx(){const e=$('rwWx');if(e)e.textContent=wx?'🌤 '+cap(wxText())+(wx.prob>=30?' · rain chance '+wx.prob+'%':''):''}
+          function wxTick(){
+           if(!set.wx||!set.radio||!cur)return;
+           const now=Date.now();
+           if(now-wxT>15*60000)fetchWx().then(()=>{
+            if(!wx)return;
+            if(wx.rain>0.1&&now-lastRain>30*60000){lastRain=now;enqueue('It is raining here. Ride carefully, the road can be slippery.','alert',5,60000)}
+            else if(wx.prob>=65&&now-lastRain>45*60000){lastRain=now;enqueue('Rain is likely within the hour. You may want to cover up or find shelter.','alert',4,60000)}})}
+          async function wxItem(){
+           if(!set.wx||Date.now()-lastWxSay<25*60000)return null;
+           if(!wx||Date.now()-wxT>15*60000)await fetchWx();
+           if(!wx||!wxText())return null;lastWxSay=Date.now();
+           return{kind:'info',gap:2,lines:['Weather check. '+cap(wxText())+'.']}}
+          function isNight(){const h=new Date().getHours();return h<6||h>=18}
+          let msT=0;
+          function mapStyleTick(){if(Date.now()-msT<600000)return;msT=Date.now();applyMapStyle()}
+          function applyMapStyle(){
+           const m=set.mapStyle,night=m==='night'||(m==='auto'&&isNight()),el=$('nvMap');
+           if(el)el.classList.toggle('night',night);
+           setT('mMap',m==='auto'?'Auto':m==='night'?'Night':'Day')}
+
           /* =================== programme director: keeps the station talking, news included =================== */
           const NETP=plug('Net');
           const toldN=ls.get('rw_toldn',{}),toldF={},newsC={};
@@ -2448,10 +2650,10 @@ jobs:
            return{kind:'info',gap:2,lines:[pick(['You are listening to RoadWave F M, non-stop on the road.','This is RoadWave F M. Stay with us.'])]}}
           async function pickItem(){
            let it=timeItem()||identItem();if(it)return it;
-           const order=['news','fact','pulse','news'];
+           const order=['news','fact','wx','pulse','news'];
            for(let i=0;i<order.length;i++){
             const k=order[(rot+i)%order.length];
-            it=k==='news'?await newsItem():k==='fact'?await factItem():pulseItem();
+            it=k==='news'?await newsItem():k==='fact'?await factItem():k==='wx'?await wxItem():pulseItem();
             if(it){rot=(rot+i+1)%order.length;return it}}
            return null}
           function dirDue(){
@@ -2481,11 +2683,11 @@ jobs:
            el.innerHTML=cands.map(x=>({x,d:np?hav(np,[x.la,x.lo]):0})).sort((a,b)=>a.d-b.d).slice(0,10).map(e=>'<div class="li"><div class="tx"><b>'+esc(e.x.title)+'</b><small>'+(np?fmtD(e.d)+' '+cardS(brg(np,[e.x.la,e.x.lo]))+' · ':'')+esc(e.x.desc)+'</small></div><button data-go="'+e.x.id+'">Go</button></div>').join('')}
           function drawAttr(){
            const m=NAVJS.getMap&&NAVJS.getMap();if(!m||!window.L)return;
-           if(!aLayer)aLayer=L.layerGroup().addTo(m);
+           if(!aLayer)aLayer=window.L.layerGroup().addTo(m);
            aLayer.clearLayers();aMk={};
            if(!set.radio||!set.attr)return;
            for(const x of cands){
-            const mk=L.marker([x.la,x.lo],{icon:L.divIcon({html:'<div class="atm">⭐</div>',className:'',iconSize:[26,26],iconAnchor:[13,13]})});
+            const mk=window.L.marker([x.la,x.lo],{icon:window.L.divIcon({html:'<div class="atm">⭐</div>',className:'',iconSize:[26,26],iconAnchor:[13,13]})});
             const box=document.createElement('div');box.style.minWidth='170px';
             const h=document.createElement('b');h.textContent=x.title;box.appendChild(h);
             if(x.desc){const s=document.createElement('div');s.style.cssText='font-size:12px;color:#666;margin:2px 0 6px';s.textContent=x.desc;box.appendChild(s)}
@@ -2526,12 +2728,12 @@ jobs:
             else if(d>500)nearSt[u]='far'}}
           function drawFriends(){
            const m=NAVJS.getMap&&NAVJS.getMap();if(!m||!window.L)return;
-           if(!fLayer)fLayer=L.layerGroup().addTo(m);
+           if(!fLayer)fLayer=window.L.layerGroup().addTo(m);
            const seen={};
            for(const u in mem){const f=mem[u];seen[u]=1;const old=Date.now()-f.t>180000;
-            const ic=L.divIcon({html:'<div class="frm'+(old?' old':'')+'" style="--c:'+f.c+'"><b>'+esc((f.n.charAt(0)||'?').toUpperCase())+'</b><span>'+esc(f.n)+(old?' · '+ago(f.t):f.sp>1?' · '+Math.round(spdV(f.sp))+' '+spdU():'')+'</span></div>',className:'',iconSize:[34,34],iconAnchor:[17,17]});
+            const ic=window.L.divIcon({html:'<div class="frm'+(old?' old':'')+'" style="--c:'+f.c+'"><b>'+esc((f.n.charAt(0)||'?').toUpperCase())+'</b><span>'+esc(f.n)+(old?' · '+ago(f.t):f.sp>1?' · '+Math.round(spdV(f.sp))+' '+spdU():'')+'</span></div>',className:'',iconSize:[34,34],iconAnchor:[17,17]});
             if(fmk[u]){fmk[u].setLatLng([f.la,f.lo]);fmk[u].setIcon(ic)}
-            else{fmk[u]=L.marker([f.la,f.lo],{icon:ic,zIndexOffset:500}).addTo(fLayer);fmk[u].bindPopup(()=>friendPop(u))}}
+            else{fmk[u]=window.L.marker([f.la,f.lo],{icon:ic,zIndexOffset:500}).addTo(fLayer);fmk[u].bindPopup(()=>friendPop(u))}}
            for(const u in fmk)if(!seen[u]){fLayer.removeLayer(fmk[u]);delete fmk[u]}}
           function friendPop(u){
            const f=mem[u],box=document.createElement('div');if(!f)return box;
@@ -2576,7 +2778,7 @@ jobs:
            const m=NAVJS.getMap&&NAVJS.getMap(),pts=Object.values(mem).map(f=>[f.la,f.lo]);if(cur)pts.push([cur.la,cur.lo]);
            if(!m||!pts.length||!window.L){toast('No friends on the map yet');return}
            showTab('map');NAVJS.free();
-           if(pts.length===1)m.setView(pts[0],15);else m.fitBounds(L.latLngBounds(pts),{padding:[70,70],maxZoom:16})}
+           if(pts.length===1)m.setView(pts[0],15);else m.fitBounds(window.L.latLngBounds(pts),{padding:[70,70],maxZoom:16})}
           function focusFriend(u){const f=mem[u],m=NAVJS.getMap();if(!f||!m)return;showTab('map');NAVJS.free();m.setView([f.la,f.lo],16);if(fmk[u])fmk[u].openPopup()}
           function wireFriends(){
            $('frName').onchange=()=>{prof.name=$('frName').value.trim().slice(0,20);ls.set('rw_prof',prof);if(grp){pubAt=0;frTick()}};
@@ -2716,10 +2918,72 @@ jobs:
            $('anNotif').onclick=()=>{if(SYS)SYS.open({what:'notif'});toast('Switch on RoadWave, then come back')};
            document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tab==='radio')anLoad()});
            anLoad()}
+          /* =================== nearby services (fuel, food, medical, ATM) =================== */
+          const NEARQ={fuel:'[amenity=fuel]',food:'[amenity~"^(restaurant|cafe|fast_food|food_court)$"]',med:'[amenity~"^(hospital|clinic|pharmacy|doctors)$"]',atm:'[amenity~"^(atm|bank)$"]'};
+          const NEARN={fuel:'Fuel stations',food:'Food and drink',med:'Medical help',atm:'ATMs and banks'};
+          const NEARS={fuel:'Fuel station',food:'Eatery',med:'Medical',atm:'ATM or bank'};
+          let nearCat='fuel';const nearC={};
+          function setNear(h){const e=$('nearList');if(e)e.innerHTML=h}
+          async function nearLoad(){
+           setT('nearT',NEARN[nearCat]+' nearby');
+           if(!cur){setNear('<p class="sub">Waiting for GPS…</p>');return}
+           const cat=nearCat,key=cat+Math.round(cur.la*60)+':'+Math.round(cur.lo*60);
+           if(nearC[key]&&Date.now()-nearC[key].t<10*60000){renderNear(nearC[key].items);return}
+           setNear('<p class="sub">Searching around you…</p>');
+           const q='[out:json][timeout:15];(node(around:7000,'+cur.la.toFixed(5)+','+cur.lo.toFixed(5)+')'+NEARQ[cat]+';way(around:7000,'+cur.la.toFixed(5)+','+cur.lo.toFixed(5)+')'+NEARQ[cat]+';);out center 40;';
+           let j=null;
+           for(const host of ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter']){
+            try{j=await jget(host+'?data='+encodeURIComponent(q),16000);if(j&&j.elements)break}catch(e){}}
+           if(!j||!j.elements){setNear('<p class="sub">Could not load places. Check your internet and try again.</p>');return}
+           const np=[cur.la,cur.lo],items=j.elements.map(e=>{const la=e.lat!=null?e.lat:e.center&&e.center.lat,lo=e.lon!=null?e.lon:e.center&&e.center.lon,t=e.tags||{};
+            return la==null?null:{name:t.name||t.brand||t.operator||NEARS[cat],la,lo,hours:t.opening_hours||'',d:hav(np,[la,lo])}}).filter(Boolean).sort((a,b)=>a.d-b.d).slice(0,15);
+           nearC[key]={t:Date.now(),items};
+           if(cat===nearCat)renderNear(items)}
+          function renderNear(items){
+           const np=cur?[cur.la,cur.lo]:null;
+           setNear(items.length?items.map((x,i)=>'<div class="li"><div class="tx"><b>'+esc(x.name)+'</b><small>'+(np?fmtD(x.d)+' '+cardS(brg(np,[x.la,x.lo])):'')+(x.hours?' · '+esc(x.hours.slice(0,40)):'')+'</small></div><button data-n="'+i+'">Go</button></div>').join(''):'<p class="sub">Nothing found within 7 km.</p>');
+           renderNear.items=items}
+          function wireNear(){
+           $('nearCat').onclick=e=>{const b=e.target.closest('button');if(!b)return;nearCat=b.dataset.c;document.querySelectorAll('#nearCat button').forEach(x=>x.classList.toggle('on',x===b));nearLoad()};
+           $('nearList').onclick=e=>{const b=e.target.closest('button');if(!b)return;const x=(renderNear.items||[])[+b.dataset.n];if(x){showTab('map');NAVJS.go(x.la,x.lo,x.name)}}}
+          /* =================== recent destinations =================== */
+          function recent(la,lo,name){
+           name=String(name||'').trim();if(!name||typeof la!=='number')return;
+           const r=ls.get('rw_recent',[]).filter(x=>x.n!==name);r.unshift({n:name.slice(0,60),la,lo});ls.set('rw_recent',r.slice(0,6))}
+          function renderRecent(){
+           const r=ls.get('rw_recent',[]),el=$('nvRes');if(!r.length)return;
+           el.hidden=false;el.dataset.rc='1';
+           el.innerHTML='<div class="rcH" style="font-size:12px;color:#9aa3ad;padding:8px 12px">Recent places</div>'+r.map((x,i)=>'<div data-r="'+i+'" style="padding:12px;border-top:1px solid #2a313b">🕘 '+esc(x.n)+'</div>').join('')}
+          function wireRecent(){
+           const q=$('nvQ'),el=$('nvRes');
+           q.addEventListener('focus',()=>{if(!q.value)renderRecent()});
+           q.addEventListener('blur',()=>setTimeout(()=>{if(el.dataset.rc&&el.firstChild&&el.firstChild.className==='rcH'){el.hidden=true;el.dataset.rc=''}},250));
+           el.addEventListener('click',e=>{const d=e.target.closest('[data-r]');if(!d||!el.dataset.rc)return;const x=ls.get('rw_recent',[])[+d.dataset.r];if(x){el.hidden=true;el.dataset.rc='';q.blur();NAVJS.go(x.la,x.lo,x.n)}})}
+          /* =================== voice picker =================== */
+          async function loadVoices(){
+           const box=$('rwVoiceBox');if(!box)return;box.hidden=!TTSP;if(!TTSP)return;
+           let r;try{r=await TTSP.voices()}catch(e){return}
+           const list=(r&&r.list)||[],sel=$('rwVoicePick');
+           const ql=q=>q>=500?'very high':q>=400?'high':q>=300?'normal':'basic';
+           list.sort((a,b)=>(b.quality-a.quality)||(a.net-b.net));
+           sel.innerHTML='<option value="">Automatic (best installed)</option>'+list.map(v=>'<option value="'+esc(v.name)+'">'+esc(v.lang+' · '+v.name.split('#').pop().replace(/-local$/,'')+' · '+(v.net?'online':'offline')+' · '+ql(v.quality))+'</option>').join('');
+           sel.value=r.chosen||''}
+          function wireVoice(){
+           const sel=$('rwVoicePick');if(!sel)return;
+           sel.onchange=async()=>{try{await TTSP.setVoice({name:sel.value})}catch(e){}speakNow('Hello. This is how I will sound on the road.')};
+           $('rwVoiceTest').onclick=()=>speakNow('Now entering a new town. Take the second exit, and ride safe.')}
+          /* =================== touch lock (gloves and rain) =================== */
+          let lockOn=false,lockT=0;
+          function lockScreen(){lockOn=true;closeMenu();$('lock').hidden=false}
+          function unlockScreen(){lockOn=false;$('lock').hidden=true}
+          function wireLock(){
+           const b=$('lockB');
+           b.addEventListener('pointerdown',()=>{b.classList.add('hold');clearTimeout(lockT);lockT=setTimeout(()=>{b.classList.remove('hold');unlockScreen()},1000)});
+           for(const ev of ['pointerup','pointercancel','pointerleave'])b.addEventListener(ev,()=>{clearTimeout(lockT);b.classList.remove('hold')})}
           /* =================== screens, menu, screen-off mode, power =================== */
           let tab='map',navOn=false,dark=false,svcOn=false,menuOpen=false,tapT=0;
           const DRV=plug('Drive');
-          const PAGES={map:'pgMap',radio:'pgRadio',friends:'pgFriends',signal:'app'};
+          const PAGES={map:'pgMap',radio:'pgRadio',friends:'pgFriends',near:'pgNear',signal:'app'};
           /* The screen stays on only while navigating, and never in screen-off mode. */
           function updateAwake(){const on=navOn&&!dark;if(typeof SIG!=='undefined'&&SIG){try{SIG.keepAwake({on})}catch(e){}}}
           /* A background service (GPS + announcements with the screen off) runs only while it is needed. */
@@ -2747,11 +3011,13 @@ jobs:
            document.querySelectorAll('.drvnav [data-t]').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
            window.RW_SIG=(t==='signal');
            if(t==='map'){NAVJS.resize();drawFriends()}
-           if(t==='signal'){try{showPage(page)}catch(e){}if(window.RW_FL===false){window.RW_FL=true;requestAnimationFrame(frame)}pageChanged(page)}else wfStop();
-           if(t==='radio'){uiSpeed();uiAttr();uiWhere();anLoad()}
+           if(t==='signal'){try{showPage(page)}catch(e){}ovFit();if(window.RW_FL===false){window.RW_FL=true;requestAnimationFrame(frame)}pageChanged(page)}else wfStop();
+           if(t==='radio'){uiSpeed();uiAttr();uiWhere();anLoad();loadVoices();uiWx();if(set.wx&&cur&&Date.now()-wxT>15*60000)fetchWx()}
+           if(t==='near')nearLoad();
            if(t==='friends')uiFrAll();
            if(grp&&(t==='map'||t==='friends'))schedulePoll(300)}
-          function pageChanged(p){if(tab==='signal'&&p==='wifi')wfStart();else wfStop()}
+          function ovFit(){const o=$('ov'),hd=document.querySelector('#app header');if(!o||!hd)return;o.style.top=(hd.offsetTop+hd.offsetHeight+6)+'px';o.classList.toggle('x',page==='wifi')}
+          function pageChanged(p){if(tab==='signal'&&p==='wifi')wfStart();else wfStop();setTimeout(ovFit,0)}
           function radioOn(){
            started=false;pend={};lastG=null;lastAF=null;aNext=0;gNext=0;cands=[];placeEver=false;
            loc={road:'',hood:'',place:'',ptype:'',district:'',dtype:'',state:'',country:''};
@@ -2765,22 +3031,30 @@ jobs:
            document.querySelectorAll('#rwTripSel button').forEach(b=>b.classList.toggle('on',+b.dataset.n===set.trip));
            document.querySelectorAll('#rwUnits button').forEach(b=>b.classList.toggle('on',(b.dataset.u==='ft')===imp()));
            setT('rwLim',set.limit?set.limit+' '+spdU():'Off');
+           document.querySelectorAll('#rwLevel button').forEach(b=>b.classList.toggle('on',b.dataset.l===set.level));
+           document.querySelectorAll('#rwBrk button').forEach(b=>b.classList.toggle('on',+b.dataset.b===set.brk));
+           applyMapStyle();
            uiWhere();uiSpeed();drawAttr();uiAttr();syncSvc()}
           function wireUI(){
-           $('rwAir').onclick=()=>{set.radio=!set.radio;saveSet();if(set.radio)radioOn();else Q.length=0;applySet();toast(set.radio?'On air':'Off air')};
+           $('rwAir').onclick=()=>{set.radio=!set.radio;saveSet();if(set.radio)radioOn();else{Q.length=0;if(TTSP)TTSP.stop().catch(()=>{})}applySet();toast(set.radio?'On air':'Off air')};
            $('nvMenuB').onclick=e=>{e.stopPropagation();menuOpen?closeMenu():openMenu()};
            $('nvMenu').onclick=e=>{const b=e.target.closest('button');if(!b)return;const m=b.dataset.m;closeMenu();
-            if(m==='air')$('rwAir').click();else if(m==='radio'||m==='friends'||m==='signal')showTab(m);else if(m==='dark')darkOn()};
+            if(m==='air')$('rwAir').click();else if(m==='radio'||m==='friends'||m==='signal'||m==='near')showTab(m);else if(m==='dark')darkOn();
+            else if(m==='lock')lockScreen();else if(m==='share')$('frOnce').click();
+            else if(m==='style'){set.mapStyle=set.mapStyle==='auto'?'night':set.mapStyle==='night'?'day':'auto';saveSet();applyMapStyle()}};
            document.addEventListener('pointerdown',e=>{if(menuOpen&&!$('nvMenu').contains(e.target)&&e.target.id!=='nvMenuB')closeMenu()},true);
            $('dComp').onclick=()=>{NAVJS.orient();uiSpeed()};
            document.querySelectorAll('.drvnav').forEach(n=>n.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.back!==undefined)showTab('map');else if(b.dataset.t)showTab(b.dataset.t)});
            $('bBack').onclick=()=>showTab('map');
+           $('nvQ').addEventListener('input',e=>$('nvSearch').classList.toggle('has',!!e.target.value));
            $('dark').onclick=()=>{const n=Date.now();if(n-tapT<450)darkOff();else{tapT=n;hintDark()}};
            document.addEventListener('visibilitychange',()=>{if(document.hidden)return;if(dark)hintDark();uiSpeed();uiWhere();uiAttr();if(grp)schedulePoll(300)});
-           $('rwVoice').onclick=()=>{set.voice=!set.voice;saveSet();applySet()};
+           $('rwVoice').onclick=()=>{set.voice=!set.voice;saveSet();if(!set.voice&&TTSP)TTSP.stop().catch(()=>{});applySet()};
+           $('rwLevel').onclick=e=>{const b=e.target.closest('button');if(!b)return;Object.assign(set,LEVELS[b.dataset.l]);set.level=b.dataset.l;saveSet();if(set.radio){aNext=0;lastAF=null}applySet()};
+           $('rwBrk').onclick=e=>{const b=e.target.closest('button');if(!b)return;set.brk=+b.dataset.b;rideSince=rideSince||(spd>1.5?Date.now():0);lastBrk=0;saveSet();applySet()};
            $('rwHere').onclick=sayHere;$('rwNext').onclick=nextStop;
            $('rwTrip').onclick=()=>{trip={d:0,t:0,max:0,t0:Date.now()};nextTripAt=0;ls.set('rw_trip',trip);uiSpeed();toast('New trip started')};
-           document.querySelectorAll('#pgRadio input[data-k]').forEach(i=>i.onchange=()=>{set[i.dataset.k]=i.checked;saveSet();if(i.dataset.k==='attr'&&i.checked){aNext=0;lastAF=null}applySet()});
+           document.querySelectorAll('#pgRadio input[data-k]').forEach(i=>i.onchange=()=>{set[i.dataset.k]=i.checked;set.level='custom';saveSet();if(i.dataset.k==='attr'&&i.checked){aNext=0;lastAF=null}applySet()});
            $('rwRate').onclick=e=>{const b=e.target.closest('button');if(!b)return;set.rate=+b.dataset.r;saveSet();applySet();speakNow('This is how I sound.')};
            $('rwTripSel').onclick=e=>{const b=e.target.closest('button');if(!b)return;set.trip=+b.dataset.n;nextTripAt=0;saveSet();applySet()};
            $('rwUnits').onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=document.querySelector('[data-un="'+b.dataset.u+'"]');if(t)t.click();nextTripAt=0;applySet()};
@@ -2789,6 +3063,7 @@ jobs:
            $('rwAttr').onclick=e=>{const b=e.target.closest('button');if(!b)return;const x=cands.find(c=>String(c.id)===b.dataset.go);if(x){showTab('map');NAVJS.go(x.la,x.lo,x.title)}};
            $('dGauge').onclick=()=>toast('Top '+Math.round(spdV(trip.max))+' · Avg '+(trip.t>5?Math.round(spdV(trip.d/trip.t)):0)+' '+spdU()+' · '+fmtD(trip.d)+' · '+fmtT(trip.t))}
           function back(){
+           if(lockOn){toast('Hold the lock button to unlock');return true}
            if(dark){darkOff();return true}
            if(menuOpen){closeMenu();return true}
            const sh=$('sheet');if(sh&&!sh.hidden)return false;
@@ -2796,10 +3071,10 @@ jobs:
            return NAVJS.back()}
           function init(){
            window.RW_SIG=false;
-           wireUI();wireFriends();wireWifi();wireAnn();applySet();uiFrAll();uiSpeed();
+           wireUI();wireFriends();wireWifi();wireAnn();wireNear();wireRecent();wireVoice();wireLock();applySet();uiFrAll();uiSpeed();
            NAVJS.open();showTab('map');
            if(grp)startFr()}
-          return{fix,back,showTab,awake:()=>navOn&&!dark,navState,pageChanged,init,_t:{force(){nextDirAt=0;busyUntil=0},pump,norm,applyAddr,announceChanges,okAttr,blurb,fmtD,sayD,clean,Q,get loc(){return loc},get started(){return started}}}
+          return{fix,back,showTab,awake:()=>navOn&&!dark,navState,pageChanged,recent,init,_t:{force(){nextDirAt=0;busyUntil=0},pump,norm,applyAddr,announceChanges,okAttr,blurb,fmtD,sayD,clean,Q,get loc(){return loc},get started(){return started}}}
           })();
 
           RW.init();
