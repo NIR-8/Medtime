@@ -90,8 +90,8 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
             }
         }
     }
-    fun remove(id:Long) { writableDatabase.delete("medicine","id=?",arrayOf("$id")); writableDatabase.delete("taken","medicine_id=?",arrayOf("$id")) }
-    fun clearAll() { writableDatabase.delete("taken",null,null); writableDatabase.delete("medicine",null,null) }
+    fun remove(id:Long) { writableDatabase.delete("medicine","id=?",arrayOf("$id")); writableDatabase.delete("taken","medicine_id=?",arrayOf("$id")); writableDatabase.delete("missed","medicine_id=?",arrayOf("$id")) }
+    fun clearAll() { writableDatabase.delete("taken",null,null); writableDatabase.delete("missed",null,null); writableDatabase.delete("medicine",null,null) }
 }
 object Alarms {
     private val defaults = listOf("08:00","13:00","19:00")
