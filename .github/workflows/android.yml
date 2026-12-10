@@ -40,6 +40,10 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build debug APK
+        env:
+          MEDTIME_KEYSTORE_PASSWORD: ${{ secrets.MEDTIME_KEYSTORE_PASSWORD }}
+          MEDTIME_KEY_ALIAS: ${{ secrets.MEDTIME_KEY_ALIAS }}
+          MEDTIME_KEY_PASSWORD: ${{ secrets.MEDTIME_KEY_PASSWORD }}
         run: gradle :app:assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
