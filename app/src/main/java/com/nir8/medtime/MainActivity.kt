@@ -25,7 +25,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 1) {
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1)) }
     }
     fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean) {
-        writableDatabase.execSQL("INSERT INTO medicine(name,instruction,method,morning,afternoon,evening) VALUES(?,?,?,?,?,?,?)",
+        writableDatabase.execSQL("INSERT INTO medicine(name,instruction,method,morning,afternoon,evening) VALUES(?,?,?,?,?,?)",
             arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0))
     }
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
@@ -39,7 +39,7 @@ object Alarms {
     fun time(c:Context,s:Int)=LocalTime.parse(prefs(c).getString("time$s",defaults[s])!!)
     fun gap(c:Context)=prefs(c).getInt("gap",15)
     fun doseTime(c:Context,m:Medicine,s:Int):LocalTime {
-        val group=Store(c).all().filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }
+        val group=Store(c).use { db -> db.all().filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} } }
         val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
         return time(c,s).plusMinutes((index*gap(c)).toLong())
     }
