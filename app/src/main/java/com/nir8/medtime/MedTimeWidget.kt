@@ -49,6 +49,7 @@ class MedTimeWidget : AppWidgetProvider() {
                     views.setTextViewText(R.id.widget_title, "MedTime")
                     views.setTextViewText(R.id.widget_medicine, if (medicines.isEmpty()) "No medicines added" else "All caught up!")
                     views.setTextViewText(R.id.widget_detail, if (medicines.isEmpty()) "Tap to open your schedule" else "Today's scheduled doses are recorded.")
+                    views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
                 } else {
                     val (medicine, slot) = chosen!!
@@ -58,6 +59,14 @@ class MedTimeWidget : AppWidgetProvider() {
                     val timing = if (chosenAt == Long.MAX_VALUE) "" else
                         java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(chosenAt))
                     views.setTextViewText(R.id.widget_detail, listOf(medicine.instruction, timing).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Time for your medicine" })
+                    val remaining=(chosenAt-now).coerceAtLeast(0L)
+                    if(remaining==0L) {
+                        views.setTextViewText(R.id.widget_countdown,"Due now")
+                    } else {
+                        views.setChronometer(R.id.widget_countdown, android.os.SystemClock.elapsedRealtime()+remaining, "%s", true)
+                        if(android.os.Build.VERSION.SDK_INT>=24) views.setChronometerCountDown(R.id.widget_countdown,true)
+                    }
+                    views.setViewVisibility(R.id.widget_countdown, android.view.View.VISIBLE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.VISIBLE)
                     val takenIntent = Intent(context, WidgetTakenReceiver::class.java)
                         .putExtra("id", medicine.id).putExtra("slot", slot)
