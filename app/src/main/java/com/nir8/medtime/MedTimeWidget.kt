@@ -1,80 +1,152 @@
 package com.nir8.medtime
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.widget.RemoteViews
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Date
 
 class MedTimeWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         updateAll(context)
     }
 
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        if (intent.action == ACTION_SESSION_REFRESH) updateAll(context)
+    }
+
     companion object {
+        private const val ACTION_SESSION_REFRESH = "com.nir8.medtime.WIDGET_SESSION_REFRESH"
+        private val slotNames = listOf("Morning", "Afternoon", "Evening")
+        private val timeFormatter = DateTimeFormatter.ofPattern("h:mm a")
+
+        private fun slotTime(context: Context, slot: Int): LocalTime = Alarms.time(context, slot)
+
+        private fun nextSlot(now: LocalDateTime): Int {
+            val today = LocalDate.now()
+            return (0..2).firstOrNull { slotTimePlaceholder(it).let { t -> LocalDateTime.of(today, t).isAfter(now) } } ?: 0
+        }
+
+        // Kept separate so the ordering is always based on the configured session times.
+        private fun slotTimePlaceholder(slot: Int): LocalTime = LocalTime.of(8, 0).plusHours(slot * 5L)
+
+        private fun scheduleSessionRefresh(context: Context, now: LocalDateTime) {
+            val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(context, MedTimeWidget::class.java).setAction(ACTION_SESSION_REFRESH)
+            val pending = PendingIntent.getBroadcast(
+                context, 719900, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val times = (0..2).map { slotTime(context, it) }
+            val today = LocalDate.now()
+            val next = times.map { LocalDateTime.of(today, it) }.filter { it.isAfter(now) }.minOrNull()
+                ?: LocalDateTime.of(today.plusDays(1), times.minOrNull()!!)
+            val trigger = next.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            if (Build.VERSION.SDK_INT >= 23) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending)
+            else manager.set(AlarmManager.RTC_WAKEUP, trigger, pending)
+        }
+
         fun updateAll(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val component = ComponentName(context, MedTimeWidget::class.java)
             val ids = manager.getAppWidgetIds(component)
             if (ids.isEmpty()) return
 
+            val now = LocalDateTime.now()
+            scheduleSessionRefresh(context, now)
+            val times = (0..2).map { slotTime(context, it) }
+            val today = LocalDate.now()
+            val activeSlot = (0..2).filter { !LocalDateTime.of(today, times[it]).isAfter(now) }
+                .maxByOrNull { times[it] }
+            val upcomingSlot = if (activeSlot == null) {
+                times.indices.minByOrNull { times[it] }!!
+            } else {
+                (activeSlot + 1).takeIf { it <= 2 }
+            }
+
             val db = Store(context)
             val medicines = db.all()
-            var chosen: Pair<Medicine, Int>? = null
-            var chosenAt = Long.MAX_VALUE
+            val sessionSlot = activeSlot ?: upcomingSlot!!
+            val group = medicines.filter {
+                when (sessionSlot) { 0 -> it.morning; 1 -> it.afternoon; else -> it.evening }
+            }
+            val nextMedicine = group.firstOrNull { !db.isDone(it.id, sessionSlot) }
+            val isSessionStarted = activeSlot != null
+            val allRecorded = nextMedicine == null
+            var chosenAt = 0L
             var chosenIsMedicineGap = false
-            val now = System.currentTimeMillis()
-            for (slot in 0..2) {
-                val group = medicines.filter {
-                    when (slot) { 0 -> it.morning; 1 -> it.afternoon; else -> it.evening }
+            if (nextMedicine != null) {
+                val saved = Alarms.prefs(context).getLong("nextAt_$sessionSlot", 0L)
+                val savedId = Alarms.prefs(context).getLong("nextId_$sessionSlot", -1L)
+                val isMedicineGap = group.indexOfFirst { it.id == nextMedicine.id } > 0 &&
+                    saved > 0L && savedId == nextMedicine.id && Alarms.gapEnabled(context)
+                chosenAt = if (isMedicineGap) saved else {
+                    val due = LocalDateTime.of(today, Alarms.doseTime(context, nextMedicine, sessionSlot))
+                    due.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                 }
-                val next = group.firstOrNull { !db.isDone(it.id, slot) } ?: continue
-                val saved = Alarms.prefs(context).getLong("nextAt_$slot", 0L)
-                val savedId = Alarms.prefs(context).getLong("nextId_$slot", -1L)
-                val isMedicineGap = group.indexOfFirst { it.id == next.id } > 0 &&
-                    saved > 0L && savedId == next.id && Alarms.gapEnabled(context)
-                val at = if (isMedicineGap) saved
-                         else Alarms.doseTime(context, next, slot).let { t ->
-                             val today = java.time.LocalDate.now()
-                             var dt = java.time.LocalDateTime.of(today, t)
-                             if (dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() < now)
-                                 dt = dt.plusDays(1)
-                             dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-                         }
-                if (at < chosenAt) { chosenAt = at; chosen = next to slot; chosenIsMedicineGap = isMedicineGap }
+                chosenIsMedicineGap = isMedicineGap
             }
             db.close()
 
+            val nextSessionSlot = if (activeSlot == null) sessionSlot else upcomingSlot
+            val nextSessionText = if (nextSessionSlot != null) {
+                "Next session starts at " + times[nextSessionSlot].format(timeFormatter)
+            } else {
+                "Next session starts tomorrow at " + times.minOrNull()!!.format(timeFormatter)
+            }
+
             ids.forEach { id ->
                 val views = RemoteViews(context.packageName, R.layout.widget_medtime)
-                if (chosen == null) {
-                    views.setTextViewText(R.id.widget_title, "MedTime")
-                    views.setTextViewText(R.id.widget_medicine, if (medicines.isEmpty()) "No medicines added" else "All caught up!")
-                    views.setTextViewText(R.id.widget_detail, if (medicines.isEmpty()) "Tap to open your schedule" else "Today's scheduled doses are recorded.")
+                if (medicines.isEmpty()) {
+                    views.setTextViewText(R.id.widget_title, "MEDTIME")
+                    views.setTextViewText(R.id.widget_medicine, "No medicines added")
+                    views.setTextViewText(R.id.widget_detail, "Tap to open your schedule")
                     views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
-                } else {
-                    val (medicine, slot) = chosen!!
-                    val slotName = listOf("Morning", "Afternoon", "Evening")[slot]
-                    views.setTextViewText(R.id.widget_title, "NEXT • $slotName")
-                    views.setTextViewText(R.id.widget_medicine, medicine.name)
-                    val timing = if (chosenAt == Long.MAX_VALUE) "" else
-                        java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(chosenAt))
-                    views.setTextViewText(R.id.widget_detail, listOf(medicine.instruction, timing).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Time for your medicine" })
+                } else if (allRecorded && isSessionStarted) {
+                    views.setTextViewText(R.id.widget_title, "SESSION COMPLETE")
+                    views.setTextViewText(R.id.widget_medicine, "${slotNames[sessionSlot]} session completed")
+                    views.setTextViewText(
+                        R.id.widget_detail,
+                        if (nextSessionSlot != null) nextSessionText
+                        else "All sessions for today are completed. Next session starts tomorrow at ${times.minOrNull()!!.format(timeFormatter)}."
+                    )
+                    views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
+                } else if (nextMedicine != null) {
+                    val slotName = slotNames[sessionSlot]
+                    views.setTextViewText(R.id.widget_title, if (isSessionStarted) "CURRENT SESSION • $slotName" else "UP NEXT • $slotName")
+                    views.setTextViewText(R.id.widget_medicine, nextMedicine.name)
+                    val timing = if (chosenAt > 0L) DateTimeFormatter.ofPattern("h:mm a")
+                        .format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(chosenAt), ZoneId.systemDefault())) else ""
+                    val detail = if (!isSessionStarted) {
+                        "Session starts at " + times[sessionSlot].format(timeFormatter)
+                    } else {
+                        listOf(nextMedicine.instruction, timing).filter { it.isNotBlank() }.joinToString(" • ")
+                            .ifBlank { "Time for your medicine" }
+                    }
+                    views.setTextViewText(R.id.widget_detail, detail)
                     if (chosenIsMedicineGap) {
-                        val remaining=(chosenAt-now).coerceAtLeast(0L)
-                        if(remaining==0L) {
-                            views.setTextViewText(R.id.widget_countdown,"Next medicine due now")
-                        } else if(android.os.Build.VERSION.SDK_INT>=24) {
-                            views.setChronometer(R.id.widget_countdown, android.os.SystemClock.elapsedRealtime()+remaining, "%s", true)
-                            views.setChronometerCountDown(R.id.widget_countdown,true)
+                        val remaining = (chosenAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                        if (remaining == 0L) {
+                            views.setTextViewText(R.id.widget_countdown, "Next medicine due now")
+                        } else if (Build.VERSION.SDK_INT >= 24) {
+                            views.setChronometer(R.id.widget_countdown, android.os.SystemClock.elapsedRealtime() + remaining, "%s", true)
+                            views.setChronometerCountDown(R.id.widget_countdown, true)
                         } else {
-                            val mins=(remaining/60000L)
-                            val hours=mins/60L
-                            val rest=mins%60L
-                            views.setTextViewText(R.id.widget_countdown,"Next medicine in ${hours}h ${rest}m")
+                            val mins = remaining / 60000L
+                            views.setTextViewText(R.id.widget_countdown, "Next medicine in ${mins / 60}h ${mins % 60}m")
                         }
                         views.setViewVisibility(R.id.widget_countdown, android.view.View.VISIBLE)
                     } else {
@@ -82,12 +154,19 @@ class MedTimeWidget : AppWidgetProvider() {
                     }
                     views.setViewVisibility(R.id.widget_taken, android.view.View.VISIBLE)
                     val takenIntent = Intent(context, WidgetTakenReceiver::class.java)
-                        .putExtra("id", medicine.id).putExtra("slot", slot)
+                        .putExtra("id", nextMedicine.id).putExtra("slot", sessionSlot)
                     val takenPending = PendingIntent.getBroadcast(
                         context, 700000 + id, takenIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
                     views.setOnClickPendingIntent(R.id.widget_taken, takenPending)
+                } else {
+                    // Before the first session starts, show its upcoming start rather than tomorrow's doses.
+                    views.setTextViewText(R.id.widget_title, "UP NEXT • ${slotNames[sessionSlot]}")
+                    views.setTextViewText(R.id.widget_medicine, "${slotNames[sessionSlot]} session")
+                    views.setTextViewText(R.id.widget_detail, "Starts at " + times[sessionSlot].format(timeFormatter))
+                    views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
                 }
                 val openIntent = PendingIntent.getActivity(
                     context, 710000 + id, Intent(context, MainActivity::class.java),
