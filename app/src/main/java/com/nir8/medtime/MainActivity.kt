@@ -10,6 +10,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -102,16 +105,56 @@ class ReminderReceiver: BroadcastReceiver() {
         db.close()
         if(first && medicine!=null) Alarms.scheduleOne(c,medicine,slot)
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if(Build.VERSION.SDK_INT>=26) nm.createNotificationChannel(NotificationChannel("medtime","Medicine reminders",NotificationManager.IMPORTANCE_HIGH))
+        if(Build.VERSION.SDK_INT>=26) {
+            val channel=NotificationChannel("medtime_alarm_v2","Medicine alarm reminders",NotificationManager.IMPORTANCE_HIGH)
+            channel.setSound(null,null)
+            nm.createNotificationChannel(channel)
+        }
+        val soundIntent=Intent(c,AlarmSoundService::class.java).putExtra("name",name)
+        if(Build.VERSION.SDK_INT>=26) c.startForegroundService(soundIntent) else c.startService(soundIntent)
         val open=PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),Intent(c,TakenReceiver::class.java).putExtra("id",id).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime") else Notification.Builder(c)
+        val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
         nm.notify((id*10+slot).toInt(),b.setSmallIcon(R.drawable.ic_notification).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
             .setContentText(instruction.ifBlank{"Time for your medicine"}).setContentIntent(open).setAutoCancel(true)
             .addAction(android.R.drawable.checkbox_on_background,"Taken",mark).build())
     }
 }
-class TakenReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ val id=i.getLongExtra("id",-1);val slot=i.getIntExtra("slot",0);Alarms.afterTaken(c,id,slot);(c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt()) } }
+
+class AlarmSoundService:Service() {
+    private var player:MediaPlayer?=null
+    override fun onBind(intent:Intent?)=null
+    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+        val nm=getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if(Build.VERSION.SDK_INT>=26) {
+            val channel=NotificationChannel("medtime_playback","Active medicine alarm",NotificationManager.IMPORTANCE_LOW)
+            channel.setSound(null,null)
+            nm.createNotificationChannel(channel)
+        }
+        val notification=if(Build.VERSION.SDK_INT>=26) Notification.Builder(this,"medtime_playback") else Notification.Builder(this)
+        startForeground(9001,notification.setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("MedTime alarm is ringing")
+            .setContentText("Open MedTime and tap Taken to stop the ringtone.")
+            .setOngoing(true).build())
+        if(player==null) try {
+            val uri=RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            player=MediaPlayer().apply {
+                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                setDataSource(this@AlarmSoundService,uri)
+                isLooping=true
+                setOnPreparedListener { it.start() }
+                setOnErrorListener { mp,_,_-> mp.release();player=null;stopSelf();true }
+                prepareAsync()
+            }
+        } catch(_:Exception) { stopSelf() }
+        return START_NOT_STICKY
+    }
+    override fun onDestroy() { player?.let { try{if(it.isPlaying)it.stop()}catch(_:Exception){};it.release() };player=null;super.onDestroy() }
+}
+
+class TakenReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ val id=i.getLongExtra("id",-1);val slot=i.getIntExtra("slot",0);Alarms.afterTaken(c,id,slot);c.stopService(Intent(c,AlarmSoundService::class.java));(c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt()) } }
 class BootReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ Alarms.schedule(c) } }
 
 class MainActivity:Activity() {
@@ -203,7 +246,7 @@ class MainActivity:Activity() {
                     val firstInSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull()?.id==m.id
                     val scheduleLabel=if(firstInSlot) Alarms.time(this@MainActivity,s).toString() else "10 min after previous is taken"
                     row.addView(txt(scheduleLabel,if(firstInSlot)14f else 11f,Palette.ink,firstInSlot).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
-                    if(db.taken(m.id,s))row.addView(txt("✓ Done",12f,Palette.green,true)) else row.addView(action("Taken"){Alarms.afterTaken(this@MainActivity,m.id,s);render()})
+                    if(db.taken(m.id,s))row.addView(txt("✓ Done",12f,Palette.green,true)) else row.addView(action("Taken"){Alarms.afterTaken(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));render()})
                     card.addView(row)
                 }
             }
