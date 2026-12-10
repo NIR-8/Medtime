@@ -19,8 +19,15 @@ class ImageCropActivity : Activity() {
         val uri = intent.getStringExtra("image_uri")?.let(Uri::parse)
         if (uri == null) { setResult(RESULT_CANCELED); finish(); return }
         try {
-            val source = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-                ?: throw IllegalArgumentException("Could not open photo")
+            val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+            contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}
+                ?: throw IllegalArgumentException("Could not read photo")
+            if(bounds.outWidth<=0 || bounds.outHeight<=0) throw IllegalArgumentException("Unsupported image")
+            var sample=1
+            while(bounds.outWidth/sample>2048 || bounds.outHeight/sample>2048) sample*=2
+            val options=BitmapFactory.Options().apply{inSampleSize=sample;inPreferredConfig=Bitmap.Config.ARGB_8888}
+            val source=contentResolver.openInputStream(uri)?.use{BitmapFactory.decodeStream(it,null,options)}
+                ?: throw IllegalArgumentException("Could not decode photo")
             val oriented = applyExifOrientation(source, uri)
             cropView = CropCanvasView(this, oriented)
         } catch (e: Exception) {
@@ -55,9 +62,14 @@ class ImageCropActivity : Activity() {
         root.addView(slider)
         val row=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER }
         val auto=Button(this).apply { text="Auto straighten"; setOnClickListener {
-            val a=cropView.estimateStraighten()
-            slider.progress=((a*10f)+150).roundToInt().coerceIn(0,300)
-            Toast.makeText(this@ImageCropActivity, "Suggested angle: ${"%.1f".format(a)}° — adjust if needed.", Toast.LENGTH_SHORT).show()
+            try {
+                isEnabled=false
+                val a=cropView.estimateStraighten()
+                slider.progress=((a*10f)+150).roundToInt().coerceIn(0,300)
+                Toast.makeText(this@ImageCropActivity, "Suggested angle: ${"%.1f".format(a)}° — check the preview.", Toast.LENGTH_SHORT).show()
+            } catch(e:Exception) {
+                Toast.makeText(this@ImageCropActivity, "Auto straighten could not analyse this photo. Use the slider instead.", Toast.LENGTH_LONG).show()
+            } finally { isEnabled=true }
         } }
         val reset=Button(this).apply { text="Reset"; setOnClickListener { slider.progress=150; cropView.resetCrop() } }
         row.addView(auto, LinearLayout.LayoutParams(0,-2,1f)); row.addView(reset, LinearLayout.LayoutParams(0,-2,1f))
@@ -82,6 +94,11 @@ class ImageCropActivity : Activity() {
             if(rotation==0f) bitmap else Bitmap.createBitmap(bitmap,0,0,bitmap.width,bitmap.height,Matrix().apply{postRotate(rotation)},true)
                 .also { if(it!==bitmap) bitmap.recycle() }
         } catch(_:Exception) { bitmap }
+    }
+
+    override fun onDestroy() {
+        if(::cropView.isInitialized) cropView.releaseBitmaps()
+        super.onDestroy()
     }
 
     private fun saveCrop() {
@@ -112,9 +129,11 @@ private class CropCanvasView(context: android.content.Context, private val origi
     private val minCrop=48f
 
     fun setAngle(value:Float) {
-        angle=value
+        if(kotlin.math.abs(value-angle)<0.05f) return
+        val next=Bitmap.createBitmap(original,0,0,original.width,original.height,Matrix().apply{postRotate(value)},true)
         if(rotated!==original) rotated.recycle()
-        rotated=Bitmap.createBitmap(original,0,0,original.width,original.height,Matrix().apply{postRotate(angle)},true)
+        rotated=next
+        angle=value
         crop=RectF()
         invalidate()
     }
@@ -206,5 +225,9 @@ private class CropCanvasView(context: android.content.Context, private val origi
         if(weightSum<1) return 0f
         val deviation=Math.toDegrees(atan2(sumSin,sumCos)).toFloat()
         return (-deviation).coerceIn(-12f,12f)
+    }
+    fun releaseBitmaps(){
+        if(rotated!==original && !rotated.isRecycled) rotated.recycle()
+        if(!original.isRecycled) original.recycle()
     }
 }
