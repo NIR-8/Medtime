@@ -19,6 +19,10 @@ import android.widget.*
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
+import android.util.Base64
+import java.io.File
 
 private object Palette {
     const val ink = 0xFF183B32.toInt()
@@ -50,6 +54,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 2) {
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun mark(id:Long,s:Int) { writableDatabase.execSQL("INSERT OR REPLACE INTO taken VALUES(?,?,?)",arrayOf(id,s,LocalDate.now().toString())) }
     fun remove(id:Long) { writableDatabase.delete("medicine","id=?",arrayOf("$id")); writableDatabase.delete("taken","medicine_id=?",arrayOf("$id")) }
+    fun clearAll() { writableDatabase.delete("taken",null,null); writableDatabase.delete("medicine",null,null) }
 }
 object Alarms {
     private val defaults = listOf("08:00","13:00","19:00")
@@ -275,6 +280,10 @@ class MainActivity:Activity() {
                 root.addView(doneCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
             }
         }
+        val backupRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+        backupRow.addView(action("Back up medicines"){backupPicker()},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+        backupRow.addView(action("Restore backup"){restorePicker()},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+        root.addView(backupRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(20)})
         val privacy=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(14));background=shape(Palette.mint,16f)}
         privacy.addView(txt("✓",18f,Palette.green,true).apply{setPadding(0,0,dp(10),0)})
         privacy.addView(txt("Private by design  •  Your schedule stays on this device.",12f,Palette.ink))
@@ -309,14 +318,82 @@ class MainActivity:Activity() {
         }}
         d.show()
     }
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(requestCode==41 && resultCode==RESULT_OK){val uri=data?.data?:return;try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){};try {
-            selectedImageUri=ImageCleaner.removeBackground(this,uri).toString()
-            medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri))
-            Toast.makeText(this,"Background removed and medicine photo saved.",Toast.LENGTH_SHORT).show()
-        } catch(e:Exception) {
-            selectedImageUri=uri.toString()
-            medicineImagePreview?.setImageURI(uri)
-            Toast.makeText(this,"Could not remove this background automatically. Original photo kept.",Toast.LENGTH_LONG).show()
-        }}}
+    private fun backupPicker(){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/json";putExtra(Intent.EXTRA_TITLE,"MedTime-backup.json")},42)}
+    private fun restorePicker(){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/json";addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},43)}
+    private fun writeBackup(uri:android.net.Uri){
+        val data=JSONObject()
+        val meds=JSONArray()
+        db.all().forEach { m ->
+            val item=JSONObject().put("name",m.name).put("instruction",m.instruction).put("method",m.method)
+                .put("morning",m.morning).put("afternoon",m.afternoon).put("evening",m.evening)
+            if(!m.imageUri.isNullOrBlank()) try {
+                val imageUri=android.net.Uri.parse(m.imageUri)
+                val bytes=if(imageUri.scheme=="file") File(imageUri.path!!).readBytes() else contentResolver.openInputStream(imageUri)!!.use{it.readBytes()}
+                item.put("image",Base64.encodeToString(bytes,Base64.NO_WRAP))
+            } catch(_:Exception){}
+            item.put("morningTaken",db.taken(m.id,0)).put("afternoonTaken",db.taken(m.id,1)).put("eveningTaken",db.taken(m.id,2))
+            meds.put(item)
+        }
+        data.put("format","MedTimeBackup").put("version",1).put("medicines",meds)
+        val prefs=Alarms.prefs(this)
+        data.put("morningTime",prefs.getString("time0","08:00")).put("afternoonTime",prefs.getString("time1","13:00"))
+            .put("eveningTime",prefs.getString("time2","19:00")).put("gap",Alarms.gap(this))
+        contentResolver.openOutputStream(uri)?.use{it.write(data.toString(2).toByteArray(Charsets.UTF_8))}
+            ?: throw IllegalStateException("Could not write backup")
+        Toast.makeText(this,"Backup saved. Keep this file somewhere safe.",Toast.LENGTH_LONG).show()
+    }
+    private fun restoreBackup(uri:android.net.Uri){
+        val data=contentResolver.openInputStream(uri)?.bufferedReader()?.use{JSONObject(it.readText())}
+            ?: throw IllegalArgumentException("Backup could not be opened")
+        require(data.optString("format")=="MedTimeBackup"){"This is not a MedTime backup"}
+        val medicines=data.getJSONArray("medicines")
+        db.clearAll()
+        for(i in 0 until medicines.length()){
+            val item=medicines.getJSONObject(i)
+            var image:String?=null
+            val encoded=item.optString("image","")
+            if(encoded.isNotBlank()){
+                val dir=File(filesDir,"medicine_photos").apply{mkdirs()}
+                val file=File(dir,"restored_${System.currentTimeMillis()}_${i}.png")
+                file.writeBytes(Base64.decode(encoded,Base64.DEFAULT))
+                image=android.net.Uri.fromFile(file).toString()
+            }
+            db.add(item.getString("name"),item.optString("instruction",""),item.optString("method","DIRECT"),
+                item.optBoolean("morning"),item.optBoolean("afternoon"),item.optBoolean("evening"),image)
+            val restored=db.all().firstOrNull{it.name==item.getString("name")}
+            if(restored!=null){
+                if(item.optBoolean("morningTaken"))db.mark(restored.id,0)
+                if(item.optBoolean("afternoonTaken"))db.mark(restored.id,1)
+                if(item.optBoolean("eveningTaken"))db.mark(restored.id,2)
+            }
+        }
+        val prefs=Alarms.prefs(this).edit().putString("time0",data.optString("morningTime","08:00"))
+            .putString("time1",data.optString("afternoonTime","13:00")).putString("time2",data.optString("eveningTime","19:00"))
+            .putInt("gap",data.optInt("gap",10))
+        prefs.apply()
+        Alarms.schedule(this);render()
+        Toast.makeText(this,"Medicines and photos restored.",Toast.LENGTH_LONG).show()
+    }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(resultCode!=RESULT_OK)return
+        val uri=data?.data?:return
+        when(requestCode){
+            41->{try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){}
+                try {
+                    selectedImageUri=ImageCleaner.removeBackground(this,uri).toString()
+                    medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri))
+                    Toast.makeText(this,"Background removed and medicine photo saved.",Toast.LENGTH_SHORT).show()
+                } catch(e:Exception) {
+                    selectedImageUri=uri.toString();medicineImagePreview?.setImageURI(uri)
+                    Toast.makeText(this,"Could not remove this background automatically. Original photo kept.",Toast.LENGTH_LONG).show()
+                }
+            }
+            42->try{writeBackup(uri)}catch(e:Exception){Toast.makeText(this,"Backup failed: ${e.message}",Toast.LENGTH_LONG).show()}
+            43->AlertDialog.Builder(this).setTitle("Restore MedTime backup?")
+                .setMessage("This replaces the medicines currently in this app with the medicines in the selected backup.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Restore"){_,_->try{restoreBackup(uri)}catch(e:Exception){Toast.makeText(this,"Restore failed: ${e.message}",Toast.LENGTH_LONG).show()}}.show()
+        }
+    }
     override fun onDestroy(){medicineImagePreview=null;db.close();super.onDestroy()}
 }
