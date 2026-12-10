@@ -5,9 +5,13 @@ on:
     paths: ['.github/workflows/signalfinder.yml']
 permissions:
   contents: write
+concurrency:
+  group: roadwave-build
+  cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/setup-java@v4
         with:
@@ -212,7 +216,7 @@ jobs:
                   wv.addJavascriptInterface(Bridge(), "SFBridge")
                   wv.webViewClient = object : WebViewClient() {
                       override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                          loader.shouldInterceptRequest(request.url)
+                          loader.shouldInterceptRequest(request.url) ?: TileCache.get(this@MainActivity, request)
 
                       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                           val u = request.url
@@ -307,6 +311,16 @@ jobs:
                   }
               }
 
+              private var resumed = true
+              private fun syncPause() {
+                  try {
+                      if (!resumed && !DriveService.running) { wv.onPause(); wv.pauseTimers() }
+                      else { wv.onResume(); wv.resumeTimers() }
+                  } catch (e: Exception) { }
+              }
+              override fun onResume() { super.onResume(); resumed = true; syncPause() }
+              override fun onPause() { resumed = false; syncPause(); super.onPause() }
+
               override fun onDestroy() {
                   inst = null
                   try { stopService(Intent(this, DriveService::class.java)) } catch (e: Exception) { }
@@ -394,6 +408,7 @@ jobs:
                               }
                               "Drive.stop" -> runOnUiThread {
                                   try { stopService(Intent(this@MainActivity, DriveService::class.java)) } catch (e: Exception) { }
+                                  wv.postDelayed({ syncPause() }, 600)
                                   reply(id, true, "{}")
                               }
                               "Drive.dark" -> runOnUiThread {
@@ -1149,13 +1164,36 @@ jobs:
           class DriveService : Service() {
               private var lm: LocationManager? = null
               private var started = false
+              companion object { @Volatile var running = false }
 
               private val ll = object : LocationListener {
-                  override fun onLocationChanged(l: Location) { MainActivity.feed(l) }
+                  override fun onLocationChanged(l: Location) {
+                      lastFix = System.currentTimeMillis()
+                      MainActivity.feed(l)
+                      if (slow && (!l.hasSpeed() || l.speed > 1.5f)) setRate(false)
+                  }
                   override fun onProviderEnabled(provider: String) { }
                   override fun onProviderDisabled(provider: String) { }
                   @Deprecated("Deprecated in Java")
                   override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) { }
+              }
+
+              private val h = android.os.Handler(Looper.getMainLooper())
+              private var lastFix = 0L
+              private var slow = false
+              private val chk = object : Runnable {
+                  override fun run() {
+                      if (!slow && System.currentTimeMillis() - lastFix > 30000L) setRate(true)
+                      h.postDelayed(this, 20000L)
+                  }
+              }
+              /** Standing still: ask the GPS far less often. Moving again: back to a fix every two seconds. */
+              private fun setRate(s: Boolean) {
+                  slow = s
+                  try {
+                      lm?.removeUpdates(ll)
+                      lm?.requestLocationUpdates(LocationManager.GPS_PROVIDER, if (s) 8000L else 2000L, if (s) 12f else 5f, ll, Looper.getMainLooper())
+                  } catch (e: Exception) { }
               }
 
               override fun onBind(intent: Intent?): IBinder? = null
@@ -1163,6 +1201,7 @@ jobs:
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   if (started) return START_NOT_STICKY
                   started = true
+                  running = true
                   try {
                       val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
                       nm.createNotificationChannel(NotificationChannel("rw_drive", "Drive mode", NotificationManager.IMPORTANCE_LOW))
@@ -1179,15 +1218,80 @@ jobs:
                       val m = getSystemService(LOCATION_SERVICE) as LocationManager
                       lm = m
                       m.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 5f, ll, Looper.getMainLooper())
+                      lastFix = System.currentTimeMillis()
+                      h.postDelayed(chk, 20000L)
                   } catch (e: Exception) {
+                      running = false
                       stopSelf()
                   }
                   return START_NOT_STICKY
               }
 
               override fun onDestroy() {
+                  running = false
+                  h.removeCallbacksAndMessages(null)
                   try { lm?.removeUpdates(ll) } catch (e: Exception) { }
                   super.onDestroy()
+              }
+          }
+          SF_EOF
+          cat > app/src/main/java/com/signalfinder/app/TileCache.kt <<'SF_EOF'
+          package com.signalfinder.app
+
+          import android.content.Context
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebResourceResponse
+          import java.io.File
+          import java.io.FileInputStream
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.security.MessageDigest
+
+          /** Disk cache for map tiles: each tile is downloaded once, reused for 30 days and served stale when offline. */
+          object TileCache {
+              private const val MAX_BYTES = 120L * 1024 * 1024
+              private const val FRESH_MS = 30L * 24 * 3600 * 1000
+              private val rx = Regex("/\\d{1,2}/\\d{1,7}/\\d{1,7}(@2x)?\\.(png|jpe?g|webp)$")
+              private val lock = Any()
+              private var dir: File? = null
+              private var bytes = -1L
+
+              fun get(ctx: Context, r: WebResourceRequest): WebResourceResponse? {
+                  val u = r.url
+                  val path = u.path ?: return null
+                  if (r.method != "GET" || u.scheme != "https" || !rx.containsMatchIn(path)) return null
+                  val d = synchronized(lock) { dir ?: File(ctx.cacheDir, "tiles").also { it.mkdirs(); dir = it } }
+                  val key = MessageDigest.getInstance("SHA-1").digest(u.toString().toByteArray()).joinToString("") { "%02x".format(it) }
+                  val f = File(d, key)
+                  val mime = if (path.endsWith(".png")) "image/png" else if (path.endsWith(".webp")) "image/webp" else "image/jpeg"
+                  if (f.exists() && System.currentTimeMillis() - f.lastModified() < FRESH_MS) return resp(f, mime)
+                  try {
+                      val c = URL(u.toString()).openConnection() as HttpURLConnection
+                      c.connectTimeout = 6000
+                      c.readTimeout = 8000
+                      c.setRequestProperty("User-Agent", "RoadWave/2.1 (Android)")
+                      if (c.responseCode == 200) {
+                          val tmp = File(d, "$key.tmp")
+                          c.inputStream.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                          tmp.renameTo(f)
+                          trim(d, f.length())
+                          return resp(f, mime)
+                      }
+                  } catch (e: Exception) { }
+                  return if (f.exists()) resp(f, mime) else null
+              }
+
+              private fun resp(f: File, mime: String) = WebResourceResponse(mime, null, 200, "OK",
+                  mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "max-age=86400"), FileInputStream(f))
+
+              private fun trim(d: File, added: Long) {
+                  synchronized(lock) {
+                      if (bytes < 0) bytes = d.listFiles()?.sumOf { it.length() } ?: 0L else bytes += added
+                      if (bytes > MAX_BYTES) {
+                          val fs = d.listFiles()?.sortedBy { it.lastModified() } ?: return
+                          for (x in fs) { if (bytes <= MAX_BYTES * 8 / 10) break; val n = x.length(); if (x.delete()) bytes -= n }
+                      }
+                  }
               }
           }
           SF_EOF
@@ -1210,7 +1314,7 @@ jobs:
           try{matchMedia('(prefers-color-scheme:dark)').addEventListener('change',function(){setTimeout(bars,50)})}catch(e){}});
           })();
           </script>
-          <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+          <link rel="stylesheet" href="leaflet/leaflet.css"><script src="leaflet/leaflet.js"></script>
           <meta name="theme-color" content="#0b0e13">
           <style>
           :root{--bg:#f2f4f7;--card:#fff;--tx:#10141b;--mu:#6b7380;--ac:#14a05a;--bd:#e2e6eb;--rad:#e8edf2;--ring:#d3dae3;color-scheme:light;box-sizing:border-box;padding-top:var(--safe-area-inset-top,env(safe-area-inset-top,0px));padding-bottom:var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px))}
@@ -1369,19 +1473,19 @@ jobs:
           #nvMapWrap .frm,#nvMapWrap .atm{transform:rotate(calc(-1 * var(--rot,0deg)));transition:transform .8s linear}
           .nvMe i{display:block;width:64px;height:64px;transition:transform .6s linear}
           .nvMe svg{width:100%;height:100%;filter:drop-shadow(0 2px 5px #000a)}
-          .glass{background:rgba(12,16,22,.78);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);color:#fff;box-shadow:0 4px 18px #0007}
+          .glass{background:rgba(12,16,22,.93);color:#fff;box-shadow:0 4px 18px #0007}
           #nvBan{background:rgba(12,16,22,.9)!important;border-radius:0 0 24px 24px;padding-top:10px}
           #nvBan b{font-size:34px!important;font-variant-numeric:tabular-nums}
           #nvBan svg{width:56px!important;height:56px!important}
           #nvBan svg path{fill:#37d67a}
-          #nvSearch{margin:8px 62px 6px 8px!important;background:rgba(12,16,22,.72)!important;-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:#fff;border-radius:22px!important;padding:2px 4px!important}
+          #nvSearch{margin:8px 62px 6px 8px!important;background:rgba(12,16,22,.92)!important;color:#fff;border-radius:22px!important;padding:2px 4px!important}
           #nvSearch button{color:#fff!important;width:38px!important}
           #nvQ{color:#fff!important}#nvQ::placeholder{color:#aab2bf}
           #nvRes{background:rgba(12,16,22,.94)!important;color:#fff;margin:0 8px!important}#nvRes div{border-color:#2a313b!important}#nvRes small{color:#9aa3ad!important}
           #nvSide{position:absolute;right:8px;top:calc(var(--safe-area-inset-top,0px) + 8px);transform:none;z-index:640;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
           #nv[data-mode=run] #nvSide{top:calc(var(--safe-area-inset-top,0px) + 112px)}
           #nvSide>*{border:0}
-          #nvSide button{width:46px;height:46px;border-radius:50%;font-size:20px;background:rgba(12,16,22,.78);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);color:#fff;box-shadow:0 3px 12px #0007}
+          #nvSide button{width:46px;height:46px;border-radius:50%;font-size:20px;background:rgba(12,16,22,.92);color:#fff;box-shadow:0 3px 12px #0007}
           #nvRun{display:flex;flex-direction:column;gap:8px;background:none!important;box-shadow:none!important}
           #nvMenu{position:absolute;right:8px;top:calc(var(--safe-area-inset-top,0px) + 62px);z-index:660;min-width:210px;border-radius:18px;padding:6px;display:flex;flex-direction:column}
           #nv[data-mode=run] #nvMenu{top:calc(var(--safe-area-inset-top,0px) + 166px)}
@@ -1442,6 +1546,10 @@ jobs:
           #lockB:before{content:"";position:absolute;left:0;top:0;bottom:0;width:0;background:#188038;z-index:-1}
           #lockB.hold:before{width:100%;transition:width 1s linear}
           #wfTN{text-transform:none!important;letter-spacing:0!important;font-size:17px!important;color:var(--tx)!important}
+          #nvDist,#nvSpdV,#dInfo small b,#sNow{font-variant-numeric:tabular-nums}
+          #nvBan b{font-size:32px;letter-spacing:-.5px}
+          #nvSide button,#nvMenu button{min-height:46px}
+          @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
           </style></head><body><div id="app" hidden>
           <header><button id="bBack" aria-label="Back to map">←</button><div class="tabs2"><button id="nS" class="on">🧭 Scan</button><button id="nC">🗺️ Cover</button><button id="nW">📶 Wi‑Fi</button></div><span class="chip" id="cG">GPS –</span><div class="hb"><button id="bSc" aria-label="Saved scans">📂</button><button id="bSt" aria-label="Settings">⚙️</button></div></header>
           <div class="pg" id="pgScan">
@@ -1924,7 +2032,9 @@ jobs:
            const h=SP.length?SP.map((e,i)=>{const q=brg(e.p),on=mode==='return'&&locked&&Math.hypot(locked.x-e.p.x,locked.y-e.p.y)<8;
             return'<button data-i="'+i+'"'+(on?' class="on"':'')+'>★'+(i+1)+' · '+Math.round(e.l)+'% · '+fd(q.dist)+'</button>'}).join(''):'<small>Walk around to map your best spots</small>';
            if(cache.sp!==h){cache.sp=h;$('spots').innerHTML=h}}
+          let fT=0;
           function frame(t){if(window.RW_SIG===false){window.RW_FL=false;return}
+           if(t-fT<(page==='scan'?32:95)){requestAnimationFrame(frame);return}fT=t;
            if(t-gT>250){gT=t;G=guide();
             $('cG').className='chip'+((acc!=null&&acc<=35)?' ok':'');setT('cG',acc==null?'GPS –':'GPS ±'+fd(acc)+(gpsPaused?' ⏸':motion==='still'?' · still':'')+(cOK()?' 🧭':''));
             if(cOK()&&pC!=='ok'){pC='ok';permUI()}
@@ -2431,7 +2541,7 @@ jobs:
             enqueue('Trip update. '+sayD(trip.d)+' covered in '+Math.max(1,Math.round(trip.t/60))+' minutes. Average speed '+avg+(imp()?' miles per hour.':' kilometres per hour.'),'trip',2,45000)}}
           /* =================== where are we: reverse geocoding =================== */
           let loc={road:'',hood:'',place:'',ptype:'',district:'',dtype:'',state:'',country:''};
-          let pend={},started=false,lastG=null,gBusy=false,gFail=0,gNext=0,placeEver=false;
+          const GC=new Map();let pend={},started=false,lastG=null,gBusy=false,gFail=0,gNext=0,placeEver=false;
           function norm(a){
            a=a||{};
            const place=a.city||a.town||a.village||a.hamlet||a.municipality||'';
@@ -2441,6 +2551,8 @@ jobs:
             state:a.state||a.region||'',country:a.country||''}}
           async function geocode(){
            const c=cur;if(!c||gBusy)return;gBusy=true;lastG={p:[c.la,c.lo],t:Date.now()};
+           const gk=c.la.toFixed(3)+','+c.lo.toFixed(3),gh=GC.get(gk);
+           if(gh&&Date.now()-gh.t<900000){applyAddr(gh.n);gBusy=false;return}
            try{
             let n=null;
             try{const j=await jget('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&addressdetails=1&accept-language=en&lat='+c.la.toFixed(6)+'&lon='+c.lo.toFixed(6));
@@ -2448,7 +2560,7 @@ jobs:
             catch(e){if(e.status===429)gNext=Date.now()+60000}
             if(!n){const j=await jget('https://api.bigdatacloud.net/data/reverse-geocode-client?latitude='+c.la.toFixed(5)+'&longitude='+c.lo.toFixed(5)+'&localityLanguage=en');
              n={road:'',hood:'',place:j.city||j.locality||'',ptype:j.city?'city':'',district:'',dtype:'',state:j.principalSubdivision||'',country:j.countryName||''}}
-            gFail=0;applyAddr(n)}
+            gFail=0;GC.set(gk,{n,t:Date.now()});if(GC.size>300)GC.delete(GC.keys().next().value);applyAddr(n)}
            catch(e){gFail++;gNext=Date.now()+Math.min(60000,5000*2**gFail)}
            gBusy=false}
           function applyAddr(n){
@@ -2497,8 +2609,8 @@ jobs:
            if(!set.radio||!cur)return;
            const now=Date.now();
            if(now<gNext)return;
-           const np=[cur.la,cur.lo],d=lastG?hav(lastG.p,np):1e9,dt=lastG?now-lastG.t:1e9,gap=cur.spd>8?5000:cur.spd>2?8000:12000;
-           if(!gBusy&&(!lastG||(d>=100&&dt>=gap)||(dt>=40000&&d>=25)))geocode()}
+           const np=[cur.la,cur.lo],d=lastG?hav(lastG.p,np):1e9,dt=lastG?now-lastG.t:1e9,gap=cur.spd>8?8000:cur.spd>2?10000:15000;
+           if(!gBusy&&(!lastG||(d>=Math.max(100,cur.spd*8)&&dt>=gap)||(dt>=60000&&d>=40)))geocode()}
           function sayHere(){
            if(!cur){toast('Waiting for GPS…');return}
            const w=[];if(loc.road)w.push('on '+clean(loc.road));const pl=loc.place||loc.hood;if(pl)w.push('in '+clean(pl));if(loc.district)w.push(clean(loc.district));if(loc.state)w.push(clean(loc.state));
@@ -2520,7 +2632,7 @@ jobs:
           function attrTick(){
            if(!set.radio||!set.attr||!cur||aBusy||Date.now()<aNext)return;
            const now=Date.now(),np=[cur.la,cur.lo],mv=lastAF?hav(lastAF.p,np):1e9,dt=lastAF?now-lastAF.t:1e9;
-           if(!lastAF||mv>=(cur.spd>3?900:350)||(dt>180000&&mv>=60))fetchAttr()}
+           if(!lastAF||mv>=(cur.spd>3?1200:500)||(dt>180000&&mv>=60))fetchAttr()}
           async function fetchAttr(){
            const c=cur;if(!c||aBusy)return;aBusy=true;lastAF={p:[c.la,c.lo],t:Date.now()};
            try{
@@ -2575,13 +2687,13 @@ jobs:
           function wxTick(){
            if(!set.wx||!set.radio||!cur)return;
            const now=Date.now();
-           if(now-wxT>15*60000)fetchWx().then(()=>{
+           if(now-wxT>30*60000)fetchWx().then(()=>{
             if(!wx)return;
             if(wx.rain>0.1&&now-lastRain>30*60000){lastRain=now;enqueue('It is raining here. Ride carefully, the road can be slippery.','alert',5,60000)}
             else if(wx.prob>=65&&now-lastRain>45*60000){lastRain=now;enqueue('Rain is likely within the hour. You may want to cover up or find shelter.','alert',4,60000)}})}
           async function wxItem(){
            if(!set.wx||Date.now()-lastWxSay<25*60000)return null;
-           if(!wx||Date.now()-wxT>15*60000)await fetchWx();
+           if(!wx||Date.now()-wxT>30*60000)await fetchWx();
            if(!wx||!wxText())return null;lastWxSay=Date.now();
            return{kind:'info',gap:2,lines:['Weather check. '+cap(wxText())+'.']}}
           function isNight(){const h=new Date().getHours();return h<6||h>=18}
@@ -2704,7 +2816,7 @@ jobs:
           const normDb=u=>String(u||'').trim().replace(/\.json$/,'').replace(/\/+$/,'');
           function frTick(){
            if(!grp||!shareOn||!cur||!dbUrl())return;
-           const now=Date.now(),mv=lastPub?hav(lastPub,[cur.la,cur.lo]):1e9,gap=(cur.spd>1.5||mv>40)?5000:30000;
+           const now=Date.now(),mv=lastPub?hav(lastPub,[cur.la,cur.lo]):1e9,gap=(cur.spd>1.5||mv>40)?8000:60000;
            if(now-pubAt<gap)return;pubAt=now;lastPub=[cur.la,cur.lo];
            const body={n:prof.name||'Friend',c:prof.color,la:+cur.la.toFixed(5),lo:+cur.lo.toFixed(5),sp:+cur.spd.toFixed(1),hd:cur.hd==null?null:Math.round(cur.hd),ac:Math.round(cur.acc||0),t:now,b:batt};
            fetch(dbUrl()+'/rooms/'+grp.room+'/'+prof.uid+'.json',{method:'PUT',body:JSON.stringify(body)}).then(r=>{frOnline=r.ok;uiFrStatus()}).catch(()=>{frOnline=false;uiFrStatus()})}
@@ -2712,7 +2824,7 @@ jobs:
           async function poll(){
            if(!grp||!dbUrl())return;
            try{if(!document.hidden){const j=await jget(dbUrl()+'/rooms/'+grp.room+'.json',9000);frOnline=true;applyMembers(j||{})}}catch(e){frOnline=false}
-           uiFrStatus();schedulePoll((tab==='map'||tab==='friends')?(cur&&cur.spd>1.5?5000:9000):20000)}
+           uiFrStatus();schedulePoll((tab==='map'||tab==='friends')?(cur&&cur.spd>1.5?8000:15000):30000)}
           function applyMembers(j){
            const now=Date.now(),next={};
            for(const uid in j){if(uid===prof.uid)continue;const m=j[uid];
@@ -3012,7 +3124,7 @@ jobs:
            window.RW_SIG=(t==='signal');
            if(t==='map'){NAVJS.resize();drawFriends()}
            if(t==='signal'){try{showPage(page)}catch(e){}ovFit();if(window.RW_FL===false){window.RW_FL=true;requestAnimationFrame(frame)}pageChanged(page)}else wfStop();
-           if(t==='radio'){uiSpeed();uiAttr();uiWhere();anLoad();loadVoices();uiWx();if(set.wx&&cur&&Date.now()-wxT>15*60000)fetchWx()}
+           if(t==='radio'){uiSpeed();uiAttr();uiWhere();anLoad();loadVoices();uiWx();if(set.wx&&cur&&Date.now()-wxT>30*60000)fetchWx()}
            if(t==='near')nearLoad();
            if(t==='friends')uiFrAll();
            if(grp&&(t==='map'||t==='friends'))schedulePoll(300)}
@@ -3097,15 +3209,26 @@ jobs:
           rootProject.name = "SignalFinder"
           include(":app")
           SF_EOF
+      - name: Bundle Leaflet offline
+        run: |
+          cd $HOME/signalfinder
+          npm pack leaflet@1.9.4 --silent
+          tar -xzf leaflet-1.9.4.tgz package/dist
+          mkdir -p app/src/main/assets/signalfinder/leaflet
+          cp -r package/dist/leaflet.js package/dist/leaflet.css package/dist/images app/src/main/assets/signalfinder/leaflet/
+          test -s app/src/main/assets/signalfinder/leaflet/leaflet.js
       - name: Build APK
         run: |
           cd $HOME/signalfinder
-          gradle assembleDebug --no-daemon
+          gradle assembleDebug --no-daemon --console=plain --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk RoadWave-${{ github.run_number }}.apk
       - name: Publish APK to Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: roadwave-${{ github.run_number }}
           name: RoadWave APK ${{ github.run_number }}
+          body: Debug build ${{ github.run_number }} from commit ${{ github.sha }}
           prerelease: true
           make_latest: false
-          files: /home/runner/signalfinder/app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+          files: /home/runner/signalfinder/RoadWave-${{ github.run_number }}.apk
