@@ -150,8 +150,12 @@ object Alarms {
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val ms=dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         prefs(c).edit().putLong("nextAt_${s}",ms).putLong("nextId_${s}",m.id).apply()
-        if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
-        else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
+        if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
+        } else {
+            val show=PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            am.setAlarmClock(AlarmManager.AlarmClockInfo(ms,show),pi)
+        }
         MedTimeWidget.updateAll(c)
     }
     fun afterMissed(c:Context,id:Long,slot:Int) {
@@ -173,7 +177,7 @@ object Alarms {
         db.mark(id,slot)
         val index=group.indexOfFirst { it.id==id }
         val next=group.drop(index+1).firstOrNull { !db.isDone(it.id,slot) }
-        if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(gap(c).toLong()))
+        if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(if(gapEnabled(c)) gap(c).toLong() else 0L))
         else prefs(c).edit().remove("nextAt_$slot").remove("nextId_$slot").apply()
         db.close()
         MedTimeWidget.updateAll(c)
@@ -196,7 +200,9 @@ class ReminderReceiver: BroadcastReceiver() {
             nm.createNotificationChannel(channel)
         }
         val soundIntent=Intent(c,AlarmSoundService::class.java).putExtra("name",name)
-        if(Build.VERSION.SDK_INT>=26) c.startForegroundService(soundIntent) else c.startService(soundIntent)
+        try {
+            if(Build.VERSION.SDK_INT>=26) c.startForegroundService(soundIntent) else c.startService(soundIntent)
+        } catch(_:Exception) { /* Keep the high-priority reminder notification even if playback is restricted. */ }
         val open=PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),Intent(c,TakenReceiver::class.java).putExtra("id",id).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
@@ -223,13 +229,16 @@ class AlarmSoundService:Service() {
             .setOngoing(true).build())
         if(player==null) try {
             val uri=RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: throw IllegalStateException("No alarm ringtone is configured")
             player=MediaPlayer().apply {
+                setWakeMode(this@AlarmSoundService, android.os.PowerManager.PARTIAL_WAKE_LOCK)
                 setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 setDataSource(this@AlarmSoundService,uri)
                 isLooping=true
-                setOnPreparedListener { it.start() }
+                setOnPreparedListener { mp -> try { mp.start() } catch(_:Exception) { stopSelf() } }
                 setOnErrorListener { mp,_,_-> mp.release();player=null;stopSelf();true }
                 prepareAsync()
             }
@@ -254,9 +263,21 @@ class MainActivity:Activity() {
         super.onCreate(b);db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
-        render();Alarms.schedule(this)
+        render();requestExactAlarmAccessIfNeeded();Alarms.schedule(this)
     }
-    override fun onResume(){super.onResume();if(::root.isInitialized)render()}
+    override fun onResume(){super.onResume();if(::root.isInitialized){render();if(Build.VERSION.SDK_INT>=31){val am=getSystemService(Context.ALARM_SERVICE) as AlarmManager;if(am.canScheduleExactAlarms())Alarms.schedule(this)}}}
+    private fun requestExactAlarmAccessIfNeeded(){
+        if(Build.VERSION.SDK_INT>=31){
+            val am=getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            if(!am.canScheduleExactAlarms()){
+                AlertDialog.Builder(this).setTitle("Allow reliable medicine alarms")
+                    .setMessage("MedTime needs permission to schedule exact alarms so reminders can ring close to the times you choose. Without it, Android may delay reminders.")
+                    .setNegativeButton("Not now",null)
+                    .setPositiveButton("Allow"){_,_->try{startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:$packageName")))}catch(_:Exception){}}
+                    .show()
+            }
+        }
+    }
     private fun render(){
         val scroll=ScrollView(this).apply{clipToPadding=false}
         root=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(12),dp(18),dp(30));setBackgroundColor(Palette.paper)}
