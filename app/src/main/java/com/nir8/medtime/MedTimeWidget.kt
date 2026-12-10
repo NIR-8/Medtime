@@ -62,9 +62,14 @@ class MedTimeWidget : AppWidgetProvider() {
                     val remaining=(chosenAt-now).coerceAtLeast(0L)
                     if(remaining==0L) {
                         views.setTextViewText(R.id.widget_countdown,"Due now")
-                    } else {
+                    } else if(android.os.Build.VERSION.SDK_INT>=24) {
                         views.setChronometer(R.id.widget_countdown, android.os.SystemClock.elapsedRealtime()+remaining, "%s", true)
-                        if(android.os.Build.VERSION.SDK_INT>=24) views.setChronometerCountDown(R.id.widget_countdown,true)
+                        views.setChronometerCountDown(R.id.widget_countdown,true)
+                    } else {
+                        val mins=(remaining/60000L)
+                        val hours=mins/60L
+                        val rest=mins%60L
+                        views.setTextViewText(R.id.widget_countdown,"In ${hours}h ${rest}m")
                     }
                     views.setViewVisibility(R.id.widget_countdown, android.view.View.VISIBLE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.VISIBLE)
