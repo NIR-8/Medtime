@@ -218,7 +218,7 @@ class MainActivity:Activity() {
         root.addView(times)
         val gapRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,14f,Palette.line)}
         val gapText=LinearLayout(this).apply{orientation=1}
-        gapText.addView(txt("Spacing between reminders",13f,Palette.ink,true));gapText.addView(txt("Next reminder starts 10 minutes after you tap Taken",11f,Palette.muted))
+        gapText.addView(txt("Spacing between reminders",13f,Palette.ink,true));gapText.addView(txt("Next reminder starts after you tap Taken",11f,Palette.muted))
         gapRow.addView(gapText,LinearLayout.LayoutParams(0,-2,1f))
         gapRow.addView(action("${Alarms.gap(this)} min"){
             val picker=NumberPicker(this).apply{minValue=5;maxValue=60;value=Alarms.gap(this@MainActivity);wrapSelectorWheel=false}
