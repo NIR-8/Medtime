@@ -24,6 +24,7 @@ class MedTimeWidget : AppWidgetProvider() {
             val medicines = db.all()
             var chosen: Pair<Medicine, Int>? = null
             var chosenAt = Long.MAX_VALUE
+            var chosenIsMedicineGap = false
             val now = System.currentTimeMillis()
             for (slot in 0..2) {
                 val group = medicines.filter {
@@ -31,7 +32,10 @@ class MedTimeWidget : AppWidgetProvider() {
                 }
                 val next = group.firstOrNull { !db.isDone(it.id, slot) } ?: continue
                 val saved = Alarms.prefs(context).getLong("nextAt_$slot", 0L)
-                val at = if (group.indexOfFirst { it.id == next.id } > 0 && saved > 0L) saved
+                val savedId = Alarms.prefs(context).getLong("nextId_$slot", -1L)
+                val isMedicineGap = group.indexOfFirst { it.id == next.id } > 0 &&
+                    saved > 0L && savedId == next.id && Alarms.gapEnabled(context)
+                val at = if (isMedicineGap) saved
                          else Alarms.doseTime(context, next, slot).let { t ->
                              val today = java.time.LocalDate.now()
                              var dt = java.time.LocalDateTime.of(today, t)
@@ -39,7 +43,7 @@ class MedTimeWidget : AppWidgetProvider() {
                                  dt = dt.plusDays(1)
                              dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
                          }
-                if (at < chosenAt) { chosenAt = at; chosen = next to slot }
+                if (at < chosenAt) { chosenAt = at; chosen = next to slot; chosenIsMedicineGap = isMedicineGap }
             }
             db.close()
 
@@ -59,19 +63,23 @@ class MedTimeWidget : AppWidgetProvider() {
                     val timing = if (chosenAt == Long.MAX_VALUE) "" else
                         java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(chosenAt))
                     views.setTextViewText(R.id.widget_detail, listOf(medicine.instruction, timing).filter { it.isNotBlank() }.joinToString(" • ").ifBlank { "Time for your medicine" })
-                    val remaining=(chosenAt-now).coerceAtLeast(0L)
-                    if(remaining==0L) {
-                        views.setTextViewText(R.id.widget_countdown,"Due now")
-                    } else if(android.os.Build.VERSION.SDK_INT>=24) {
-                        views.setChronometer(R.id.widget_countdown, android.os.SystemClock.elapsedRealtime()+remaining, "%s", true)
-                        views.setChronometerCountDown(R.id.widget_countdown,true)
+                    if (chosenIsMedicineGap) {
+                        val remaining=(chosenAt-now).coerceAtLeast(0L)
+                        if(remaining==0L) {
+                            views.setTextViewText(R.id.widget_countdown,"Next medicine due now")
+                        } else if(android.os.Build.VERSION.SDK_INT>=24) {
+                            views.setChronometer(R.id.widget_countdown, android.os.SystemClock.elapsedRealtime()+remaining, "%s", true)
+                            views.setChronometerCountDown(R.id.widget_countdown,true)
+                        } else {
+                            val mins=(remaining/60000L)
+                            val hours=mins/60L
+                            val rest=mins%60L
+                            views.setTextViewText(R.id.widget_countdown,"Next medicine in ${hours}h ${rest}m")
+                        }
+                        views.setViewVisibility(R.id.widget_countdown, android.view.View.VISIBLE)
                     } else {
-                        val mins=(remaining/60000L)
-                        val hours=mins/60L
-                        val rest=mins%60L
-                        views.setTextViewText(R.id.widget_countdown,"In ${hours}h ${rest}m")
+                        views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     }
-                    views.setViewVisibility(R.id.widget_countdown, android.view.View.VISIBLE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.VISIBLE)
                     val takenIntent = Intent(context, WidgetTakenReceiver::class.java)
                         .putExtra("id", medicine.id).putExtra("slot", slot)
