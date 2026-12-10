@@ -6,15 +6,29 @@ import android.content.*
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.widget.*
 import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-data class Medicine(val id: Long, val name: String, val instruction: String, val method: String,
-                    val morning: Boolean, val afternoon: Boolean, val evening: Boolean)
-
+private object Palette {
+    const val ink = 0xFF183B32.toInt()
+    const val green = 0xFF26745A.toInt()
+    const val mint = 0xFFE5F2EA.toInt()
+    const val paper = 0xFFF5F7F3.toInt()
+    const val white = 0xFFFFFFFF.toInt()
+    const val muted = 0xFF718078.toInt()
+    const val line = 0xFFE4EAE5.toInt()
+    const val amber = 0xFFF6EBD6.toInt()
+    const val amberInk = 0xFF916321.toInt()
+}
+data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean)
 class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 1) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER)")
@@ -25,14 +39,12 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 1) {
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1)) }
     }
     fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean) {
-        writableDatabase.execSQL("INSERT INTO medicine(name,instruction,method,morning,afternoon,evening) VALUES(?,?,?,?,?,?)",
-            arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0))
+        writableDatabase.execSQL("INSERT INTO medicine(name,instruction,method,morning,afternoon,evening) VALUES(?,?,?,?,?,?)", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0))
     }
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun mark(id:Long,s:Int) { writableDatabase.execSQL("INSERT OR REPLACE INTO taken VALUES(?,?,?)",arrayOf(id,s,LocalDate.now().toString())) }
     fun remove(id:Long) { writableDatabase.delete("medicine","id=?",arrayOf("$id")); writableDatabase.delete("taken","medicine_id=?",arrayOf("$id")) }
 }
-
 object Alarms {
     private val defaults = listOf("08:00","13:00","19:00")
     fun prefs(c:Context)=c.getSharedPreferences("schedule",0)
@@ -45,10 +57,7 @@ object Alarms {
     }
     fun schedule(c:Context) {
         val db=Store(c)
-        db.all().forEach { m -> for(s in 0..2) {
-            val enabled=when(s){0->m.morning;1->m.afternoon;else->m.evening}
-            if(enabled) scheduleOne(c,m,s)
-        }}
+        db.all().forEach { m -> for(s in 0..2) if(when(s){0->m.morning;1->m.afternoon;else->m.evening}) scheduleOne(c,m,s) }
         db.close()
     }
     fun scheduleOne(c:Context,m:Medicine,s:Int) {
@@ -62,21 +71,18 @@ object Alarms {
         else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
     }
 }
-
 class ReminderReceiver: BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val id=i.getLongExtra("id",-1); val slot=i.getIntExtra("slot",0)
         val name=i.getStringExtra("name") ?: "Medicine"
         val instruction=i.getStringExtra("instruction") ?: ""
-        val db=Store(c)
-        db.all().firstOrNull { it.id==id }?.let { Alarms.scheduleOne(c,it,slot) }
-        db.close()
+        val db=Store(c);db.all().firstOrNull { it.id==id }?.let { Alarms.scheduleOne(c,it,slot) };db.close()
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if(Build.VERSION.SDK_INT>=26) nm.createNotificationChannel(NotificationChannel("medtime","Medicine reminders",NotificationManager.IMPORTANCE_HIGH))
         val open=PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),Intent(c,TakenReceiver::class.java).putExtra("id",id).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime") else Notification.Builder(c)
-        nm.notify((id*10+slot).toInt(),b.setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
+        nm.notify((id*10+slot).toInt(),b.setSmallIcon(R.drawable.ic_notification).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
             .setContentText(instruction.ifBlank{"Time for your medicine"}).setContentIntent(open).setAutoCancel(true)
             .addAction(android.R.drawable.checkbox_on_background,"Taken",mark).build())
     }
@@ -88,33 +94,95 @@ class MainActivity:Activity() {
     private lateinit var db:Store
     private lateinit var root:LinearLayout
     private fun dp(n:Int)= (n*resources.displayMetrics.density).toInt()
-    private fun label(t:String,size:Float=15f)=TextView(this).apply{ text=t;textSize=size;setTextColor(0xFF203040.toInt()) }
-    override fun onCreate(b:Bundle?){super.onCreate(b);db=Store(this);if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8);render();Alarms.schedule(this)}
+    private fun shape(color:Int,radius:Float=18f,stroke:Int?=null)=GradientDrawable().apply{setColor(color);cornerRadius=dp(radius.toInt()).toFloat();if(stroke!=null)setStroke(dp(1),stroke)}
+    private fun txt(t:String,size:Float=14f,color:Int=Palette.ink,bold:Boolean=false)=TextView(this).apply{text=t;textSize=size;setTextColor(color);if(bold)typeface=Typeface.DEFAULT_BOLD}
+    private fun action(t:String,primary:Boolean=false,onClick:()->Unit)=TextView(this).apply{text=t;textSize=14f;typeface=Typeface.DEFAULT_BOLD;gravity=Gravity.CENTER;setTextColor(if(primary)Palette.white else Palette.green);background=shape(if(primary)Palette.green else Palette.mint,14f);setPadding(dp(16),dp(12),dp(16),dp(12));setOnClickListener{onClick()}}
+    private fun section(t:String)=txt(t.uppercase(Locale.getDefault()),11f,Palette.muted,true).apply{letterSpacing=.12f;setPadding(0,dp(22),0,dp(10))}
+    override fun onCreate(b:Bundle?){
+        super.onCreate(b);db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
+        if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
+        render();Alarms.schedule(this)
+    }
+    override fun onResume(){super.onResume();if(::root.isInitialized)render()}
     private fun render(){
-        val scroll=ScrollView(this);root=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(25),dp(18),dp(25));setBackgroundColor(0xFFF4F7FA.toInt())};scroll.addView(root);setContentView(scroll)
-        root.addView(label("MedTime",30f));root.addView(label("Medicine reminders • Offline and private",14f))
-        root.addView(label("DAILY REMINDER TIMES",12f).apply{setPadding(0,dp(20),0,dp(6))})
-        val row=LinearLayout(this).apply{orientation=0}
-        listOf("Morning","Afternoon","Evening").forEachIndexed{s,n->row.addView(Button(this).apply{text="$n\n"+Alarms.time(this@MainActivity,s).toString();setOnClickListener{val t=Alarms.time(this@MainActivity,s);TimePickerDialog(this@MainActivity,{_,h,m->Alarms.prefs(this@MainActivity).edit().putString("time$s","%02d:%02d".format(h,m)).apply();Alarms.schedule(this@MainActivity);render()},t.hour,t.minute,false).show()}},LinearLayout.LayoutParams(0,dp(64),1f))}
-        root.addView(row)
-        root.addView(Button(this).apply{text="Gap between medicines: ${Alarms.gap(this@MainActivity)} min";setOnClickListener{val opts=(10..15).map{"$it minutes"}.toTypedArray();AlertDialog.Builder(this@MainActivity).setTitle("Choose gap").setItems(opts){_,n->Alarms.prefs(this@MainActivity).edit().putInt("gap",n+10).apply();Alarms.schedule(this@MainActivity);render()}.show()}})
-        root.addView(Button(this).apply{text="+ Add medicine";setOnClickListener{addDialog()}})
-        root.addView(label("TODAY'S MEDICINES",12f).apply{setPadding(0,dp(20),0,dp(8))})
-        val list=db.all()
-        if(list.isEmpty())root.addView(label("No medicines yet. Tap Add medicine to begin."))
-        list.forEach{m->
-            val card=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(12),dp(14),dp(8));setBackgroundColor(-1);elevation=dp(2).toFloat()}
-            card.addView(label(m.name,19f));card.addView(label(when(m.method){"DIRECT"->"Directly on tongue";"WATER"->"Mix with water";else->m.instruction.ifBlank{"Custom instructions"}},13f))
-            listOf(m.morning,m.afternoon,m.evening).forEachIndexed{s,on->if(on){
-                val line=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
-                line.addView(label("${listOf("Morning","Afternoon","Evening")[s]} • ${Alarms.doseTime(this@MainActivity,m,s)}"),LinearLayout.LayoutParams(0,dp(42),1f))
-                if(db.taken(m.id,s))line.addView(label("Taken ✓")) else line.addView(Button(this).apply{text="Taken";setOnClickListener{db.mark(m.id,s);render()}})
-                card.addView(line)
-            }}
-            card.addView(Button(this).apply{text="Remove";setOnClickListener{AlertDialog.Builder(this@MainActivity).setMessage("Remove ${m.name}?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->db.remove(m.id);Alarms.schedule(this@MainActivity);render()}.show()}})
+        val scroll=ScrollView(this).apply{clipToPadding=false}
+        root=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(12),dp(18),dp(30));setBackgroundColor(Palette.paper)}
+        scroll.addView(root);setContentView(scroll)
+        val header=LinearLayout(this).apply{orientation=1;setPadding(dp(20),dp(18),dp(20),dp(20));background=shape(Palette.ink,24f)}
+        val brand=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+        brand.addView(ImageView(this).apply{setImageResource(R.drawable.ic_medtime);layoutParams=LinearLayout.LayoutParams(dp(48),dp(48))})
+        val brandText=LinearLayout(this).apply{orientation=1;setPadding(dp(12),0,0,0)}
+        brandText.addView(txt("MedTime",23f,Palette.white,true));brandText.addView(txt("A calmer daily routine",12f,0xFFBBD5C7.toInt()))
+        brand.addView(brandText);header.addView(brand)
+        header.addView(txt(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM",Locale.getDefault())),13f,0xFFE2EEE7.toInt()).apply{setPadding(0,dp(18),0,0)})
+        val medicines=db.all()
+        val doses=medicines.sumOf{listOf(it.morning,it.afternoon,it.evening).count{v->v}}
+        val done=medicines.sumOf{m->(0..2).count{s->(when(s){0->m.morning;1->m.afternoon;else->m.evening}) && db.taken(m.id,s)}}
+        val progress=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(14),dp(14),dp(14));background=shape(0xFF315A4C.toInt(),16f)}
+        progress.addView(txt("TODAY'S PROGRESS",10f,0xFFBBD5C7.toInt(),true))
+        progress.addView(txt("$done of $doses reminders completed",17f,Palette.white,true).apply{setPadding(0,dp(5),0,dp(8))})
+        val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=doses.coerceAtLeast(1);progress=done;progressTintList=android.content.res.ColorStateList.valueOf(0xFFB8E2C7.toInt());progressBackgroundTintList=android.content.res.ColorStateList.valueOf(0xFF527466.toInt())}
+        progress.addView(bar,LinearLayout.LayoutParams(-1,dp(6)));header.addView(progress,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(18)})
+        root.addView(header)
+        root.addView(section("Daily reminder times"))
+        val times=LinearLayout(this).apply{orientation=0}
+        listOf("Morning","Afternoon","Evening").forEachIndexed{s,n->
+            val tile=LinearLayout(this).apply{orientation=1;gravity=Gravity.CENTER;setPadding(dp(5),dp(12),dp(5),dp(12));background=shape(Palette.white,16f,Palette.line)}
+            tile.addView(txt(listOf("☀","◷","☾")[s],18f,Palette.green,true))
+            tile.addView(txt(n,11f,Palette.muted,true).apply{setPadding(0,dp(4),0,dp(3))})
+            tile.addView(txt(Alarms.time(this@MainActivity,s).toString(),14f,Palette.ink,true))
+            tile.setOnClickListener{val t=Alarms.time(this@MainActivity,s);TimePickerDialog(this@MainActivity,{_,h,m->Alarms.prefs(this@MainActivity).edit().putString("time$s","%02d:%02d".format(h,m)).apply();Alarms.schedule(this@MainActivity);render()},t.hour,t.minute,false).show()}
+            times.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(if(s<2)8 else 0)})
+        }
+        root.addView(times)
+        val gapRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,14f,Palette.line)}
+        val gapText=LinearLayout(this).apply{orientation=1}
+        gapText.addView(txt("Spacing between reminders",13f,Palette.ink,true));gapText.addView(txt("Applied within each time period",11f,Palette.muted))
+        gapRow.addView(gapText,LinearLayout.LayoutParams(0,-2,1f))
+        gapRow.addView(action("${Alarms.gap(this)} min"){val opts=(10..15).map{"$it minutes"}.toTypedArray();AlertDialog.Builder(this@MainActivity).setTitle("Spacing between medicines").setItems(opts){_,n->Alarms.prefs(this@MainActivity).edit().putInt("gap",n+10).apply();Alarms.schedule(this@MainActivity);render()}.show()})
+        root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+        titleRow.addView(txt("Your medicines",20f,Palette.ink,true),LinearLayout.LayoutParams(0,-2,1f))
+        titleRow.addView(action("+ Add medicine",true){addDialog()})
+        root.addView(titleRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(24);bottomMargin=dp(4)})
+        if(medicines.isEmpty()){
+            val empty=LinearLayout(this).apply{orientation=1;gravity=Gravity.CENTER;setPadding(dp(22),dp(28),dp(22),dp(28));background=shape(Palette.white,20f,Palette.line)}
+            empty.addView(txt("＋",32f,Palette.green,true));empty.addView(txt("Start with your first medicine",16f,Palette.ink,true).apply{setPadding(0,dp(8),0,dp(5))})
+            empty.addView(txt("Add its name, timing and how it should be taken.",13f,Palette.muted).apply{gravity=Gravity.CENTER})
+            root.addView(empty,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        }
+        medicines.forEach{m->
+            val card=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(15),dp(16),dp(12));background=shape(Palette.white,20f,Palette.line)}
+            val top=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+            val identity=LinearLayout(this).apply{orientation=1}
+            identity.addView(txt(m.name,17f,Palette.ink,true))
+            val method=when(m.method){"DIRECT"->"Directly on tongue";"WATER"->"Mix with water";else->m.instruction.ifBlank{"Custom instructions"}}
+            identity.addView(txt(method,12f,Palette.muted).apply{setPadding(0,dp(3),0,0)})
+            top.addView(identity,LinearLayout.LayoutParams(0,-2,1f))
+            top.addView(TextView(this).apply{text="⋮";textSize=24f;gravity=Gravity.CENTER;setTextColor(Palette.muted);setPadding(dp(8),0,dp(8),0);setOnClickListener{
+                AlertDialog.Builder(this@MainActivity).setTitle(m.name).setItems(arrayOf("Remove medicine")){_,_->AlertDialog.Builder(this@MainActivity).setMessage("Remove ${m.name} and its reminder history?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->db.remove(m.id);Alarms.schedule(this@MainActivity);render()}.show()}.show()
+            }})
+            card.addView(top)
+            if(m.instruction.isNotBlank() && m.method!="CUSTOM")card.addView(txt(m.instruction,12f,Palette.muted).apply{setPadding(0,dp(8),0,0)})
+            listOf("Morning","Afternoon","Evening").forEachIndexed{s,n->
+                val enabled=when(s){0->m.morning;1->m.afternoon;else->m.evening}
+                if(enabled){
+                    val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(11),0,0)}
+                    val slot=TextView(this).apply{text=n;textSize=12f;typeface=Typeface.DEFAULT_BOLD;setTextColor(when(s){2->0xFF6E6599.toInt();1->Palette.amberInk;else->Palette.green});background=shape(when(s){2->0xFFF0EDFA.toInt();1->Palette.amber;else->Palette.mint},10f);setPadding(dp(10),dp(6),dp(10),dp(6))}
+                    row.addView(slot)
+                    row.addView(txt(Alarms.doseTime(this@MainActivity,m,s).toString(),14f,Palette.ink,true).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
+                    if(db.taken(m.id,s))row.addView(txt("✓ Done",12f,Palette.green,true)) else row.addView(action("Taken"){db.mark(m.id,s);render()})
+                    card.addView(row)
+                }
+            }
             root.addView(card,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         }
-        root.addView(label("Your schedules stay on this device. No internet or account required.",12f).apply{setPadding(0,dp(24),0,0)})
+        val privacy=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(14));background=shape(Palette.mint,16f)}
+        privacy.addView(txt("✓",18f,Palette.green,true).apply{setPadding(0,0,dp(10),0)})
+        privacy.addView(txt("Private by design  •  Your schedule stays on this device.",12f,Palette.ink))
+        root.addView(privacy,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(22)})
+        root.addView(txt("MedTime helps you follow the schedule you enter. Always follow the instructions given by your healthcare professional.",11f,Palette.muted).apply{setPadding(dp(3),dp(12),dp(3),0)})
     }
     private fun addDialog(){
         val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),0,dp(18),0)}
@@ -126,7 +194,7 @@ class MainActivity:Activity() {
         val custom=RadioButton(this).apply{text="Custom instructions";id=3}
         method.addView(direct);method.addView(water);method.addView(custom);method.check(1)
         val a=CheckBox(this).apply{text="Morning";isChecked=true};val b=CheckBox(this).apply{text="Afternoon";isChecked=true};val c=CheckBox(this).apply{text="Evening";isChecked=true}
-        box.addView(name);box.addView(method);box.addView(note);box.addView(label("REMIND ME",12f));box.addView(a);box.addView(b);box.addView(c)
+        box.addView(name);box.addView(method);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
         val d=AlertDialog.Builder(this).setTitle("Add medicine").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         d.setOnShowListener{d.getButton(-1).setOnClickListener{
             if(name.text.toString().isBlank()){name.error="Enter a name";return@setOnClickListener}
