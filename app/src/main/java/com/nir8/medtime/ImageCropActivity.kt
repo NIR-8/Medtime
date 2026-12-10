@@ -193,11 +193,11 @@ private class CropCanvasView(context: android.content.Context, private val origi
             val mag=hypot(gx,gy)
             if(mag<70) continue
             var a=Math.toDegrees(atan2(gy,gx)).toFloat()
-            while(a>90f) a-=180f
-            while(a< -90f) a+=180f
-            if(abs(a)>65f) {
-                val deviation=90f-abs(a)
-                if(deviation<18f) {
+            while(a<0f) a+=180f
+            while(a>=180f) a-=180f
+            if(a in 65f..115f) {
+                val deviation=a-90f
+                if(abs(deviation)<18f) {
                     val radians=Math.toRadians(deviation.toDouble())
                     sumSin+=sin(radians)*mag;sumCos+=cos(radians)*mag;weightSum+=mag
                 }
