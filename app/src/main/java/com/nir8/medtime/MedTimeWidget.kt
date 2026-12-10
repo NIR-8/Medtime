@@ -33,14 +33,6 @@ class MedTimeWidget : AppWidgetProvider() {
 
         private fun slotTime(context: Context, slot: Int): LocalTime = Alarms.time(context, slot)
 
-        private fun nextSlot(now: LocalDateTime): Int {
-            val today = LocalDate.now()
-            return (0..2).firstOrNull { slotTimePlaceholder(it).let { t -> LocalDateTime.of(today, t).isAfter(now) } } ?: 0
-        }
-
-        // Kept separate so the ordering is always based on the configured session times.
-        private fun slotTimePlaceholder(slot: Int): LocalTime = LocalTime.of(8, 0).plusHours(slot * 5L)
-
         private fun scheduleSessionRefresh(context: Context, now: LocalDateTime) {
             val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val intent = Intent(context, MedTimeWidget::class.java).setAction(ACTION_SESSION_REFRESH)
@@ -114,9 +106,19 @@ class MedTimeWidget : AppWidgetProvider() {
                     views.setTextViewText(R.id.widget_detail, "Tap to open your schedule")
                     views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
-                } else if (allRecorded && isSessionStarted) {
+                } else if (allRecorded && isSessionStarted && group.isNotEmpty()) {
                     views.setTextViewText(R.id.widget_title, "SESSION COMPLETE")
                     views.setTextViewText(R.id.widget_medicine, "${slotNames[sessionSlot]} session completed")
+                    views.setTextViewText(
+                        R.id.widget_detail,
+                        if (nextSessionSlot != null) nextSessionText
+                        else "All sessions for today are completed. Next session starts tomorrow at ${times.minOrNull()!!.format(timeFormatter)}."
+                    )
+                    views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
+                } else if (isSessionStarted && group.isEmpty()) {
+                    views.setTextViewText(R.id.widget_title, "CURRENT SESSION • ${slotNames[sessionSlot]}")
+                    views.setTextViewText(R.id.widget_medicine, "No medicines scheduled")
                     views.setTextViewText(
                         R.id.widget_detail,
                         if (nextSessionSlot != null) nextSessionText
@@ -152,7 +154,7 @@ class MedTimeWidget : AppWidgetProvider() {
                     } else {
                         views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     }
-                    views.setViewVisibility(R.id.widget_taken, android.view.View.VISIBLE)
+                    views.setViewVisibility(R.id.widget_taken, if (isSessionStarted) android.view.View.VISIBLE else android.view.View.GONE)
                     val takenIntent = Intent(context, WidgetTakenReceiver::class.java)
                         .putExtra("id", nextMedicine.id).putExtra("slot", sessionSlot)
                     val takenPending = PendingIntent.getBroadcast(
