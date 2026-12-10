@@ -5,12 +5,25 @@ plugins {
 android {
     namespace = "com.nir8.medtime"
     compileSdk = 35
+    signingConfigs {
+        create("stableDebug") {
+            storeFile = file("$rootDir/signing/medtime-debug.jks")
+            storePassword = System.getenv("MEDTIME_KEYSTORE_PASSWORD") ?: ""
+            keyAlias = System.getenv("MEDTIME_KEY_ALIAS") ?: ""
+            keyPassword = System.getenv("MEDTIME_KEY_PASSWORD") ?: ""
+        }
+    }
     defaultConfig {
         applicationId = "com.nir8.medtime"
         minSdk = 23
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 7
+        versionName = "1.5.1"
+    }
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("stableDebug")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
