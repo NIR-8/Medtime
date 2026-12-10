@@ -211,7 +211,8 @@ class ReminderReceiver: BroadcastReceiver() {
         val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
         nm.notify((id*10+slot).toInt(),b.setSmallIcon(R.drawable.ic_notification).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
             .setContentText(instruction.ifBlank{"Time for your medicine"}).setContentIntent(fullScreen)
-            .setFullScreenIntent(fullScreen,true).setAutoCancel(false)
+            .setFullScreenIntent(fullScreen,true).setCategory(Notification.CATEGORY_ALARM)
+            .setPriority(Notification.PRIORITY_MAX).setVisibility(Notification.VISIBILITY_PUBLIC).setAutoCancel(false)
             .addAction(android.R.drawable.checkbox_on_background,"Taken",mark).build())
     }
 }
@@ -267,7 +268,7 @@ class MainActivity:Activity() {
         super.onCreate(b);db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
-        render();requestExactAlarmAccessIfNeeded();Alarms.schedule(this)
+        render();requestExactAlarmAccessIfNeeded();requestFullScreenAlarmAccessIfNeeded();Alarms.schedule(this)
     }
     override fun onResume(){super.onResume();if(::root.isInitialized){render();if(Build.VERSION.SDK_INT>=31){val am=getSystemService(Context.ALARM_SERVICE) as AlarmManager;if(am.canScheduleExactAlarms())Alarms.schedule(this)}}}
     private fun requestExactAlarmAccessIfNeeded(){
@@ -280,6 +281,15 @@ class MainActivity:Activity() {
                     .setPositiveButton("Allow"){_,_->try{startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,android.net.Uri.parse("package:$packageName")))}catch(_:Exception){}}
                     .show()
             }
+        }
+    }
+    private fun requestFullScreenAlarmAccessIfNeeded(){
+        if(Build.VERSION.SDK_INT>=34 && !getSystemService(NotificationManager::class.java).canUseFullScreenIntent()){
+            AlertDialog.Builder(this).setTitle("Allow full-screen medicine alarms")
+                .setMessage("Allow MedTime to show the medicine alarm over your lock screen. Android may otherwise show only a notification.")
+                .setNegativeButton("Later",null)
+                .setPositiveButton("Allow"){_,_->try{startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,android.net.Uri.parse("package:$packageName")))}catch(_:Exception){}}
+                .show()
         }
     }
     private fun render(){
