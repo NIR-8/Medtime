@@ -156,7 +156,7 @@ object Alarms {
     }
     fun afterTaken(c:Context,id:Long,slot:Int) {
         val db=Store(c)
-        if(db.taken(id,slot)) { db.close(); MedTimeWidget.updateAll(c); return }
+        if(db.isDone(id,slot)) { db.close(); MedTimeWidget.updateAll(c); return }
         val group=db.all().filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }
         db.mark(id,slot)
         val index=group.indexOfFirst { it.id==id }
@@ -328,8 +328,8 @@ class MainActivity:Activity() {
                     else if(db.missed(m.id,s)) row.addView(txt("! Missed",12f,Palette.amberInk,true))
                     else if(nextForSlot?.id==m.id) {
                         val buttons=LinearLayout(this@MainActivity).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
-                        buttons.addView(action("Taken",true){Alarms.afterTaken(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));render()})
-                        buttons.addView(action("Missed"){AlertDialog.Builder(this@MainActivity).setMessage("Record this dose as missed? Follow your healthcare professional's advice about what to do next.").setNegativeButton("Cancel",null).setPositiveButton("Mark missed"){_,_->Alarms.afterMissed(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));render()}.show()},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})
+                        buttons.addView(action("Taken",true){Alarms.afterTaken(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((m.id*10+s).toInt());render()})
+                        buttons.addView(action("Missed"){AlertDialog.Builder(this@MainActivity).setMessage("Record this dose as missed? Follow your healthcare professional's advice about what to do next.").setNegativeButton("Cancel",null).setPositiveButton("Mark missed"){_,_->Alarms.afterMissed(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((m.id*10+s).toInt());render()}.show()},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})
                         row.addView(buttons)
                     } else row.addView(txt("Waiting",11f,Palette.muted,true))
                     card.addView(row)
