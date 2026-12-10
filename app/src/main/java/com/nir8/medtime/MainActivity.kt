@@ -128,11 +128,12 @@ object Alarms {
                 if(index==0) scheduleOne(c,next,s)
                 else {
                     val saved=prefs(c).getLong("nextAt_$s",0L)
-                    val due=if(saved>0L) LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(saved),ZoneId.systemDefault())
+                    val savedId=prefs(c).getLong("nextId_$s",-1L)
+                    val due=if(saved>0L && savedId==next.id) LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(saved),ZoneId.systemDefault())
                             else LocalDateTime.now().plusMinutes(gap(c).toLong())
                     scheduleAt(c,next,s,due)
                 }
-            } else prefs(c).edit().remove("nextAt_$s").apply()
+            } else prefs(c).edit().remove("nextAt_$s").remove("nextId_$s").apply()
         }
         db.close()
         MedTimeWidget.updateAll(c)
@@ -147,7 +148,7 @@ object Alarms {
         val pi=PendingIntent.getBroadcast(c,(m.id*10+s).toInt(),i,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val ms=dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        prefs(c).edit().putLong("nextAt_${s}",ms).apply()
+        prefs(c).edit().putLong("nextAt_${s}",ms).putLong("nextId_${s}",m.id).apply()
         if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
         else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
         MedTimeWidget.updateAll(c)
@@ -160,7 +161,7 @@ object Alarms {
         val index=group.indexOfFirst { it.id==id }
         val next=group.drop(index+1).firstOrNull { !db.isDone(it.id,slot) }
         if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(gap(c).toLong()))
-        else prefs(c).edit().remove("nextAt_$slot").apply()
+        else prefs(c).edit().remove("nextAt_$slot").remove("nextId_$slot").apply()
         db.close()
         MedTimeWidget.updateAll(c)
     }
@@ -172,7 +173,7 @@ object Alarms {
         val index=group.indexOfFirst { it.id==id }
         val next=group.drop(index+1).firstOrNull { !db.isDone(it.id,slot) }
         if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(gap(c).toLong()))
-        else prefs(c).edit().remove("nextAt_$slot").apply()
+        else prefs(c).edit().remove("nextAt_$slot").remove("nextId_$slot").apply()
         db.close()
         MedTimeWidget.updateAll(c)
     }
@@ -293,7 +294,7 @@ class MainActivity:Activity() {
         gapRow.addView(action("${Alarms.gap(this)} min"){
             val picker=NumberPicker(this).apply{minValue=5;maxValue=60;value=Alarms.gap(this@MainActivity);wrapSelectorWheel=false}
             AlertDialog.Builder(this).setTitle("Gap between medicines").setMessage("Choose the wait after tapping Taken.").setView(picker)
-                .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).apply();render()}.show()
+                .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).remove("nextAt_0").remove("nextAt_1").remove("nextAt_2").remove("nextId_0").remove("nextId_1").remove("nextId_2").apply();Alarms.schedule(this);render()}.show()
         })
         root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
