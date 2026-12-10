@@ -47,8 +47,8 @@ class MedTimeWidget : AppWidgetProvider() {
                 val views = RemoteViews(context.packageName, R.layout.widget_medtime)
                 if (chosen == null) {
                     views.setTextViewText(R.id.widget_title, "MedTime")
-                    views.setTextViewText(R.id.widget_medicine, "No medicines added")
-                    views.setTextViewText(R.id.widget_detail, "Tap to open your schedule")
+                    views.setTextViewText(R.id.widget_medicine, if (medicines.isEmpty()) "No medicines added" else "All caught up!")
+                    views.setTextViewText(R.id.widget_detail, if (medicines.isEmpty()) "Tap to open your schedule" else "Today's scheduled doses are recorded.")
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
                 } else {
                     val (medicine, slot) = chosen!!
