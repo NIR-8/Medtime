@@ -55,7 +55,7 @@ object Alarms {
     private val defaults = listOf("08:00","13:00","19:00")
     fun prefs(c:Context)=c.getSharedPreferences("schedule",0)
     fun time(c:Context,s:Int)=LocalTime.parse(prefs(c).getString("time$s",defaults[s])!!)
-    fun gap(c:Context)=prefs(c).getInt("gap",15)
+    fun gap(c:Context)=prefs(c).getInt("gap",10)
     fun doseTime(c:Context,m:Medicine,s:Int):LocalTime {
         val group=Store(c).use { db -> db.all().filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} } }
         val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
@@ -68,7 +68,15 @@ object Alarms {
             val pi=PendingIntent.getBroadcast(c,(m.id*10+s).toInt(),Intent(c,ReminderReceiver::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             am.cancel(pi)
         } }
-        for(s in 0..2) { val first=all.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull(); if(first!=null) scheduleOne(c,first,s) }
+        for(s in 0..2) {
+            val group=all.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }
+            val next=group.firstOrNull { !db.taken(it.id,s) }
+            if(next!=null) {
+                val index=group.indexOfFirst { it.id==next.id }
+                if(index==0) scheduleOne(c,next,s)
+                else scheduleAt(c,next,s,LocalDateTime.now().plusMinutes(gap(c).toLong()))
+            }
+        }
         db.close()
     }
     fun scheduleOne(c:Context,m:Medicine,s:Int) {
@@ -90,7 +98,7 @@ object Alarms {
         db.mark(id,slot)
         val index=group.indexOfFirst { it.id==id }
         val next=group.drop(index+1).firstOrNull { !db.taken(it.id,slot) }
-        if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(10))
+        if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(gap(c).toLong()))
         db.close()
     }
 }
@@ -207,7 +215,11 @@ class MainActivity:Activity() {
         val gapText=LinearLayout(this).apply{orientation=1}
         gapText.addView(txt("Spacing between reminders",13f,Palette.ink,true));gapText.addView(txt("Next reminder starts 10 minutes after you tap Taken",11f,Palette.muted))
         gapRow.addView(gapText,LinearLayout.LayoutParams(0,-2,1f))
-        gapRow.addView(action("10 min"){Toast.makeText(this,"The next medicine reminder is scheduled 10 minutes after you mark the current one as Taken.",Toast.LENGTH_LONG).show()})
+        gapRow.addView(action("${Alarms.gap(this)} min"){
+            val picker=NumberPicker(this).apply{minValue=5;maxValue=60;value=Alarms.gap(this@MainActivity);wrapSelectorWheel=false}
+            AlertDialog.Builder(this).setTitle("Gap between medicines").setMessage("Choose the wait after tapping Taken.").setView(picker)
+                .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).apply();render()}.show()
+        })
         root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
         titleRow.addView(txt("Your medicines",20f,Palette.ink,true),LinearLayout.LayoutParams(0,-2,1f))
@@ -244,7 +256,7 @@ class MainActivity:Activity() {
                     val slot=TextView(this).apply{text=n;textSize=12f;typeface=Typeface.DEFAULT_BOLD;setTextColor(when(s){2->0xFF6E6599.toInt();1->Palette.amberInk;else->Palette.green});background=shape(when(s){2->0xFFF0EDFA.toInt();1->Palette.amber;else->Palette.mint},10f);setPadding(dp(10),dp(6),dp(10),dp(6))}
                     row.addView(slot)
                     val firstInSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull()?.id==m.id
-                    val scheduleLabel=if(firstInSlot) Alarms.time(this@MainActivity,s).toString() else "10 min after previous is taken"
+                    val scheduleLabel=if(firstInSlot) Alarms.time(this@MainActivity,s).toString() else "${Alarms.gap(this@MainActivity)} min after previous is taken"
                     row.addView(txt(scheduleLabel,if(firstInSlot)14f else 11f,Palette.ink,firstInSlot).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
                     if(db.taken(m.id,s))row.addView(txt("✓ Done",12f,Palette.green,true)) else row.addView(action("Taken"){Alarms.afterTaken(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));render()})
                     card.addView(row)
@@ -297,6 +309,14 @@ class MainActivity:Activity() {
         }}
         d.show()
     }
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(requestCode==41 && resultCode==RESULT_OK){val uri=data?.data?:return;try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){};selectedImageUri=uri.toString();medicineImagePreview?.setImageURI(uri)}}
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(requestCode==41 && resultCode==RESULT_OK){val uri=data?.data?:return;try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){};try {
+            selectedImageUri=ImageCleaner.removeBackground(this,uri).toString()
+            medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri))
+            Toast.makeText(this,"Background removed and medicine photo saved.",Toast.LENGTH_SHORT).show()
+        } catch(e:Exception) {
+            selectedImageUri=uri.toString()
+            medicineImagePreview?.setImageURI(uri)
+            Toast.makeText(this,"Could not remove this background automatically. Original photo kept.",Toast.LENGTH_LONG).show()
+        }}}
     override fun onDestroy(){medicineImagePreview=null;db.close();super.onDestroy()}
 }
