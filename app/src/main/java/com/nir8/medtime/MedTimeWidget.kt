@@ -74,6 +74,9 @@ class MedTimeWidget : AppWidgetProvider() {
                 when (sessionSlot) { 0 -> it.morning; 1 -> it.afternoon; else -> it.evening }
             }
             val nextMedicine = group.firstOrNull { !db.isDone(it.id, sessionSlot) }
+            val sessionTaken = group.count { db.taken(it.id, sessionSlot) }
+            val sessionMissed = group.count { db.missed(it.id, sessionSlot) }
+            val sessionTotal = group.size
             val isSessionStarted = activeSlot != null
             val allRecorded = nextMedicine == null
             var chosenAt = 0L
@@ -108,12 +111,11 @@ class MedTimeWidget : AppWidgetProvider() {
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
                 } else if (allRecorded && isSessionStarted && group.isNotEmpty()) {
                     views.setTextViewText(R.id.widget_title, "SESSION COMPLETE")
-                    views.setTextViewText(R.id.widget_medicine, "${slotNames[sessionSlot]} session completed")
-                    views.setTextViewText(
-                        R.id.widget_detail,
-                        if (nextSessionSlot != null) nextSessionText
-                        else "All sessions for today are completed. Next session starts tomorrow at ${times.minOrNull()!!.format(timeFormatter)}."
-                    )
+                    views.setTextViewText(R.id.widget_medicine, "Congratulations! ${slotNames[sessionSlot]} session completed")
+                    val nextText = if (nextSessionSlot != null) nextSessionText
+                        else "Next session starts tomorrow at ${times.minOrNull()!!.format(timeFormatter)}"
+                    views.setTextViewText(R.id.widget_detail,
+                        "Taken: $sessionTaken/$sessionTotal • Missed: $sessionMissed\\n$nextText")
                     views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
                 } else if (isSessionStarted && group.isEmpty()) {
