@@ -35,7 +35,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 1) {
         db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,PRIMARY KEY(medicine_id,slot,day))")
     }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {}
-    fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY id", null).use { c ->
+    fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1)) }
     }
     fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean) {
@@ -56,13 +56,21 @@ object Alarms {
         return time(c,s).plusMinutes((index*gap(c)).toLong())
     }
     fun schedule(c:Context) {
-        val db=Store(c)
-        db.all().forEach { m -> for(s in 0..2) if(when(s){0->m.morning;1->m.afternoon;else->m.evening}) scheduleOne(c,m,s) }
+        val db=Store(c); val all=db.all()
+        val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        all.forEach { m -> for(s in 0..2) {
+            val pi=PendingIntent.getBroadcast(c,(m.id*10+s).toInt(),Intent(c,ReminderReceiver::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            am.cancel(pi)
+        } }
+        for(s in 0..2) { val first=all.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull(); if(first!=null) scheduleOne(c,first,s) }
         db.close()
     }
     fun scheduleOne(c:Context,m:Medicine,s:Int) {
-        var dt=LocalDateTime.of(LocalDate.now(),doseTime(c,m,s))
+        var dt=LocalDateTime.of(LocalDate.now(),time(c,s))
         if(!dt.isAfter(LocalDateTime.now())) dt=dt.plusDays(1)
+        scheduleAt(c,m,s,dt)
+    }
+    private fun scheduleAt(c:Context,m:Medicine,s:Int,dt:LocalDateTime) {
         val i=Intent(c,ReminderReceiver::class.java).putExtra("id",m.id).putExtra("name",m.name).putExtra("instruction",m.instruction).putExtra("slot",s)
         val pi=PendingIntent.getBroadcast(c,(m.id*10+s).toInt(),i,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -70,13 +78,26 @@ object Alarms {
         if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
         else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
     }
+    fun afterTaken(c:Context,id:Long,slot:Int) {
+        val db=Store(c)
+        val group=db.all().filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }
+        db.mark(id,slot)
+        val index=group.indexOfFirst { it.id==id }
+        val next=group.drop(index+1).firstOrNull { !db.taken(it.id,slot) }
+        if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(10))
+        db.close()
+    }
 }
 class ReminderReceiver: BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val id=i.getLongExtra("id",-1); val slot=i.getIntExtra("slot",0)
         val name=i.getStringExtra("name") ?: "Medicine"
         val instruction=i.getStringExtra("instruction") ?: ""
-        val db=Store(c);db.all().firstOrNull { it.id==id }?.let { Alarms.scheduleOne(c,it,slot) };db.close()
+        val db=Store(c)
+        val medicine=db.all().firstOrNull { it.id==id }
+        val first=db.all().filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull()?.id==id
+        db.close()
+        if(first && medicine!=null) Alarms.scheduleOne(c,medicine,slot)
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if(Build.VERSION.SDK_INT>=26) nm.createNotificationChannel(NotificationChannel("medtime","Medicine reminders",NotificationManager.IMPORTANCE_HIGH))
         val open=PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -87,7 +108,7 @@ class ReminderReceiver: BroadcastReceiver() {
             .addAction(android.R.drawable.checkbox_on_background,"Taken",mark).build())
     }
 }
-class TakenReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ Store(c).use{it.mark(i.getLongExtra("id",-1),i.getIntExtra("slot",0))}; (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((i.getLongExtra("id",-1)*10+i.getIntExtra("slot",0)).toInt()) } }
+class TakenReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ val id=i.getLongExtra("id",-1);val slot=i.getIntExtra("slot",0);Alarms.afterTaken(c,id,slot);(c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt()) } }
 class BootReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ Alarms.schedule(c) } }
 
 class MainActivity:Activity() {
@@ -138,9 +159,9 @@ class MainActivity:Activity() {
         root.addView(times)
         val gapRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,14f,Palette.line)}
         val gapText=LinearLayout(this).apply{orientation=1}
-        gapText.addView(txt("Spacing between reminders",13f,Palette.ink,true));gapText.addView(txt("Applied within each time period",11f,Palette.muted))
+        gapText.addView(txt("Spacing between reminders",13f,Palette.ink,true));gapText.addView(txt("Next reminder starts 10 minutes after you tap Taken",11f,Palette.muted))
         gapRow.addView(gapText,LinearLayout.LayoutParams(0,-2,1f))
-        gapRow.addView(action("${Alarms.gap(this)} min"){val opts=(10..15).map{"$it minutes"}.toTypedArray();AlertDialog.Builder(this@MainActivity).setTitle("Spacing between medicines").setItems(opts){_,n->Alarms.prefs(this@MainActivity).edit().putInt("gap",n+10).apply();Alarms.schedule(this@MainActivity);render()}.show()})
+        gapRow.addView(action("10 min"){Toast.makeText(this,"The next medicine reminder is scheduled 10 minutes after you mark the current one as Taken.",Toast.LENGTH_LONG).show()})
         root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
         titleRow.addView(txt("Your medicines",20f,Palette.ink,true),LinearLayout.LayoutParams(0,-2,1f))
@@ -152,7 +173,11 @@ class MainActivity:Activity() {
             empty.addView(txt("Add its name, timing and how it should be taken.",13f,Palette.muted).apply{gravity=Gravity.CENTER})
             root.addView(empty,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         }
-        medicines.forEach{m->
+        val isComplete:(Medicine)->Boolean={m-> val active=(0..2).filter{s->when(s){0->m.morning;1->m.afternoon;else->m.evening}};active.isNotEmpty() && active.all{s->db.taken(m.id,s)}}
+        val pendingMedicines=medicines.filterNot(isComplete)
+        val completedMedicines=medicines.filter(isComplete)
+        root.addView(section("To take"))
+        pendingMedicines.forEach{m->
             val card=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(15),dp(16),dp(12));background=shape(Palette.white,20f,Palette.line)}
             val top=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
             val identity=LinearLayout(this).apply{orientation=1}
@@ -161,7 +186,7 @@ class MainActivity:Activity() {
             identity.addView(txt(method,12f,Palette.muted).apply{setPadding(0,dp(3),0,0)})
             top.addView(identity,LinearLayout.LayoutParams(0,-2,1f))
             top.addView(TextView(this).apply{text="⋮";textSize=24f;gravity=Gravity.CENTER;setTextColor(Palette.muted);setPadding(dp(8),0,dp(8),0);setOnClickListener{
-                AlertDialog.Builder(this@MainActivity).setTitle(m.name).setItems(arrayOf("Remove medicine")){_,_->AlertDialog.Builder(this@MainActivity).setMessage("Remove ${m.name} and its reminder history?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->db.remove(m.id);Alarms.schedule(this@MainActivity);render()}.show()}.show()
+                AlertDialog.Builder(this@MainActivity).setTitle(m.name).setItems(arrayOf("Edit medicine","Remove medicine")){_,choice->if(choice==0)addDialog(m) else AlertDialog.Builder(this@MainActivity).setMessage("Remove ${m.name} and its reminder history?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->db.remove(m.id);Alarms.schedule(this@MainActivity);render()}.show()}.show()
             }})
             card.addView(top)
             if(m.instruction.isNotBlank() && m.method!="CUSTOM")card.addView(txt(m.instruction,12f,Palette.muted).apply{setPadding(0,dp(8),0,0)})
@@ -172,11 +197,22 @@ class MainActivity:Activity() {
                     val slot=TextView(this).apply{text=n;textSize=12f;typeface=Typeface.DEFAULT_BOLD;setTextColor(when(s){2->0xFF6E6599.toInt();1->Palette.amberInk;else->Palette.green});background=shape(when(s){2->0xFFF0EDFA.toInt();1->Palette.amber;else->Palette.mint},10f);setPadding(dp(10),dp(6),dp(10),dp(6))}
                     row.addView(slot)
                     row.addView(txt(Alarms.doseTime(this@MainActivity,m,s).toString(),14f,Palette.ink,true).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
-                    if(db.taken(m.id,s))row.addView(txt("✓ Done",12f,Palette.green,true)) else row.addView(action("Taken"){db.mark(m.id,s);render()})
+                    if(db.taken(m.id,s))row.addView(txt("✓ Done",12f,Palette.green,true)) else row.addView(action("Taken"){Alarms.afterTaken(this@MainActivity,m.id,s);render()})
                     card.addView(row)
                 }
             }
             root.addView(card,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+        }
+        if(completedMedicines.isNotEmpty()){
+            root.addView(section("Completed"))
+            completedMedicines.forEach { m ->
+                val doneCard=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,16f,Palette.line)}
+                val label=LinearLayout(this).apply{orientation=1}
+                label.addView(txt(m.name,15f,Palette.ink,true));label.addView(txt("All scheduled doses completed today",11f,Palette.green))
+                doneCard.addView(label,LinearLayout.LayoutParams(0,-2,1f))
+                doneCard.addView(action("Edit"){addDialog(m)})
+                root.addView(doneCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+            }
         }
         val privacy=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(14),dp(14),dp(14));background=shape(Palette.mint,16f)}
         privacy.addView(txt("✓",18f,Palette.green,true).apply{setPadding(0,0,dp(10),0)})
@@ -184,25 +220,34 @@ class MainActivity:Activity() {
         root.addView(privacy,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(22)})
         root.addView(txt("MedTime helps you follow the schedule you enter. Always follow the instructions given by your healthcare professional.",11f,Palette.muted).apply{setPadding(dp(3),dp(12),dp(3),0)})
     }
-    private fun addDialog(){
+    private var selectedImageUri:String?=null
+    private var medicineImagePreview:ImageView?=null
+    private fun addDialog(existing:Medicine?=null){
+        selectedImageUri=existing?.imageUri
         val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),0,dp(18),0)}
-        val name=EditText(this).apply{hint="Medicine name"}
-        val note=EditText(this).apply{hint="Extra instructions (optional)"}
+        val name=EditText(this).apply{hint="Medicine name";setText(existing?.name.orEmpty())}
+        val note=EditText(this).apply{hint="Extra instructions (optional)";setText(existing?.instruction.orEmpty())}
+        val imagePreview=ImageView(this).apply{layoutParams=LinearLayout.LayoutParams(dp(76),dp(76));scaleType=ImageView.ScaleType.CENTER_CROP;if(!selectedImageUri.isNullOrBlank())setImageURI(android.net.Uri.parse(selectedImageUri))}
+        medicineImagePreview=imagePreview
+        val choosePhoto=action("Choose medicine photo"){val pick=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="image/*";addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)};startActivityForResult(pick,41)}
         val method=RadioGroup(this).apply{orientation=1}
         val direct=RadioButton(this).apply{text="Take directly on tongue";id=1}
         val water=RadioButton(this).apply{text="Mix with water";id=2}
         val custom=RadioButton(this).apply{text="Custom instructions";id=3}
-        method.addView(direct);method.addView(water);method.addView(custom);method.check(1)
-        val a=CheckBox(this).apply{text="Morning";isChecked=true};val b=CheckBox(this).apply{text="Afternoon";isChecked=true};val c=CheckBox(this).apply{text="Evening";isChecked=true}
-        box.addView(name);box.addView(method);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
-        val d=AlertDialog.Builder(this).setTitle("Add medicine").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+        method.addView(direct);method.addView(water);method.addView(custom);method.check(when(existing?.method){"WATER"->2;"CUSTOM"->3;else->1})
+        val a=CheckBox(this).apply{text="Morning";isChecked=existing?.morning?:true};val b=CheckBox(this).apply{text="Afternoon";isChecked=existing?.afternoon?:true};val c=CheckBox(this).apply{text="Evening";isChecked=existing?.evening?:true}
+        box.addView(name);box.addView(imagePreview);box.addView(choosePhoto);box.addView(method);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
+        val d=AlertDialog.Builder(this).setTitle(if(existing==null)"Add medicine" else "Edit medicine").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         d.setOnShowListener{d.getButton(-1).setOnClickListener{
             if(name.text.toString().isBlank()){name.error="Enter a name";return@setOnClickListener}
             if(!a.isChecked&&!b.isChecked&&!c.isChecked){Toast.makeText(this,"Choose at least one time",Toast.LENGTH_SHORT).show();return@setOnClickListener}
-            db.add(name.text.toString().trim(),note.text.toString().trim(),when(method.checkedRadioButtonId){2->"WATER";3->"CUSTOM";else->"DIRECT"},a.isChecked,b.isChecked,c.isChecked)
-            d.dismiss();Alarms.schedule(this);render()
+            val methodValue=when(method.checkedRadioButtonId){2->"WATER";3->"CUSTOM";else->"DIRECT"}
+            if(existing==null) db.add(name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri)
+            else db.update(existing.id,name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri)
+            d.dismiss();medicineImagePreview=null;Alarms.schedule(this);render()
         }}
         d.show()
     }
-    override fun onDestroy(){db.close();super.onDestroy()}
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(requestCode==41 && resultCode==RESULT_OK){val uri=data?.data?:return;try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){};selectedImageUri=uri.toString();medicineImagePreview?.setImageURI(uri)}}
+    override fun onDestroy(){medicineImagePreview=null;db.close();super.onDestroy()}
 }
