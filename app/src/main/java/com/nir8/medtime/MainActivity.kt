@@ -48,8 +48,13 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 3) {
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7))) }
     }
-    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?) {
-        writableDatabase.execSQL("INSERT INTO medicine(name,instruction,method,morning,afternoon,evening,image_uri) VALUES(?,?,?,?,?,?,?)", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image))
+    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?):Long {
+        val values=android.content.ContentValues().apply {
+            put("name",n); put("instruction",i); put("method",m)
+            put("morning",if(a)1 else 0); put("afternoon",if(b)1 else 0); put("evening",if(d)1 else 0)
+            put("image_uri",image)
+        }
+        return writableDatabase.insert("medicine",null,values)
     }
     fun update(id:Long,n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?) {
         writableDatabase.execSQL("UPDATE medicine SET name=?,instruction=?,method=?,morning=?,afternoon=?,evening=?,image_uri=? WHERE id=?", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image,id))
@@ -404,9 +409,8 @@ class MainActivity:Activity() {
                 file.writeBytes(Base64.decode(encoded,Base64.DEFAULT))
                 image=android.net.Uri.fromFile(file).toString()
             }
-            db.add(item.getString("name"),item.optString("instruction",""),item.optString("method","DIRECT"),
+            val restoredId=db.add(item.getString("name"),item.optString("instruction",""),item.optString("method","DIRECT"),
                 item.optBoolean("morning"),item.optBoolean("afternoon"),item.optBoolean("evening"),image)
-            val restoredId=db.all().lastOrNull()?.id
             if(restoredId!=null){
                 if(item.optBoolean("morningTaken"))db.mark(restoredId,0)
                 if(item.optBoolean("afternoonTaken"))db.mark(restoredId,1)
