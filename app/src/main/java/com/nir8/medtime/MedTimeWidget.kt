@@ -29,7 +29,7 @@ class MedTimeWidget : AppWidgetProvider() {
                 val group = medicines.filter {
                     when (slot) { 0 -> it.morning; 1 -> it.afternoon; else -> it.evening }
                 }
-                val next = group.firstOrNull { !db.taken(it.id, slot) } ?: continue
+                val next = group.firstOrNull { !db.isDone(it.id, slot) } ?: continue
                 val saved = Alarms.prefs(context).getLong("nextAt_$slot", 0L)
                 val at = if (group.indexOfFirst { it.id == next.id } > 0 && saved > 0L) saved
                          else Alarms.doseTime(context, next, slot).let { t ->
