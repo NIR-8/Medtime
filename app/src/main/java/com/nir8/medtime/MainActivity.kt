@@ -98,6 +98,7 @@ object Alarms {
     fun prefs(c:Context)=c.getSharedPreferences("schedule",0)
     fun time(c:Context,s:Int)=LocalTime.parse(prefs(c).getString("time$s",defaults[s])!!)
     fun gap(c:Context)=prefs(c).getInt("gap",10)
+    fun gapEnabled(c:Context)=prefs(c).getBoolean("gap_enabled",true)
     fun doseTime(c:Context,m:Medicine,s:Int):LocalTime {
         val group=Store(c).use { db -> db.all().filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} } }
         val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
@@ -130,7 +131,7 @@ object Alarms {
                     val saved=prefs(c).getLong("nextAt_$s",0L)
                     val savedId=prefs(c).getLong("nextId_$s",-1L)
                     val due=if(saved>0L && savedId==next.id) LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(saved),ZoneId.systemDefault())
-                            else LocalDateTime.now().plusMinutes(gap(c).toLong())
+                            else LocalDateTime.now().plusMinutes(if(gapEnabled(c)) gap(c).toLong() else 0L)
                     scheduleAt(c,next,s,due)
                 }
             } else prefs(c).edit().remove("nextAt_$s").remove("nextId_$s").apply()
@@ -160,7 +161,7 @@ object Alarms {
         db.markMissed(id,slot)
         val index=group.indexOfFirst { it.id==id }
         val next=group.drop(index+1).firstOrNull { !db.isDone(it.id,slot) }
-        if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(gap(c).toLong()))
+        if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(if(gapEnabled(c)) gap(c).toLong() else 0L))
         else prefs(c).edit().remove("nextAt_$slot").remove("nextId_$slot").apply()
         db.close()
         MedTimeWidget.updateAll(c)
@@ -289,13 +290,25 @@ class MainActivity:Activity() {
         root.addView(times)
         val gapRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,14f,Palette.line)}
         val gapText=LinearLayout(this).apply{orientation=1}
-        gapText.addView(txt("Spacing between reminders",13f,Palette.ink,true));gapText.addView(txt("Next reminder starts after you tap Taken",11f,Palette.muted))
+        gapText.addView(txt("Medicine-to-medicine gap",13f,Palette.ink,true))
+        gapText.addView(txt(if(Alarms.gapEnabled(this)) "Next medicine waits after you tap Taken" else "OFF • Next medicine is reminded immediately after Taken",11f,Palette.muted))
         gapRow.addView(gapText,LinearLayout.LayoutParams(0,-2,1f))
-        gapRow.addView(action("${Alarms.gap(this)} min"){
-            val picker=NumberPicker(this).apply{minValue=5;maxValue=60;value=Alarms.gap(this@MainActivity);wrapSelectorWheel=false}
-            AlertDialog.Builder(this).setTitle("Gap between medicines").setMessage("Choose the wait after tapping Taken.").setView(picker)
+        val gapSwitch=Switch(this).apply {
+            text=""; isChecked=Alarms.gapEnabled(this@MainActivity)
+            contentDescription="Enable medicine-to-medicine gap"
+            setOnCheckedChangeListener { _, enabled ->
+                Alarms.prefs(this@MainActivity).edit().putBoolean("gap_enabled",enabled)
+                    .remove("nextAt_0").remove("nextAt_1").remove("nextAt_2")
+                    .remove("nextId_0").remove("nextId_1").remove("nextId_2").apply()
+                Alarms.schedule(this@MainActivity);render()
+            }
+        }
+        gapRow.addView(gapSwitch)
+        if(Alarms.gapEnabled(this)) gapRow.addView(action("${Alarms.gap(this)} min"){
+            val picker=NumberPicker(this).apply{minValue=1;maxValue=120;value=Alarms.gap(this@MainActivity).coerceIn(1,120);wrapSelectorWheel=false}
+            AlertDialog.Builder(this).setTitle("Gap between medicines").setMessage("Choose how long to wait after tapping Taken.").setView(picker)
                 .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).remove("nextAt_0").remove("nextAt_1").remove("nextAt_2").remove("nextId_0").remove("nextId_1").remove("nextId_2").apply();Alarms.schedule(this);render()}.show()
-        })
+        },LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
         root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
         titleRow.addView(txt("Your medicines",20f,Palette.ink,true),LinearLayout.LayoutParams(0,-2,1f))
@@ -332,7 +345,7 @@ class MainActivity:Activity() {
                     val slot=TextView(this).apply{text=n;textSize=12f;typeface=Typeface.DEFAULT_BOLD;setTextColor(when(s){2->0xFF6E6599.toInt();1->Palette.amberInk;else->Palette.green});background=shape(when(s){2->0xFFF0EDFA.toInt();1->Palette.amber;else->Palette.mint},10f);setPadding(dp(10),dp(6),dp(10),dp(6))}
                     row.addView(slot)
                     val firstInSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull()?.id==m.id
-                    val scheduleLabel=if(firstInSlot) Alarms.time(this@MainActivity,s).toString() else "${Alarms.gap(this@MainActivity)} min after previous is taken"
+                    val scheduleLabel=if(firstInSlot) Alarms.time(this@MainActivity,s).toString() else if(Alarms.gapEnabled(this@MainActivity)) "${Alarms.gap(this@MainActivity)} min after previous is taken" else "Immediately after previous is taken"
                     row.addView(txt(scheduleLabel,if(firstInSlot)14f else 11f,Palette.ink,firstInSlot).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
                     val nextForSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull { !db.isDone(it.id,s) }
                     if(db.taken(m.id,s)) row.addView(txt("✓ Taken",12f,Palette.green,true))
@@ -453,7 +466,7 @@ class MainActivity:Activity() {
         data.put("format","MedTimeBackup").put("version",1).put("medicines",meds)
         val prefs=Alarms.prefs(this)
         data.put("morningTime",prefs.getString("time0","08:00")).put("afternoonTime",prefs.getString("time1","13:00"))
-            .put("eveningTime",prefs.getString("time2","19:00")).put("gap",Alarms.gap(this))
+            .put("eveningTime",prefs.getString("time2","19:00")).put("gap",Alarms.gap(this)).put("gapEnabled",Alarms.gapEnabled(this))
         contentResolver.openOutputStream(uri)?.use{it.write(data.toString(2).toByteArray(Charsets.UTF_8))}
             ?: throw IllegalStateException("Could not write backup")
         Toast.makeText(this,"Backup saved. Keep this file somewhere safe.",Toast.LENGTH_LONG).show()
@@ -487,7 +500,7 @@ class MainActivity:Activity() {
         }
         val prefs=Alarms.prefs(this).edit().putString("time0",data.optString("morningTime","08:00"))
             .putString("time1",data.optString("afternoonTime","13:00")).putString("time2",data.optString("eveningTime","19:00"))
-            .putInt("gap",data.optInt("gap",10))
+            .putInt("gap",data.optInt("gap",10)).putBoolean("gap_enabled",data.optBoolean("gapEnabled",true))
         prefs.apply()
         Alarms.schedule(this);render()
         Toast.makeText(this,"Medicines and photos restored.",Toast.LENGTH_LONG).show()
