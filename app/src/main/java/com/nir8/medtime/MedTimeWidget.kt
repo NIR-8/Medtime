@@ -115,7 +115,7 @@ class MedTimeWidget : AppWidgetProvider() {
                     val nextText = if (nextSessionSlot != null) nextSessionText
                         else "Next session starts tomorrow at ${times.minOrNull()!!.format(timeFormatter)}"
                     views.setTextViewText(R.id.widget_detail,
-                        "Taken: $sessionTaken/$sessionTotal • Missed: $sessionMissed\\n$nextText")
+                        "Taken: $sessionTaken/$sessionTotal\nMissed: $sessionMissed\n$nextText")
                     views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
                 } else if (isSessionStarted && group.isEmpty()) {
