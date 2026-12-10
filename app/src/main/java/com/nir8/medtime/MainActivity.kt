@@ -123,7 +123,7 @@ class MainActivity:Activity() {
         progressCard.addView(txt("TODAY'S PROGRESS",10f,0xFFBBD5C7.toInt(),true))
         progressCard.addView(txt("$done of $doses reminders completed",17f,Palette.white,true).apply{setPadding(0,dp(5),0,dp(8))})
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=doses.coerceAtLeast(1);progress=done;progressTintList=android.content.res.ColorStateList.valueOf(0xFFB8E2C7.toInt());progressBackgroundTintList=android.content.res.ColorStateList.valueOf(0xFF527466.toInt())}
-        progress.addView(bar,LinearLayout.LayoutParams(-1,dp(6)));header.addView(progressCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(18)})
+        progressCard.addView(bar,LinearLayout.LayoutParams(-1,dp(6)));header.addView(progressCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(18)})
         root.addView(header)
         root.addView(section("Daily reminder times"))
         val times=LinearLayout(this).apply{orientation=0}
