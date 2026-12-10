@@ -47,18 +47,19 @@ object Alarms {
         val db=Store(c)
         db.all().forEach { m -> for(s in 0..2) {
             val enabled=when(s){0->m.morning;1->m.afternoon;else->m.evening}
-            if(enabled) {
-                var dt=LocalDateTime.of(LocalDate.now(),doseTime(c,m,s))
-                if(!dt.isAfter(LocalDateTime.now())) dt=dt.plusDays(1)
-                val i=Intent(c,ReminderReceiver::class.java).putExtra("id",m.id).putExtra("name",m.name).putExtra("instruction",m.instruction).putExtra("slot",s)
-                val pi=PendingIntent.getBroadcast(c,(m.id*10+s).toInt(),i,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                val ms=dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
-                else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
-            }
+            if(enabled) scheduleOne(c,m,s)
         }}
         db.close()
+    }
+    fun scheduleOne(c:Context,m:Medicine,s:Int) {
+        var dt=LocalDateTime.of(LocalDate.now(),doseTime(c,m,s))
+        if(!dt.isAfter(LocalDateTime.now())) dt=dt.plusDays(1)
+        val i=Intent(c,ReminderReceiver::class.java).putExtra("id",m.id).putExtra("name",m.name).putExtra("instruction",m.instruction).putExtra("slot",s)
+        val pi=PendingIntent.getBroadcast(c,(m.id*10+s).toInt(),i,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val ms=dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
+        else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
     }
 }
 
@@ -67,7 +68,9 @@ class ReminderReceiver: BroadcastReceiver() {
         val id=i.getLongExtra("id",-1); val slot=i.getIntExtra("slot",0)
         val name=i.getStringExtra("name") ?: "Medicine"
         val instruction=i.getStringExtra("instruction") ?: ""
-        Alarms.schedule(c)
+        val db=Store(c)
+        db.all().firstOrNull { it.id==id }?.let { Alarms.scheduleOne(c,it,slot) }
+        db.close()
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if(Build.VERSION.SDK_INT>=26) nm.createNotificationChannel(NotificationChannel("medtime","Medicine reminders",NotificationManager.IMPORTANCE_HIGH))
         val open=PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
