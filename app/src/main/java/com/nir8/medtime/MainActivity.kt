@@ -395,6 +395,8 @@ class MainActivity:Activity() {
     }
     private var selectedImageUri:String?=null
     private var medicineImagePreview:ImageView?=null
+    private var photoToolsContainer:LinearLayout?=null
+    private fun refreshPhotoTools(){photoToolsContainer?.visibility=if(selectedImageUri.isNullOrBlank()) View.GONE else View.VISIBLE}
     private fun addDialog(existing:Medicine?=null){
         selectedImageUri=existing?.imageUri
         val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),0,dp(18),0)}
@@ -403,9 +405,10 @@ class MainActivity:Activity() {
         val imagePreview=ImageView(this).apply{layoutParams=LinearLayout.LayoutParams(dp(76),dp(76));scaleType=ImageView.ScaleType.CENTER_CROP;if(!selectedImageUri.isNullOrBlank())setImageURI(android.net.Uri.parse(selectedImageUri))}
         medicineImagePreview=imagePreview
         val choosePhoto=action("Choose medicine photo"){val pick=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="image/*";addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)};startActivityForResult(pick,41)}
-        val photoTools=LinearLayout(this).apply{orientation=1}
+        val photoTools=LinearLayout(this).apply{orientation=1;visibility=if(selectedImageUri.isNullOrBlank()) View.GONE else View.VISIBLE}
+        photoToolsContainer=photoTools
         photoTools.addView(action("Crop / straighten current photo"){val uri=selectedImageUri;if(uri.isNullOrBlank())Toast.makeText(this@MainActivity,"Choose a photo first.",Toast.LENGTH_SHORT).show() else openCropEditor(android.net.Uri.parse(uri))})
-        photoTools.addView(action("Remove photo"){selectedImageUri=null;imagePreview.setImageDrawable(null);Toast.makeText(this,"Photo removed from this medicine.",Toast.LENGTH_SHORT).show()},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        photoTools.addView(action("Remove photo"){selectedImageUri=null;imagePreview.setImageDrawable(null);refreshPhotoTools();Toast.makeText(this,"Photo removed from this medicine.",Toast.LENGTH_SHORT).show()},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
         box.addView(txt("Choose whether to keep the background, remove it, or crop and straighten.",11f,Palette.muted))
         val method=RadioGroup(this).apply{orientation=1}
         val direct=RadioButton(this).apply{text="Take directly on tongue";id=1}
@@ -421,7 +424,7 @@ class MainActivity:Activity() {
             val methodValue=when(method.checkedRadioButtonId){2->"WATER";3->"CUSTOM";else->"DIRECT"}
             if(existing==null) db.add(name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri)
             else db.update(existing.id,name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri)
-            d.dismiss();medicineImagePreview=null;Alarms.schedule(this);render()
+            d.dismiss();medicineImagePreview=null;photoToolsContainer=null;Alarms.schedule(this);render()
         }}
         d.show()
     }
@@ -430,8 +433,8 @@ class MainActivity:Activity() {
         AlertDialog.Builder(this).setTitle("How should MedTime use this photo?")
             .setItems(choices){_,which->
                 when(which){
-                    0->try{selectedImageUri=copyImageToPrivate(uri);medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri));Toast.makeText(this,"Original photo saved with its background.",Toast.LENGTH_SHORT).show()}catch(e:Exception){Toast.makeText(this,"Could not save photo: ${e.message}",Toast.LENGTH_LONG).show()}
-                    1->try{selectedImageUri=ImageCleaner.removeBackground(this,uri).toString();medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri));Toast.makeText(this,"Background removal complete. Check the preview.",Toast.LENGTH_SHORT).show()}catch(e:Exception){Toast.makeText(this,"Could not remove background; keeping the original instead.",Toast.LENGTH_LONG).show();try{selectedImageUri=copyImageToPrivate(uri);medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri))}catch(_:Exception){}}
+                    0->try{selectedImageUri=copyImageToPrivate(uri);medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri));refreshPhotoTools();Toast.makeText(this,"Original photo saved with its background.",Toast.LENGTH_SHORT).show()}catch(e:Exception){Toast.makeText(this,"Could not save photo: ${e.message}",Toast.LENGTH_LONG).show()}
+                    1->try{selectedImageUri=ImageCleaner.removeBackground(this,uri).toString();medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri));refreshPhotoTools();Toast.makeText(this,"Background removal complete. Check the preview.",Toast.LENGTH_SHORT).show()}catch(e:Exception){Toast.makeText(this,"Could not remove background; keeping the original instead.",Toast.LENGTH_LONG).show();try{selectedImageUri=copyImageToPrivate(uri);medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri));refreshPhotoTools()}catch(_:Exception){}}
                     2->openCropEditor(uri)
                 }
             }.setNegativeButton("Cancel",null).show()
@@ -511,7 +514,7 @@ class MainActivity:Activity() {
         val uri=data?.data?:return
         when(requestCode){
             41->{try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){};showImageOptions(uri)}
-            44->{selectedImageUri=data?.getStringExtra("edited_uri")?:selectedImageUri;medicineImagePreview?.setImageURI(selectedImageUri?.let{android.net.Uri.parse(it)});Toast.makeText(this,"Cropped photo saved.",Toast.LENGTH_SHORT).show()}
+            44->{selectedImageUri=data?.getStringExtra("edited_uri")?:selectedImageUri;medicineImagePreview?.setImageURI(selectedImageUri?.let{android.net.Uri.parse(it)});refreshPhotoTools();Toast.makeText(this,"Cropped photo saved.",Toast.LENGTH_SHORT).show()}
             42->try{writeBackup(uri)}catch(e:Exception){Toast.makeText(this,"Backup failed: ${e.message}",Toast.LENGTH_LONG).show()}
             43->AlertDialog.Builder(this).setTitle("Restore MedTime backup?")
                 .setMessage("This replaces the medicines currently in this app with the medicines in the selected backup.")
