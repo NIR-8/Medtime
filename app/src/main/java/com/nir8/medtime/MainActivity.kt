@@ -102,7 +102,7 @@ object Alarms {
     fun doseTime(c:Context,m:Medicine,s:Int):LocalTime {
         val group=Store(c).use { db -> db.all().filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} } }
         val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
-        return time(c,s).plusMinutes((index*gap(c)).toLong())
+        return time(c,s).plusMinutes((if(gapEnabled(c)) index*gap(c) else 0).toLong())
     }
     fun cancelMedicine(c:Context,id:Long) {
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -478,9 +478,6 @@ class MainActivity:Activity() {
         contentResolver.openInputStream(uri)?.use{input->file.outputStream().use{input.copyTo(it)}}
             ?:throw IllegalArgumentException("Photo could not be read")
         return android.net.Uri.fromFile(file).toString()
-    }
-    private fun openCropEditor(uri:android.net.Uri) {
-        startActivityForResult(Intent(this,ImageCropActivity::class.java).putExtra("image_uri",uri.toString()),44)
     }
     private fun backupPicker(){startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/json";putExtra(Intent.EXTRA_TITLE,"MedTime-backup.json")},42)}
     private fun restorePicker(){startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/json";addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},43)}
