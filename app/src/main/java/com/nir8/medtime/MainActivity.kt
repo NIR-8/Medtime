@@ -207,12 +207,14 @@ class ReminderReceiver: BroadcastReceiver() {
             Intent(c,AlarmScreenActivity::class.java).putExtra("id",id).putExtra("name",name)
                 .putExtra("instruction",instruction).putExtra("slot",slot).putExtra("image",medicine?.imageUri),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val openApp=PendingIntent.getActivity(c,800000+(id*10+slot).toInt(),
+            Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),Intent(c,TakenReceiver::class.java).putExtra("id",id).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
         nm.notify((id*10+slot).toInt(),b.setSmallIcon(R.drawable.ic_notification).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
-            .setContentText(instruction.ifBlank{"Time for your medicine"}).setContentIntent(fullScreen)
+            .setContentText(instruction.ifBlank{"Time for your medicine"}).setContentIntent(openApp)
             .setFullScreenIntent(fullScreen,true).setCategory(Notification.CATEGORY_ALARM)
-            .setPriority(Notification.PRIORITY_MAX).setVisibility(Notification.VISIBILITY_PUBLIC).setAutoCancel(false)
+            .setPriority(Notification.PRIORITY_MAX).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setAutoCancel(false)
             .addAction(android.R.drawable.checkbox_on_background,"Taken",mark).build())
     }
 }
