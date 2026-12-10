@@ -7,7 +7,7 @@ android {
     compileSdk = 35
     signingConfigs {
         create("stableDebug") {
-            storeFile = file("$rootDir/signing/medtime-debug.jks")
+            storeFile = file("$projectDir/signing/medtime-debug.jks")
             storePassword = System.getenv("MEDTIME_KEYSTORE_PASSWORD") ?: ""
             keyAlias = System.getenv("MEDTIME_KEY_ALIAS") ?: ""
             keyPassword = System.getenv("MEDTIME_KEY_PASSWORD") ?: ""
