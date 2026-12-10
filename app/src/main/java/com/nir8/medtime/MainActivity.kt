@@ -103,6 +103,16 @@ object Alarms {
         val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
         return time(c,s).plusMinutes((index*gap(c)).toLong())
     }
+    fun cancelMedicine(c:Context,id:Long) {
+        val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        for(s in 0..2) {
+            val pi=PendingIntent.getBroadcast(c,(id*10+s).toInt(),Intent(c,ReminderReceiver::class.java),PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+            if(pi!=null) { am.cancel(pi); pi.cancel() }
+            nm.cancel((id*10+s).toInt())
+        }
+        c.stopService(Intent(c,AlarmSoundService::class.java))
+    }
     fun schedule(c:Context) {
         val db=Store(c); val all=db.all()
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -310,7 +320,7 @@ class MainActivity:Activity() {
             if(!m.imageUri.isNullOrBlank()) top.addView(ImageView(this).apply{setImageURI(android.net.Uri.parse(m.imageUri));scaleType=ImageView.ScaleType.CENTER_CROP},LinearLayout.LayoutParams(dp(52),dp(52)).apply{marginEnd=dp(10)})
             top.addView(identity,LinearLayout.LayoutParams(0,-2,1f))
             top.addView(TextView(this).apply{text="⋮";textSize=24f;gravity=Gravity.CENTER;setTextColor(Palette.muted);setPadding(dp(8),0,dp(8),0);setOnClickListener{
-                AlertDialog.Builder(this@MainActivity).setTitle(m.name).setItems(arrayOf("Edit medicine","Remove medicine")){_,choice->if(choice==0)addDialog(m) else AlertDialog.Builder(this@MainActivity).setMessage("Remove ${m.name} and its reminder history?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->db.remove(m.id);Alarms.schedule(this@MainActivity);render()}.show()}.show()
+                AlertDialog.Builder(this@MainActivity).setTitle(m.name).setItems(arrayOf("Edit medicine","Remove medicine")){_,choice->if(choice==0)addDialog(m) else AlertDialog.Builder(this@MainActivity).setMessage("Remove ${m.name} and its reminder history?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->Alarms.cancelMedicine(this@MainActivity,m.id);db.remove(m.id);Alarms.schedule(this@MainActivity);render()}.show()}.show()
             }})
             card.addView(top)
             if(m.instruction.isNotBlank() && m.method!="CUSTOM")card.addView(txt(m.instruction,12f,Palette.muted).apply{setPadding(0,dp(8),0,0)})
