@@ -200,7 +200,9 @@ class MainActivity:Activity() {
                     val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(11),0,0)}
                     val slot=TextView(this).apply{text=n;textSize=12f;typeface=Typeface.DEFAULT_BOLD;setTextColor(when(s){2->0xFF6E6599.toInt();1->Palette.amberInk;else->Palette.green});background=shape(when(s){2->0xFFF0EDFA.toInt();1->Palette.amber;else->Palette.mint},10f);setPadding(dp(10),dp(6),dp(10),dp(6))}
                     row.addView(slot)
-                    row.addView(txt(Alarms.doseTime(this@MainActivity,m,s).toString(),14f,Palette.ink,true).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
+                    val firstInSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull()?.id==m.id
+                    val scheduleLabel=if(firstInSlot) Alarms.time(this@MainActivity,s).toString() else "10 min after previous is taken"
+                    row.addView(txt(scheduleLabel,if(firstInSlot)14f else 11f,Palette.ink,firstInSlot).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
                     if(db.taken(m.id,s))row.addView(txt("✓ Done",12f,Palette.green,true)) else row.addView(action("Taken"){Alarms.afterTaken(this@MainActivity,m.id,s);render()})
                     card.addView(row)
                 }
