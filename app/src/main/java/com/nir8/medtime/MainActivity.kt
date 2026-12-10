@@ -441,33 +441,59 @@ class MainActivity:Activity() {
     private fun checkForUpdates(){
         Toast.makeText(this,"Checking for updates…",Toast.LENGTH_SHORT).show()
         Thread {
+            var connection:HttpURLConnection?=null
             try {
-                val connection=(URL("https://api.github.com/repos/NIR-8/pickup/releases/latest").openConnection() as HttpURLConnection).apply {
-                    connectTimeout=12000;readTimeout=12000
+                connection=(URL("https://api.github.com/repos/NIR-8/Medtime/releases/latest").openConnection() as HttpURLConnection).apply {
+                    requestMethod="GET"
+                    connectTimeout=15000
+                    readTimeout=15000
+                    useCaches=false
                     setRequestProperty("Accept","application/vnd.github+json")
                     setRequestProperty("User-Agent","MedTime-Android")
+                    setRequestProperty("X-GitHub-Api-Version","2022-11-28")
+                    setRequestProperty("Cache-Control","no-cache")
                 }
-                val body=connection.inputStream.bufferedReader().use{it.readText()}
-                connection.disconnect()
+                val status=connection.responseCode
+                val stream=if(status in 200..299) connection.inputStream else connection.errorStream
+                val body=stream?.bufferedReader()?.use{it.readText()}.orEmpty()
+                if(status !in 200..299) throw java.io.IOException(
+                    when(status){
+                        404 -> "No published release was found (HTTP 404)."
+                        403,429 -> "GitHub temporarily rate-limited the request (HTTP $status). Try again in a minute."
+                        else -> "GitHub returned HTTP $status."
+                    }
+                )
                 val release=JSONObject(body)
                 val tag=release.optString("tag_name")
                 val htmlUrl=release.optString("html_url")
+                if(tag.isBlank() || htmlUrl.isBlank()) throw java.io.IOException("GitHub returned incomplete release information.")
+                val releaseUri=Uri.parse(htmlUrl)
+                if(releaseUri.scheme!="https" || releaseUri.host!="github.com") {
+                    throw java.io.IOException("The release link returned by GitHub was invalid.")
+                }
                 val current=packageManager.getPackageInfo(packageName,0).versionName ?: "0"
                 runOnUiThread {
-                    if(tag.isBlank() || htmlUrl.isBlank()){
-                        AlertDialog.Builder(this).setMessage("No published MedTime release is available yet.").setPositiveButton("OK",null).show()
-                    } else if(tag.removePrefix("v")==current){
-                        AlertDialog.Builder(this).setTitle("MedTime is up to date").setMessage("Installed version: $current").setPositiveButton("OK",null).show()
+                    if(tag.removePrefix("v")==current){
+                        AlertDialog.Builder(this).setTitle("MedTime is up to date")
+                            .setMessage("Installed version: $current")
+                            .setPositiveButton("OK",null).show()
                     } else {
                         AlertDialog.Builder(this).setTitle("Update available: $tag")
-                            .setMessage("Installed version: $current\nOpen the official MedTime release page to review and download the update?")
+                            .setMessage("Installed version: $current\\nOpen the official MedTime release page to review and download the update?")
                             .setNegativeButton("Later",null)
-                            .setPositiveButton("Open release"){_,_->startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(htmlUrl)))}
+                            .setPositiveButton("Open release"){_,_->startActivity(Intent(Intent.ACTION_VIEW,releaseUri))}
                             .show()
                     }
                 }
             } catch(e:Exception) {
-                runOnUiThread { AlertDialog.Builder(this).setMessage("Could not check for updates. Check your internet connection and try again.").setPositiveButton("OK",null).show() }
+                val reason=e.message?.takeIf{it.isNotBlank()} ?: e.javaClass.simpleName
+                runOnUiThread {
+                    AlertDialog.Builder(this).setTitle("Update check failed")
+                        .setMessage("Could not reach the MedTime release service. $reason")
+                        .setPositiveButton("OK",null).show()
+                }
+            } finally {
+                connection?.disconnect()
             }
         }.start()
     }
