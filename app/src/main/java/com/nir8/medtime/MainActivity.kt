@@ -438,9 +438,6 @@ class MainActivity:Activity() {
         root.addView(txt("MedTime helps you follow the schedule you enter. Always follow the instructions given by your healthcare professional.",11f,Palette.muted).apply{setPadding(dp(3),dp(12),dp(3),0)})
     }
 
-    private var updateDownloadId:Long=-1L
-    private var updateReceiver:BroadcastReceiver?=null
-
     private fun checkForUpdates(){
         Toast.makeText(this,"Checking for updates…",Toast.LENGTH_SHORT).show()
         Thread {
@@ -454,25 +451,18 @@ class MainActivity:Activity() {
                 connection.disconnect()
                 val release=JSONObject(body)
                 val tag=release.optString("tag_name")
-                val assets=release.optJSONArray("assets") ?: JSONArray()
-                var apkUrl:String?=null
-                for(i in 0 until assets.length()){
-                    val asset=assets.getJSONObject(i)
-                    if(asset.optString("name").endsWith(".apk",true)){
-                        apkUrl=asset.optString("browser_download_url");break
-                    }
-                }
+                val htmlUrl=release.optString("html_url")
                 val current=packageManager.getPackageInfo(packageName,0).versionName ?: "0"
                 runOnUiThread {
-                    if(tag.isBlank() || apkUrl.isNullOrBlank()){
-                        AlertDialog.Builder(this).setMessage("No published MedTime APK is available yet.").setPositiveButton("OK",null).show()
+                    if(tag.isBlank() || htmlUrl.isBlank()){
+                        AlertDialog.Builder(this).setMessage("No published MedTime release is available yet.").setPositiveButton("OK",null).show()
                     } else if(tag.removePrefix("v")==current){
                         AlertDialog.Builder(this).setTitle("MedTime is up to date").setMessage("Installed version: $current").setPositiveButton("OK",null).show()
                     } else {
                         AlertDialog.Builder(this).setTitle("Update available: $tag")
-                            .setMessage("Installed version: $current\nDownload and install the latest MedTime update?")
+                            .setMessage("Installed version: $current\nOpen the official MedTime release page to review and download the update?")
                             .setNegativeButton("Later",null)
-                            .setPositiveButton("Download"){_,_->downloadUpdate(apkUrl!!,tag)}
+                            .setPositiveButton("Open release"){_,_->startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(htmlUrl)))}
                             .show()
                     }
                 }
@@ -480,48 +470,6 @@ class MainActivity:Activity() {
                 runOnUiThread { AlertDialog.Builder(this).setMessage("Could not check for updates. Check your internet connection and try again.").setPositiveButton("OK",null).show() }
             }
         }.start()
-    }
-
-    private fun downloadUpdate(url:String,tag:String){
-        try{
-            val manager=getSystemService(DOWNLOAD_SERVICE) as DownloadManager
-            val request=DownloadManager.Request(Uri.parse(url))
-                .setTitle("MedTime $tag")
-                .setDescription("Downloading app update")
-                .setMimeType("application/vnd.android.package-archive")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalFilesDir(this,Environment.DIRECTORY_DOWNLOADS,"MedTime-$tag.apk")
-            updateDownloadId=manager.enqueue(request)
-            updateReceiver?.let{try{unregisterReceiver(it)}catch(_:Exception){}}
-            updateReceiver=object:BroadcastReceiver(){
-                override fun onReceive(context:Context,intent:Intent){
-                    if(intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID,-1L)!=updateDownloadId)return
-                    try{
-                        val uri=manager.getUriForDownloadedFile(updateDownloadId)
-                        if(uri==null)throw IllegalStateException("Download failed")
-                        if(Build.VERSION.SDK_INT>=26 && !packageManager.canRequestPackageInstalls()){
-                            AlertDialog.Builder(this@MainActivity)
-                                .setTitle("Allow MedTime updates")
-                                .setMessage("Allow this app to install updates. Android will ask you to confirm the installation.")
-                                .setNegativeButton("Cancel",null)
-                                .setPositiveButton("Open settings"){_,_->startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")))}
-                                .show()
-                            return
-                        }
-                        val install=Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                        startActivity(install)
-                    }catch(e:Exception){
-                        Toast.makeText(this@MainActivity,"Could not open installer. Please try downloading the update again.",Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-            if(Build.VERSION.SDK_INT>=33)registerReceiver(updateReceiver,IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),Context.RECEIVER_NOT_EXPORTED)
-            else @Suppress("DEPRECATION") registerReceiver(updateReceiver,IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE))
-            Toast.makeText(this,"Update downloading. Android will prompt you to install it.",Toast.LENGTH_LONG).show()
-        }catch(e:Exception){
-            Toast.makeText(this,"Could not start update download: ${e.message}",Toast.LENGTH_LONG).show()
-        }
     }
 
     private fun showHistory() {
