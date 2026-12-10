@@ -37,6 +37,16 @@
         android:textSize="12sp"
         android:maxLines="2" />
 
+    <Chronometer
+        android:id="@+id/widget_countdown"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="7dp"
+        android:text="00:00:00"
+        android:textColor="#B8E2C7"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+
     <Button
         android:id="@+id/widget_taken"
         android:layout_width="match_parent"
