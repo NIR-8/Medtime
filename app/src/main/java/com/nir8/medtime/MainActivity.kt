@@ -28,18 +28,21 @@ private object Palette {
     const val amber = 0xFFF6EBD6.toInt()
     const val amberInk = 0xFF916321.toInt()
 }
-data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean)
-class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 1) {
+data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?)
+class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER)")
+        db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT)")
         db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,PRIMARY KEY(medicine_id,slot,day))")
     }
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if(old<2) db.execSQL("ALTER TABLE medicine ADD COLUMN image_uri TEXT") }
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
-        buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1)) }
+        buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7))) }
     }
-    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean) {
-        writableDatabase.execSQL("INSERT INTO medicine(name,instruction,method,morning,afternoon,evening) VALUES(?,?,?,?,?,?)", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0))
+    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?) {
+        writableDatabase.execSQL("INSERT INTO medicine(name,instruction,method,morning,afternoon,evening,image_uri) VALUES(?,?,?,?,?,?,?)", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image))
+    }
+    fun update(id:Long,n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?) {
+        writableDatabase.execSQL("UPDATE medicine SET name=?,instruction=?,method=?,morning=?,afternoon=?,evening=?,image_uri=? WHERE id=?", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image,id))
     }
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun mark(id:Long,s:Int) { writableDatabase.execSQL("INSERT OR REPLACE INTO taken VALUES(?,?,?)",arrayOf(id,s,LocalDate.now().toString())) }
@@ -184,6 +187,7 @@ class MainActivity:Activity() {
             identity.addView(txt(m.name,17f,Palette.ink,true))
             val method=when(m.method){"DIRECT"->"Directly on tongue";"WATER"->"Mix with water";else->m.instruction.ifBlank{"Custom instructions"}}
             identity.addView(txt(method,12f,Palette.muted).apply{setPadding(0,dp(3),0,0)})
+            if(!m.imageUri.isNullOrBlank()) top.addView(ImageView(this).apply{setImageURI(android.net.Uri.parse(m.imageUri));scaleType=ImageView.ScaleType.CENTER_CROP},LinearLayout.LayoutParams(dp(52),dp(52)).apply{marginEnd=dp(10)})
             top.addView(identity,LinearLayout.LayoutParams(0,-2,1f))
             top.addView(TextView(this).apply{text="⋮";textSize=24f;gravity=Gravity.CENTER;setTextColor(Palette.muted);setPadding(dp(8),0,dp(8),0);setOnClickListener{
                 AlertDialog.Builder(this@MainActivity).setTitle(m.name).setItems(arrayOf("Edit medicine","Remove medicine")){_,choice->if(choice==0)addDialog(m) else AlertDialog.Builder(this@MainActivity).setMessage("Remove ${m.name} and its reminder history?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->db.remove(m.id);Alarms.schedule(this@MainActivity);render()}.show()}.show()
