@@ -364,8 +364,16 @@ class MainActivity:Activity() {
         pendingMedicines.forEachIndexed{medicineNumber,m->
             val card=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(15),dp(16),dp(12));background=shape(Palette.white,20f,Palette.line)}
             val top=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+            top.addView(TextView(this).apply{
+                text="${medicineNumber+1}."
+                textSize=17f
+                typeface=android.graphics.Typeface.DEFAULT_BOLD
+                gravity=Gravity.CENTER
+                setTextColor(Palette.muted)
+                setPadding(0,0,dp(10),0)
+            },LinearLayout.LayoutParams(dp(28),-2))
             val identity=LinearLayout(this).apply{orientation=1}
-            identity.addView(txt("${medicineNumber+1}. ${m.name}",17f,Palette.ink,true))
+            identity.addView(txt(m.name,17f,Palette.ink,true))
             val method=when(m.method){"DIRECT"->"Directly on tongue";"WATER"->"Mix with water";else->m.instruction.ifBlank{"Custom instructions"}}
             identity.addView(txt(method,12f,Palette.muted).apply{setPadding(0,dp(3),0,0)})
             if(!m.imageUri.isNullOrBlank()) top.addView(ImageView(this).apply{setImageURI(android.net.Uri.parse(m.imageUri));scaleType=ImageView.ScaleType.CENTER_CROP},LinearLayout.LayoutParams(dp(52),dp(52)).apply{marginEnd=dp(10)})
