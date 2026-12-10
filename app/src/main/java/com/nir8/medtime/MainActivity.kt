@@ -39,7 +39,7 @@ data class Medicine(val id: Long, val name: String, val instruction: String, val
 class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT)")
-        db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,PRIMARY KEY(medicine_id,slot,day))")
+        db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,taken_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
         db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
     }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
@@ -365,7 +365,7 @@ class MainActivity:Activity() {
         val entries=db.history()
         AlertDialog.Builder(this)
             .setTitle("Dose history")
-            .setMessage(if(entries.isEmpty()) "No doses have been marked Taken yet." else entries.joinToString("\n"))
+            .setMessage(if(entries.isEmpty()) "No dose history has been recorded yet." else entries.joinToString("\n"))
             .setPositiveButton("Close",null)
             .show()
     }
