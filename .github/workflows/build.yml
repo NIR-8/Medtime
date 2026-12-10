@@ -95,6 +95,8 @@ jobs:
                       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
                       <meta-data android:name="android.appwidget.provider" android:resource="@xml/pickup_widget_info"/>
                   </receiver>
+                  <activity android:name=".BusyTimeActivity" android:exported="false" android:excludeFromRecents="true"
+                      android:theme="@android:style/Theme.Material.Light.Dialog"/>
                   <activity android:name=".VoiceActivity" android:exported="false" android:excludeFromRecents="true"
                       android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
               </application>
@@ -2195,6 +2197,13 @@ jobs:
               override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) {
                   for (id in ids) m.updateAppWidget(id, build(c))
                   scheduleExpiry(c)
+                  scheduleTick(c)
+              }
+
+              override fun onEnabled(c: Context) { super.onEnabled(c); scheduleTick(c) }
+              override fun onDisabled(c: Context) {
+                  super.onDisabled(c)
+                  try { c.getSystemService(AlarmManager::class.java).cancel(broadcast(c, ACTION_TICK, 88)) } catch (e: Exception) { }
               }
 
               override fun onReceive(c: Context, i: Intent) {
@@ -2205,6 +2214,7 @@ jobs:
                       ACTION_POWER -> { Store.sp(c).edit().putBoolean("enabled", !Store.flag(c, "enabled", true)).apply(); refresh(c) }
                       ACTION_VIP -> { Store.sp(c).edit().putBoolean("viptext", !Store.flag(c, "viptext", true)).apply(); refresh(c) }
                       ACTION_OFFLINE -> Net.set(c, !Net.offline(c))
+                      ACTION_TICK -> refresh(c)
                       ACTION_REFRESH -> { if (Store.busyUntil(c) <= System.currentTimeMillis()) Notifier.summary(c); refresh(c) }
                   }
               }
@@ -2216,6 +2226,7 @@ jobs:
                   const val ACTION_OFFLINE = "com.pickup.app.WIDGET_OFFLINE"
                   const val ACTION_POWER = "com.pickup.app.WIDGET_POWER"
                   const val ACTION_VIP = "com.pickup.app.WIDGET_VIP"
+                  const val ACTION_TICK = "com.pickup.app.WIDGET_TICK"
                   private const val FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
                   private fun broadcast(c: Context, action: String, code: Int) =
@@ -2239,11 +2250,23 @@ jobs:
                       val bad = android.graphics.Color.parseColor("#B71C1C")
                       val on = Store.flag(c, "enabled", true)
                       val off = Net.offline(c)
-                      val vip = Store.flag(c, "viptext", true)
                       val curSch = Store.activeSchedule(c)
+                      // battery level (read when the widget refreshes: every ~15 min, and on every change of busy / offline)
+                      var lvl = -1; var chg = false
+                      try {
+                          val bi = c.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                          if (bi != null) {
+                              val l = bi.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1); val sc = bi.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100)
+                              if (l >= 0 && sc > 0) lvl = l * 100 / sc
+                              val st = bi.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+                              chg = st == android.os.BatteryManager.BATTERY_STATUS_CHARGING || st == android.os.BatteryManager.BATTERY_STATUS_FULL
+                          }
+                      } catch (e: Exception) { }
+                      v.setTextViewText(R.id.battery, if (lvl < 0) "" else (if (chg) "⚡" else "") + lvl + "%")
+                      v.setTextColor(R.id.battery, if (lvl in 0..15 && !chg) bad else good)
                       v.setTextViewText(R.id.status, when {
                           !on -> "Pickup OFF · calls ring normally"
-                          active -> "Busy mode until " + at(c, until)
+                          active -> "Handling your calls"
                           curSch != null -> Store.scheduleName(c, curSch) + " until " + at(c, Store.scheduleEnd(c, curSch))
                           else -> "Listening for calls"
                       })
@@ -2254,17 +2277,11 @@ jobs:
                       v.setTextViewText(R.id.offline, if (off) "Offline" else "Online")
                       v.setTextColor(R.id.offline, if (off) bad else good)
                       v.setOnClickPendingIntent(R.id.offline, broadcast(c, ACTION_OFFLINE, 94))
-                      v.setTextViewText(R.id.vip, if (vip) "VIP text on" else "VIP text off")
-                      v.setTextColor(R.id.vip, if (vip) good else bad)
-                      v.setOnClickPendingIntent(R.id.vip, broadcast(c, ACTION_VIP, 97))
-                      val qv = if (active) View.GONE else View.VISIBLE
-                      v.setViewVisibility(R.id.quick, qv); v.setViewVisibility(R.id.quick60, qv); v.setViewVisibility(R.id.quick120, qv)
-                      v.setOnClickPendingIntent(R.id.quick, busyBtn(c, 30, 93))
-                      v.setOnClickPendingIntent(R.id.quick60, busyBtn(c, 60, 98))
-                      v.setOnClickPendingIntent(R.id.quick120, busyBtn(c, 120, 99))
-                      v.setViewVisibility(R.id.stop, if (active) View.VISIBLE else View.GONE)
-                      v.setTextViewText(R.id.stop, if (active) "Stop · until " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(until)) else "Stop")
-                      v.setOnClickPendingIntent(R.id.stop, broadcast(c, ACTION_STOP, 92))
+                      // Busy button: opens the time chooser (BusyTimeActivity); red and shows the end time while busy mode is running
+                      v.setTextViewText(R.id.busy, if (active) "Busy\n" + at(c, until) else "Busy")
+                      v.setInt(R.id.busy, "setBackgroundResource", if (active) R.drawable.busy_on_bg else R.drawable.busy_bg)
+                      v.setOnClickPendingIntent(R.id.busy, PendingIntent.getActivity(c, 89,
+                          Intent(c, BusyTimeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), FLAGS))
                       v.setOnClickPendingIntent(R.id.mic, PendingIntent.getActivity(c, 90,
                           Intent(c, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), FLAGS))
                       return v
@@ -2275,6 +2292,14 @@ jobs:
                           val m = AppWidgetManager.getInstance(c)
                           for (id in m.getAppWidgetIds(ComponentName(c, PickupWidget::class.java))) m.updateAppWidget(id, build(c))
                           scheduleExpiry(c)
+                      } catch (e: Exception) { }
+                  }
+
+                  /** Refreshes the battery level every ~15 min. Inexact and never wakes the phone, so it costs almost no battery. */
+                  fun scheduleTick(c: Context) {
+                      try {
+                          c.getSystemService(AlarmManager::class.java).setInexactRepeating(AlarmManager.ELAPSED_REALTIME,
+                              android.os.SystemClock.elapsedRealtime() + 15 * 60_000L, 15 * 60_000L, broadcast(c, ACTION_TICK, 88))
                       } catch (e: Exception) { }
                   }
 
@@ -2292,6 +2317,80 @@ jobs:
                                 if (edge != null) am.set(AlarmManager.RTC_WAKEUP, edge + 500, p2) else am.cancel(p2)
                       } catch (e: Exception) { }
                   }
+              }
+          }
+          PICKUP_EOF
+          cat > app/src/main/java/com/pickup/app/BusyTimeActivity.kt <<'PICKUP_EOF'
+          package com.pickup.app
+
+          import android.app.Activity
+          import android.app.TimePickerDialog
+          import android.graphics.Color
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Bundle
+          import android.text.format.DateFormat
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+          import java.util.Calendar
+          import java.util.Date
+
+          /** Opens from the widget's Busy button: choose for how long Pickup handles your calls, or until what time. */
+          class BusyTimeActivity : Activity() {
+              private val teal = Color.parseColor("#00796B")
+              private val red = Color.parseColor("#B71C1C")
+
+              override fun onCreate(b: Bundle?) {
+                  super.onCreate(b)
+                  val dp = resources.displayMetrics.density
+                  fun px(v: Int) = (v * dp).toInt()
+                  val until = Store.busyUntil(this)
+                  val active = until > System.currentTimeMillis()
+
+                  fun pill(label: String, color: Int, fill: Boolean, onClick: () -> Unit) = Button(this).apply {
+                      text = label; isAllCaps = false; textSize = 15f
+                      setTextColor(if (fill) Color.WHITE else color)
+                      background = GradientDrawable().apply {
+                          cornerRadius = px(22).toFloat()
+                          if (fill) setColor(color) else { setColor(Color.WHITE); setStroke(px(1), color) }
+                      }
+                      setOnClickListener { onClick() }
+                  }
+                  fun row(vararg items: Pair<String, Int>): LinearLayout = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      for ((label, mins) in items) {
+                          addView(pill(label, teal, false) { start(mins) }, LinearLayout.LayoutParams(0, px(46), 1f).apply { setMargins(px(3), px(3), px(3), px(3)) })
+                      }
+                  }
+
+                  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(18), px(18), px(18), px(12)) }
+                  root.addView(TextView(this).apply {
+                      text = if (active) "Busy until " + DateFormat.getTimeFormat(this@BusyTimeActivity).format(Date(until)) else "Handle my calls for…"
+                      textSize = 18f; setTextColor(Color.parseColor("#1B2B2A")); setTypeface(typeface, Typeface.BOLD)
+                      setPadding(px(3), 0, 0, px(8))
+                  })
+                  root.addView(row("15 min" to 15, "30 min" to 30, "1 hour" to 60))
+                  root.addView(row("2 hours" to 120, "4 hours" to 240, "8 hours" to 480))
+                  root.addView(pill("Until a time…", teal, true) { pickTime() }, LinearLayout.LayoutParams(-1, px(46)).apply { setMargins(px(3), px(8), px(3), px(3)) })
+                  if (active) root.addView(pill("Stop busy mode", red, true) {
+                      Store.stopBusy(this); PickupWidget.refresh(this); finish()
+                  }, LinearLayout.LayoutParams(-1, px(46)).apply { setMargins(px(3), px(3), px(3), px(3)) })
+                  setContentView(root)
+              }
+
+              /** Opens the clock: busy mode runs until the time you pick (tomorrow if that time has already passed today). */
+              private fun pickTime() {
+                  val now = Calendar.getInstance()
+                  TimePickerDialog(this, { _, h, m ->
+                      val t = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
+                      if (t.timeInMillis <= System.currentTimeMillis()) t.add(Calendar.DAY_OF_YEAR, 1)
+                      start(((t.timeInMillis - System.currentTimeMillis() + 59_999L) / 60_000L).toInt().coerceIn(1, 1440))
+                  }, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), DateFormat.is24HourFormat(this)).show()
+              }
+
+              private fun start(mins: Int) {
+                  Store.startBusy(this, mins); PickupWidget.refresh(this); finish()
               }
           }
           PICKUP_EOF
@@ -2548,41 +2647,45 @@ jobs:
           <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
               android:layout_width="match_parent" android:layout_height="match_parent"
               android:orientation="horizontal" android:gravity="center_vertical"
-              android:padding="8dp" android:background="@drawable/widget_bg">
+              android:padding="10dp" android:background="@drawable/widget_bg">
               <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                  android:orientation="vertical">
-                      <TextView android:id="@+id/status" android:layout_width="match_parent" android:layout_height="wrap_content"
-                          android:layout_marginStart="6dp" android:layout_marginBottom="2dp" android:singleLine="true"
-                          android:text="Listening for calls" android:textColor="#00796B" android:textSize="13sp" android:textStyle="bold"/>
-                  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-                      <TextView android:id="@+id/power" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
-                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="Pickup on"
-                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/offline" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
-                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="Online"
-                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/vip" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
-                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="VIP text on"
-                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
+                  android:orientation="vertical" android:layout_marginStart="4dp">
+                  <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal">
+                      <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:format12Hour="h:mm" android:format24Hour="HH:mm"
+                          android:textColor="#1B2B2A" android:textSize="34sp" android:singleLine="true"/>
+                      <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp"
+                          android:format12Hour="a" android:format24Hour="' '"
+                          android:textColor="#00796B" android:textSize="13sp" android:textStyle="bold"/>
                   </LinearLayout>
-                  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
-                      <TextView android:id="@+id/quick" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
-                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="30 min"
-                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/quick60" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
-                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="1 hr"
-                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/quick120" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
-                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="2 hr"
-                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg"/>
-                      <TextView android:id="@+id/stop" android:layout_width="0dp" android:layout_height="36dp" android:layout_weight="1"
-                          android:layout_margin="3dp" android:gravity="center" android:singleLine="true" android:text="Stop"
-                          android:textColor="#00796B" android:textSize="13sp" android:background="@drawable/pill_bg" android:visibility="gone"/>
+                  <TextClock android:layout_width="match_parent" android:layout_height="wrap_content"
+                      android:format12Hour="EEE, d MMM yyyy" android:format24Hour="EEE, d MMM yyyy"
+                      android:textColor="#00796B" android:textSize="13sp" android:textStyle="bold" android:singleLine="true"/>
+                  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp"
+                      android:orientation="horizontal" android:gravity="center_vertical">
+                      <TextView android:id="@+id/battery" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                          android:layout_marginEnd="8dp" android:singleLine="true" android:text="" android:textColor="#00796B"
+                          android:textSize="12sp" android:textStyle="bold"/>
+                      <TextView android:id="@+id/status" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                          android:singleLine="true" android:ellipsize="end" android:text="Listening for calls" android:textColor="#00796B" android:textSize="12sp"/>
                   </LinearLayout>
               </LinearLayout>
-              <ImageButton android:id="@+id/mic" android:layout_width="56dp" android:layout_height="56dp" android:layout_marginStart="6dp"
-                  android:src="@android:drawable/ic_btn_speak_now" android:tint="#FFFFFF" android:scaleType="centerInside"
-                  android:padding="12dp" android:background="@drawable/mic_bg" android:contentDescription="Speak a command"/>
+              <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical">
+                  <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                      <TextView android:id="@+id/busy" android:layout_width="104dp" android:layout_height="46dp"
+                          android:gravity="center" android:maxLines="2" android:text="Busy" android:textColor="#FFFFFF"
+                          android:textSize="14sp" android:textStyle="bold" android:background="@drawable/busy_bg"/>
+                      <ImageButton android:id="@+id/mic" android:layout_width="46dp" android:layout_height="46dp" android:layout_marginStart="6dp"
+                          android:src="@android:drawable/ic_btn_speak_now" android:tint="#FFFFFF" android:scaleType="centerInside"
+                          android:padding="10dp" android:background="@drawable/mic_bg" android:contentDescription="Speak a command"/>
+                  </LinearLayout>
+                  <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="6dp">
+                      <TextView android:id="@+id/power" android:layout_width="72dp" android:layout_height="28dp" android:gravity="center"
+                          android:singleLine="true" android:text="Pickup on" android:textColor="#00796B" android:textSize="11sp" android:background="@drawable/pill_bg"/>
+                      <TextView android:id="@+id/offline" android:layout_width="72dp" android:layout_height="28dp" android:layout_marginStart="6dp" android:gravity="center"
+                          android:singleLine="true" android:text="Online" android:textColor="#00796B" android:textSize="11sp" android:background="@drawable/pill_bg"/>
+                  </LinearLayout>
+              </LinearLayout>
           </LinearLayout>
           PICKUP_EOF
           cat > app/src/main/res/drawable/widget_bg.xml <<'PICKUP_EOF'
@@ -2590,6 +2693,20 @@ jobs:
           <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
               <solid android:color="#F4F6F6"/>
               <corners android:radius="22dp"/>
+          </shape>
+          PICKUP_EOF
+          cat > app/src/main/res/drawable/busy_bg.xml <<'PICKUP_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#00796B"/>
+              <corners android:radius="23dp"/>
+          </shape>
+          PICKUP_EOF
+          cat > app/src/main/res/drawable/busy_on_bg.xml <<'PICKUP_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <solid android:color="#B71C1C"/>
+              <corners android:radius="23dp"/>
           </shape>
           PICKUP_EOF
           cat > app/src/main/res/drawable/mic_bg.xml <<'PICKUP_EOF'
