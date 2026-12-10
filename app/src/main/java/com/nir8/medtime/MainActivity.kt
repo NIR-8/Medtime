@@ -36,14 +36,16 @@ private object Palette {
     const val amberInk = 0xFF916321.toInt()
 }
 data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?)
-class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 3) {
+class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT)")
         db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,PRIMARY KEY(medicine_id,slot,day))")
+        db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
     }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
         if(old<2) db.execSQL("ALTER TABLE medicine ADD COLUMN image_uri TEXT")
         if(old<3) db.execSQL("ALTER TABLE taken ADD COLUMN taken_at INTEGER NOT NULL DEFAULT 0")
+        if(old<4) db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
     }
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7))) }
@@ -60,13 +62,22 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 3) {
         writableDatabase.execSQL("UPDATE medicine SET name=?,instruction=?,method=?,morning=?,afternoon=?,evening=?,image_uri=? WHERE id=?", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image,id))
     }
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
+    fun missed(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM missed WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
+    fun isDone(id:Long,s:Int)=taken(id,s)||missed(id,s)
+    fun markMissed(id:Long,s:Int) { writableDatabase.execSQL("INSERT OR IGNORE INTO missed(medicine_id,slot,day,marked_at) VALUES(?,?,?,?)",arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis())) }
     fun mark(id:Long,s:Int) {
         writableDatabase.execSQL("INSERT OR IGNORE INTO taken(medicine_id,slot,day,taken_at) VALUES(?,?,?,?)",
             arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis()))
     }
-    fun unmark(id:Long,s:Int) { writableDatabase.delete("taken","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())) }
+    fun unmark(id:Long,s:Int) {
+        writableDatabase.delete("taken","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
+        writableDatabase.delete("missed","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
+    }
     fun history(): List<String> = readableDatabase.rawQuery(
-        "SELECT medicine.name,taken.slot,taken.day,taken.taken_at FROM taken LEFT JOIN medicine ON medicine.id=taken.medicine_id ORDER BY taken.day DESC,taken.taken_at DESC LIMIT 200",null
+        "SELECT medicine.name,events.slot,events.day,events.event_at,events.status FROM (" +
+        "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status FROM taken UNION ALL " +
+        "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status FROM missed) events " +
+        "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.day DESC,events.event_at DESC LIMIT 200",null
     ).use { cursor ->
         buildList {
             while(cursor.moveToNext()) {
@@ -75,7 +86,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 3) {
                 val day=cursor.getString(2) ?: ""
                 val at=cursor.getLong(3)
                 val time=if(at>0) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at)) else "Time not recorded"
-                add("$day • $slot • $name • $time")
+                add("$day • $slot • $name • ${cursor.getString(4)} • $time")
             }
         }
     }
@@ -101,7 +112,7 @@ object Alarms {
         } }
         for(s in 0..2) {
             val group=all.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }
-            val next=group.firstOrNull { !db.taken(it.id,s) }
+            val next=group.firstOrNull { !db.isDone(it.id,s) }
             if(next!=null) {
                 val index=group.indexOfFirst { it.id==next.id }
                 if(index==0) scheduleOne(c,next,s)
@@ -131,13 +142,25 @@ object Alarms {
         else am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
         MedTimeWidget.updateAll(c)
     }
+    fun afterMissed(c:Context,id:Long,slot:Int) {
+        val db=Store(c)
+        if(db.isDone(id,slot)) { db.close(); MedTimeWidget.updateAll(c); return }
+        val group=db.all().filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }
+        db.markMissed(id,slot)
+        val index=group.indexOfFirst { it.id==id }
+        val next=group.drop(index+1).firstOrNull { !db.isDone(it.id,slot) }
+        if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(gap(c).toLong()))
+        else prefs(c).edit().remove("nextAt_$slot").apply()
+        db.close()
+        MedTimeWidget.updateAll(c)
+    }
     fun afterTaken(c:Context,id:Long,slot:Int) {
         val db=Store(c)
         if(db.taken(id,slot)) { db.close(); MedTimeWidget.updateAll(c); return }
         val group=db.all().filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }
         db.mark(id,slot)
         val index=group.indexOfFirst { it.id==id }
-        val next=group.drop(index+1).firstOrNull { !db.taken(it.id,slot) }
+        val next=group.drop(index+1).firstOrNull { !db.isDone(it.id,slot) }
         if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(gap(c).toLong()))
         else prefs(c).edit().remove("nextAt_$slot").apply()
         db.close()
@@ -273,7 +296,7 @@ class MainActivity:Activity() {
             empty.addView(txt("Add its name, timing and how it should be taken.",13f,Palette.muted).apply{gravity=Gravity.CENTER})
             root.addView(empty,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         }
-        val isComplete:(Medicine)->Boolean={m-> val active=(0..2).filter{s->when(s){0->m.morning;1->m.afternoon;else->m.evening}};active.isNotEmpty() && active.all{s->db.taken(m.id,s)}}
+        val isComplete:(Medicine)->Boolean={m-> val active=(0..2).filter{s->when(s){0->m.morning;1->m.afternoon;else->m.evening}};active.isNotEmpty() && active.all{s->db.isDone(m.id,s)}}
         val pendingMedicines=medicines.filterNot(isComplete)
         val completedMedicines=medicines.filter(isComplete)
         root.addView(section("To take"))
@@ -300,10 +323,15 @@ class MainActivity:Activity() {
                     val firstInSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull()?.id==m.id
                     val scheduleLabel=if(firstInSlot) Alarms.time(this@MainActivity,s).toString() else "${Alarms.gap(this@MainActivity)} min after previous is taken"
                     row.addView(txt(scheduleLabel,if(firstInSlot)14f else 11f,Palette.ink,firstInSlot).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
-                    val nextForSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull { !db.taken(it.id,s) }
-                    if(db.taken(m.id,s)) row.addView(txt("✓ Done",12f,Palette.green,true))
-                    else if(nextForSlot?.id==m.id) row.addView(action("Taken",true){Alarms.afterTaken(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));render()})
-                    else row.addView(txt("Waiting",11f,Palette.muted,true))
+                    val nextForSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull { !db.isDone(it.id,s) }
+                    if(db.taken(m.id,s)) row.addView(txt("✓ Taken",12f,Palette.green,true))
+                    else if(db.missed(m.id,s)) row.addView(txt("! Missed",12f,Palette.amberInk,true))
+                    else if(nextForSlot?.id==m.id) {
+                        val buttons=LinearLayout(this@MainActivity).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+                        buttons.addView(action("Taken",true){Alarms.afterTaken(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));render()})
+                        buttons.addView(action("Missed"){AlertDialog.Builder(this@MainActivity).setMessage("Record this dose as missed? Follow your healthcare professional's advice about what to do next.").setNegativeButton("Cancel",null).setPositiveButton("Mark missed"){_,_->Alarms.afterMissed(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));render()}.show()},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})
+                        row.addView(buttons)
+                    } else row.addView(txt("Waiting",11f,Palette.muted,true))
                     card.addView(row)
                 }
             }
@@ -314,7 +342,7 @@ class MainActivity:Activity() {
             completedMedicines.forEach { m ->
                 val doneCard=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,16f,Palette.line)}
                 val label=LinearLayout(this).apply{orientation=1}
-                label.addView(txt(m.name,15f,Palette.ink,true));label.addView(txt("All scheduled doses completed today",11f,Palette.green))
+                label.addView(txt(m.name,15f,Palette.ink,true));label.addView(txt("All scheduled doses recorded today",11f,Palette.green))
                 doneCard.addView(label,LinearLayout.LayoutParams(0,-2,1f))
                 doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Mark today's doses for "+m.name+" as not taken?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->(0..2).forEach{s->db.unmark(m.id,s)};Alarms.schedule(this);render()}.show()})
                 doneCard.addView(action("Edit"){addDialog(m)})
@@ -383,6 +411,7 @@ class MainActivity:Activity() {
                 item.put("image",Base64.encodeToString(bytes,Base64.NO_WRAP))
             } catch(_:Exception){}
             item.put("morningTaken",db.taken(m.id,0)).put("afternoonTaken",db.taken(m.id,1)).put("eveningTaken",db.taken(m.id,2))
+                .put("morningMissed",db.missed(m.id,0)).put("afternoonMissed",db.missed(m.id,1)).put("eveningMissed",db.missed(m.id,2))
             meds.put(item)
         }
         data.put("format","MedTimeBackup").put("version",1).put("medicines",meds)
@@ -415,6 +444,9 @@ class MainActivity:Activity() {
                 if(item.optBoolean("morningTaken"))db.mark(restoredId,0)
                 if(item.optBoolean("afternoonTaken"))db.mark(restoredId,1)
                 if(item.optBoolean("eveningTaken"))db.mark(restoredId,2)
+                if(item.optBoolean("morningMissed"))db.markMissed(restoredId,0)
+                if(item.optBoolean("afternoonMissed"))db.markMissed(restoredId,1)
+                if(item.optBoolean("eveningMissed"))db.markMissed(restoredId,2)
             }
         }
         val prefs=Alarms.prefs(this).edit().putString("time0",data.optString("morningTime","08:00"))
