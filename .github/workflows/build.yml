@@ -1,0 +1,67 @@
+name: MedTime Android build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - '.github/workflows/build.yml'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Restore stable signing key
+        env:
+          MEDTIME_KEYSTORE_BASE64: ${{ secrets.MEDTIME_KEYSTORE_BASE64 }}
+          MEDTIME_KEYSTORE_PASSWORD: ${{ secrets.MEDTIME_KEYSTORE_PASSWORD }}
+          MEDTIME_KEY_ALIAS: ${{ secrets.MEDTIME_KEY_ALIAS }}
+          MEDTIME_KEY_PASSWORD: ${{ secrets.MEDTIME_KEY_PASSWORD }}
+        run: |
+          test -n "$MEDTIME_KEYSTORE_BASE64"
+          test -n "$MEDTIME_KEYSTORE_PASSWORD"
+          test -n "$MEDTIME_KEY_ALIAS"
+          test -n "$MEDTIME_KEY_PASSWORD"
+          mkdir -p app/signing
+          printf '%s' "$MEDTIME_KEYSTORE_BASE64" | base64 --decode > app/signing/medtime-debug.jks
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.9'
+      - name: Build signed MedTime APK
+        env:
+          MEDTIME_KEYSTORE_PASSWORD: ${{ secrets.MEDTIME_KEYSTORE_PASSWORD }}
+          MEDTIME_KEY_ALIAS: ${{ secrets.MEDTIME_KEY_ALIAS }}
+          MEDTIME_KEY_PASSWORD: ${{ secrets.MEDTIME_KEY_PASSWORD }}
+        run: gradle :app:assembleDebug
+      - name: Read app version
+        id: version
+        run: |
+          VERSION=$(grep 'versionName' app/build.gradle.kts | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: medtime-${{ steps.version.outputs.version }}-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Publish latest MedTime release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: MedTime v${{ steps.version.outputs.version }}
+          target_commitish: main
+          files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+          make_latest: true
+          generate_release_notes: true
