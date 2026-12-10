@@ -35,7 +35,7 @@ class MedTimeWidget : AppWidgetProvider() {
                          else Alarms.doseTime(context, next, slot).let { t ->
                              val today = java.time.LocalDate.now()
                              var dt = java.time.LocalDateTime.of(today, t)
-                             if (dt.toInstant(java.time.ZoneOffset.systemDefault().rules.getOffset(dt)).toEpochMilli() < now)
+                             if (dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() < now)
                                  dt = dt.plusDays(1)
                              dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
                          }
