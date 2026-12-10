@@ -23,6 +23,19 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+      - name: Restore stable signing key
+        env:
+          MEDTIME_KEYSTORE_BASE64: ${{ secrets.MEDTIME_KEYSTORE_BASE64 }}
+          MEDTIME_KEYSTORE_PASSWORD: ${{ secrets.MEDTIME_KEYSTORE_PASSWORD }}
+          MEDTIME_KEY_ALIAS: ${{ secrets.MEDTIME_KEY_ALIAS }}
+          MEDTIME_KEY_PASSWORD: ${{ secrets.MEDTIME_KEY_PASSWORD }}
+        run: |
+          test -n "$MEDTIME_KEYSTORE_BASE64" || (echo "Missing GitHub Actions secret MEDTIME_KEYSTORE_BASE64" && exit 1)
+          test -n "$MEDTIME_KEYSTORE_PASSWORD" || (echo "Missing GitHub Actions secret MEDTIME_KEYSTORE_PASSWORD" && exit 1)
+          test -n "$MEDTIME_KEY_ALIAS" || (echo "Missing GitHub Actions secret MEDTIME_KEY_ALIAS" && exit 1)
+          test -n "$MEDTIME_KEY_PASSWORD" || (echo "Missing GitHub Actions secret MEDTIME_KEY_PASSWORD" && exit 1)
+          mkdir -p app/signing
+          printf '%s' "$MEDTIME_KEYSTORE_BASE64" | base64 --decode > app/signing/medtime-debug.jks
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
