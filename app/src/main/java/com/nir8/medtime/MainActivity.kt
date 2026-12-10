@@ -476,7 +476,7 @@ class MainActivity:Activity() {
         val entries=db.history()
         AlertDialog.Builder(this)
             .setTitle("Dose history")
-            .setMessage(if(entries.isEmpty()) "No dose history has been recorded yet." else entries.joinToString("\n"))
+            .setMessage(if(entries.isEmpty()) "No dose history has been recorded yet." else entries.mapIndexed { index, entry -> "${index + 1}.  $entry" }.joinToString("\n\n"))
             .setPositiveButton("Close",null)
             .show()
     }
