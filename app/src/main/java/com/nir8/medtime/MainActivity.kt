@@ -457,9 +457,9 @@ class MainActivity:Activity() {
         super.onCreate(b);db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
-        render();requestExactAlarmAccessIfNeeded();Alarms.schedule(this)
+        render();Alarms.schedule(this)
     }
-    override fun onResume(){super.onResume();if(::root.isInitialized){render();if(Build.VERSION.SDK_INT>=31){val am=getSystemService(Context.ALARM_SERVICE) as AlarmManager;if(am.canScheduleExactAlarms())Alarms.schedule(this)}}}
+    override fun onResume(){super.onResume();if(::root.isInitialized){render();Alarms.schedule(this)}}
     private fun requestExactAlarmAccessIfNeeded(){
         if(Build.VERSION.SDK_INT>=31){
             val am=getSystemService(Context.ALARM_SERVICE) as AlarmManager
