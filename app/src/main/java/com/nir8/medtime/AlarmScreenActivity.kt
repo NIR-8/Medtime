@@ -2,7 +2,6 @@ package com.nir8.medtime
 
 import android.app.Activity
 import android.app.NotificationManager
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -14,6 +13,8 @@ import android.view.WindowManager
 import android.widget.*
 
 class AlarmScreenActivity:Activity() {
+    private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
+
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         if(Build.VERSION.SDK_INT>=27) {
@@ -31,73 +32,86 @@ class AlarmScreenActivity:Activity() {
         val instruction=intent.getStringExtra("instruction").orEmpty()
         val image=intent.getStringExtra("image")
         val green=Color.rgb(24,59,50)
-        val root=LinearLayout(this).apply {
+
+        val screen=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setBackgroundColor(green)
+            setPadding(dp(20),dp(12),dp(20),dp(10))
+        }
+        val scroll=ScrollView(this).apply {
+            isFillViewport=false
+            isVerticalScrollBarEnabled=false
+        }
+        val content=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             gravity=Gravity.CENTER_HORIZONTAL
-            setPadding(24,22,24,24)
-            setBackgroundColor(green)
         }
-        root.addView(TextView(this).apply {
+        content.addView(TextView(this).apply {
             text="MEDTIME  •  MEDICINE REMINDER"
-            textSize=13f;setTextColor(Color.rgb(187,213,199));typeface=Typeface.DEFAULT_BOLD
+            textSize=12f;setTextColor(Color.rgb(187,213,199));typeface=Typeface.DEFAULT_BOLD
             gravity=Gravity.CENTER
+            setPadding(0,dp(4),0,dp(4))
         })
-        root.addView(TextView(this).apply {
+        content.addView(TextView(this).apply {
             text=listOf("MORNING DOSE","AFTERNOON DOSE","EVENING DOSE")[slot]
-            textSize=16f;setTextColor(Color.WHITE);gravity=Gravity.CENTER
-            setPadding(0,20,0,12)
+            textSize=15f;setTextColor(Color.WHITE);gravity=Gravity.CENTER
+            setPadding(0,dp(8),0,dp(8))
         })
         if(!image.isNullOrBlank()) {
             val photo=ImageView(this).apply {
                 scaleType=ImageView.ScaleType.FIT_CENTER
-                setBackground(GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=20f})
-                val p=(resources.displayMetrics.widthPixels*0.44f).toInt().coerceAtMost((220*resources.displayMetrics.density).toInt())
+                setBackground(GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=dp(16).toFloat()})
+                val p=dp(116).coerceAtMost((resources.displayMetrics.widthPixels*0.34f).toInt())
                 layoutParams=LinearLayout.LayoutParams(p,p)
                 try{setImageURI(Uri.parse(image))}catch(_:Exception){}
             }
-            root.addView(photo)
+            content.addView(photo)
         }
-        root.addView(TextView(this).apply {
-            text=name;textSize=26f;typeface=Typeface.DEFAULT_BOLD
+        content.addView(TextView(this).apply {
+            text=name;textSize=24f;typeface=Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE);gravity=Gravity.CENTER
-            setPadding(0,if(image.isNullOrBlank())24 else 18,0,8)
+            setPadding(0,dp(10),0,dp(6))
         })
-        root.addView(TextView(this).apply {
+        content.addView(TextView(this).apply {
             text=instruction.ifBlank{"Time to take your medicine"}
-            textSize=16f;setTextColor(Color.rgb(226,238,231));gravity=Gravity.CENTER
-            setPadding(0,0,0,12)
+            textSize=15f;setTextColor(Color.rgb(226,238,231));gravity=Gravity.CENTER
+            setPadding(0,0,0,dp(10))
         })
+        scroll.addView(content,ScrollView.LayoutParams(-1,-2))
+        screen.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+
+        val actions=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            gravity=Gravity.CENTER_HORIZONTAL
+            setPadding(0,dp(8),0,0)
+        }
         val taken=Button(this).apply {
             text="✓  TAKEN"
             textSize=18f;typeface=Typeface.DEFAULT_BOLD
             setTextColor(green)
             backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(184,226,199))
-            minHeight=(58*resources.displayMetrics.density).toInt()
+            minHeight=dp(54)
             setOnClickListener {
                 if(id>0) Alarms.afterTaken(this@AlarmScreenActivity,id,slot)
                 closeAlarm(id,slot)
             }
         }
-        root.addView(taken,LinearLayout.LayoutParams(-1,58).apply{topMargin=12})
+        actions.addView(taken,LinearLayout.LayoutParams(-1,dp(54)))
         val snooze=Button(this).apply {
             text="SNOOZE 10 MINUTES"
-            textSize=16f;typeface=Typeface.DEFAULT_BOLD
+            textSize=15f;typeface=Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(55,91,78))
-            minHeight=(54*resources.displayMetrics.density).toInt()
+            minHeight=dp(50)
             setOnClickListener {
                 if(id>0) Alarms.snooze(this@AlarmScreenActivity,id,slot)
                 closeAlarm(id,slot)
                 Toast.makeText(this@AlarmScreenActivity,"Reminder snoozed for 10 minutes.",Toast.LENGTH_SHORT).show()
             }
         }
-        root.addView(snooze,LinearLayout.LayoutParams(-1,54).apply{topMargin=10})
-        val scroll=ScrollView(this).apply {
-            isFillViewport=true
-            setBackgroundColor(green)
-            addView(root)
-        }
-        setContentView(scroll)
+        actions.addView(snooze,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(8)})
+        screen.addView(actions,LinearLayout.LayoutParams(-1,-2))
+        setContentView(screen)
     }
 
     private fun closeAlarm(id:Long,slot:Int) {
