@@ -7,13 +7,15 @@ A lightweight, offline-first Android medicine reminder.
 - Configure separate start times for the three day-parts.
 - Set a 10–15 minute gap between medicines in each day-part.
 - Intake guidance: directly on the tongue, mix with water, or custom notes.
-- Local reminder notifications with a **Taken** action and daily checklist.
-- Restores alarms after reboot and clock/time-zone changes.
+- Session-start notifications with **Start now** and **Later** actions.
+- Sequential medicine reminders after a session starts, using the configured gap between doses.
+- Postponed sessions remain available from the persistent notification, app and home-screen widget.
+- Restores session state and active medicine reminders after reboot and clock/time-zone changes.
 
 ## Privacy and battery
 - No Internet permission, account, analytics, ads, cloud sync, or polling service.
 - SQLite storage stays on the device.
-- Uses Android alarms instead of a continuously running service.
+- Uses Android alarms for scheduled session notifications and active medicine reminders, not a continuously running service.
 - Requests notification permission on Android 13+.
 - Uses exact alarms when permitted, otherwise an inexact idle-compatible alarm.
 
