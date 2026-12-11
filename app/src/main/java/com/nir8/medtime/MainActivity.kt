@@ -497,7 +497,7 @@ class MainActivity:Activity() {
                 val label=LinearLayout(this).apply{orientation=1}
                 label.addView(txt(m.name,15f,Palette.ink,true));label.addView(txt("All scheduled doses recorded today",11f,Palette.green))
                 doneCard.addView(label,LinearLayout.LayoutParams(0,-2,1f))
-                doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Mark today's doses for "+m.name+" as not taken?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->(0..2).forEach{s->db.unmark(m.id,s)};Alarms.schedule(this);render()}.show()})
+                doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Mark today's doses for "+m.name+" as not taken?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->(0..2).forEach{s->db.unmark(m.id,s)};Alarms.schedule(this,true);render()}.show()})
                 doneCard.addView(action("Edit"){addDialog(m)})
                 root.addView(doneCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
             }
@@ -614,7 +614,7 @@ class MainActivity:Activity() {
             val methodValue=when(method.checkedRadioButtonId){2->"WATER";3->"CUSTOM";else->"DIRECT"}
             if(existing==null) db.add(name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri)
             else db.update(existing.id,name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri)
-            d.dismiss();medicineImagePreview=null;photoToolsContainer=null;Alarms.schedule(this);render()
+            d.dismiss();medicineImagePreview=null;photoToolsContainer=null;Alarms.schedule(this,true);render()
         }}
         d.show()
     }
