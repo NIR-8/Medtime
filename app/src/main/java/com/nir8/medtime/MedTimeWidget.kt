@@ -73,7 +73,8 @@ class MedTimeWidget : AppWidgetProvider() {
             val group = medicines.filter {
                 when (sessionSlot) { 0 -> it.morning; 1 -> it.afternoon; else -> it.evening }
             }
-            val nextMedicine = group.firstOrNull { !db.isDone(it.id, sessionSlot) }
+            val pendingMedicines = group.filter { !db.isDone(it.id, sessionSlot) }
+            val nextMedicine = pendingMedicines.firstOrNull()
             val sessionTaken = group.count { db.taken(it.id, sessionSlot) }
             val sessionMissed = group.count { db.missed(it.id, sessionSlot) }
             val sessionTotal = group.size
@@ -118,6 +119,7 @@ class MedTimeWidget : AppWidgetProvider() {
                         "Taken: $sessionTaken/$sessionTotal\nMissed: $sessionMissed\n$nextText")
                     views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_start, android.view.View.GONE)
                 } else if (isSessionStarted && group.isEmpty()) {
                     views.setTextViewText(R.id.widget_title, "CURRENT SESSION • ${slotNames[sessionSlot]}")
                     views.setTextViewText(R.id.widget_medicine, "No medicines scheduled")
@@ -128,10 +130,11 @@ class MedTimeWidget : AppWidgetProvider() {
                     )
                     views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_start, android.view.View.GONE)
                 } else if (nextMedicine != null) {
                     val slotName = slotNames[sessionSlot]
                     views.setTextViewText(R.id.widget_title, if (isSessionStarted) "CURRENT SESSION • $slotName" else "UP NEXT • $slotName")
-                    views.setTextViewText(R.id.widget_medicine, nextMedicine.name)
+                    views.setTextViewText(R.id.widget_medicine, pendingMedicines.joinToString("\n") { "• " + it.name }.let { names -> if (names.length > 180) names.take(177) + "…" else names })
                     val timing = if (chosenAt > 0L) DateTimeFormatter.ofPattern("h:mm a")
                         .format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(chosenAt), ZoneId.systemDefault())) else ""
                     val detail = if (!isSessionStarted) {
@@ -156,7 +159,14 @@ class MedTimeWidget : AppWidgetProvider() {
                     } else {
                         views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     }
-                    views.setViewVisibility(R.id.widget_taken, if (isSessionStarted) android.view.View.VISIBLE else android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_start, if (isSessionStarted) android.view.View.VISIBLE else android.view.View.GONE)
+                    val startIntent = PendingIntent.getActivity(
+                        context, 730000 + id,
+                        Intent(context, MainActivity::class.java).putExtra("start_session", sessionSlot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    views.setOnClickPendingIntent(R.id.widget_start, startIntent)
                     val takenIntent = Intent(context, WidgetTakenReceiver::class.java)
                         .putExtra("id", nextMedicine.id).putExtra("slot", sessionSlot)
                     val takenPending = PendingIntent.getBroadcast(
@@ -171,6 +181,7 @@ class MedTimeWidget : AppWidgetProvider() {
                     views.setTextViewText(R.id.widget_detail, "Starts at " + times[sessionSlot].format(timeFormatter))
                     views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_start, android.view.View.GONE)
                 }
                 val openIntent = PendingIntent.getActivity(
                     context, 710000 + id, Intent(context, MainActivity::class.java),
