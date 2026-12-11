@@ -101,8 +101,8 @@ class AlarmScreenActivity:Activity() {
     }
 
     private fun closeAlarm(id:Long,slot:Int) {
-        stopService(Intent(this,AlarmSoundService::class.java))
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt())
+        AlarmAudio.stopIfNoActive(this)
         finish()
     }
 }
