@@ -97,21 +97,34 @@ class AlarmScreenActivity:Activity() {
             }
         }
         actions.addView(taken,LinearLayout.LayoutParams(-1,dp(54)))
-        val snooze=Button(this).apply {
-            text="SNOOZE 10 MINUTES"
+        val pause=Button(this).apply {
+            text="Ⅱ  PAUSE"
             textSize=15f;typeface=Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
             backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(55,91,78))
             minHeight=dp(50)
-            setOnClickListener {
-                if(id>0) Alarms.snooze(this@AlarmScreenActivity,id,slot)
-                closeAlarm(id,slot)
-                Toast.makeText(this@AlarmScreenActivity,"Reminder snoozed for 10 minutes.",Toast.LENGTH_SHORT).show()
-            }
+            setOnClickListener { pauseAlarm(id,slot,name,"Paused") }
         }
-        actions.addView(snooze,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(8)})
+        actions.addView(pause,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(8)})
+        val remember=Button(this).apply {
+            text="REMEMBER LATER"
+            textSize=15f;typeface=Typeface.DEFAULT_BOLD
+            setTextColor(green)
+            backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(226,238,231))
+            minHeight=dp(50)
+            setOnClickListener { pauseAlarm(id,slot,name,"Remember later") }
+        }
+        actions.addView(remember,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(8)})
         screen.addView(actions,LinearLayout.LayoutParams(-1,-2))
         setContentView(screen)
+    }
+
+    private fun pauseAlarm(id:Long,slot:Int,name:String,label:String) {
+        if(id>0L) {
+            sendBroadcast(Intent(this,ReminderActionReceiver::class.java)
+                .putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label",label))
+        }
+        finish()
     }
 
     private fun closeAlarm(id:Long,slot:Int) {
