@@ -328,7 +328,10 @@ class ReminderActionReceiver:BroadcastReceiver() {
             .setPriority(Notification.PRIORITY_DEFAULT).setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true).setAutoCancel(false)
             .addAction(android.R.drawable.checkbox_on_background,"Taken",mark).build())
-}class AlarmSoundService:Service() {
+    }
+}
+
+class AlarmSoundService:Service() {
     private var player:MediaPlayer?=null
     override fun onBind(intent:Intent?)=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
