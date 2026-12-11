@@ -166,10 +166,14 @@ object Alarms {
                 ensureSequence(c,slot,db)
             } else {
                 group.forEach { cancelMedicineAlarm(c,it.id,slot) }
-                if(!sessionDeferred(c,slot) && group.any { !db.isDone(it.id,slot) }) {
-                    val startAt=LocalDateTime.of(LocalDate.now(),time(c,slot))
-                    if(!startAt.isAfter(now) && prefs(c).getString("session_notice_$slot",null)!=today()) {
-                        showSessionNotification(c,slot,false)
+                if(group.any { !db.isDone(it.id,slot) }) {
+                    if(sessionDeferred(c,slot)) {
+                        showSessionNotification(c,slot,true)
+                    } else {
+                        val startAt=LocalDateTime.of(LocalDate.now(),time(c,slot))
+                        if(!startAt.isAfter(now) && prefs(c).getString("session_notice_$slot",null)!=today()) {
+                            showSessionNotification(c,slot,false)
+                        }
                     }
                 }
                 scheduleNextSessionStart(c,slot,now)
