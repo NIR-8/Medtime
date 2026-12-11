@@ -129,11 +129,16 @@ object Alarms {
         }
         AlarmAudio.stopIfNoActive(c)
     }
-    fun schedule(c:Context) {
+    fun schedule(c:Context,reset:Boolean=false) {
         val db=Store(c)
         val all=db.all()
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val now=LocalDateTime.now()
+        if(reset) {
+            val clear=prefs(c).edit()
+            all.forEach { m -> for(slot in 0..2) clear.remove("due_${m.id}_$slot") }
+            clear.apply()
+        }
         val editor=prefs(c).edit()
         for(s in 0..2) {
             val group=all.filter{enabled(it,s)}
@@ -400,7 +405,7 @@ class MainActivity:Activity() {
             tile.addView(txt(listOf("☀","◷","☾")[s],18f,Palette.green,true))
             tile.addView(txt(n,11f,Palette.muted,true).apply{setPadding(0,dp(4),0,dp(3))})
             tile.addView(txt(Alarms.time(this@MainActivity,s).toString(),14f,Palette.ink,true))
-            tile.setOnClickListener{val t=Alarms.time(this@MainActivity,s);TimePickerDialog(this@MainActivity,{_,h,m->Alarms.prefs(this@MainActivity).edit().putString("time$s","%02d:%02d".format(h,m)).apply();Alarms.schedule(this@MainActivity);render()},t.hour,t.minute,false).show()}
+            tile.setOnClickListener{val t=Alarms.time(this@MainActivity,s);TimePickerDialog(this@MainActivity,{_,h,m->Alarms.prefs(this@MainActivity).edit().putString("time$s","%02d:%02d".format(h,m)).apply();Alarms.schedule(this@MainActivity,true);render()},t.hour,t.minute,false).show()}
             times.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(if(s<2)8 else 0)})
         }
         root.addView(times)
@@ -423,7 +428,7 @@ class MainActivity:Activity() {
         if(Alarms.gapEnabled(this)) gapRow.addView(action("${Alarms.gap(this)} min"){
             val picker=NumberPicker(this).apply{minValue=1;maxValue=120;value=Alarms.gap(this@MainActivity).coerceIn(1,120);wrapSelectorWheel=false}
             AlertDialog.Builder(this).setTitle("Gap between medicines").setMessage("Choose how long to wait after tapping Taken.").setView(picker)
-                .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).remove("nextAt_0").remove("nextAt_1").remove("nextAt_2").remove("nextId_0").remove("nextId_1").remove("nextId_2").apply();Alarms.schedule(this);render()}.show()
+                .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).remove("nextAt_0").remove("nextAt_1").remove("nextAt_2").remove("nextId_0").remove("nextId_1").remove("nextId_2").apply();Alarms.schedule(this,true);render()}.show()
         },LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
         root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
