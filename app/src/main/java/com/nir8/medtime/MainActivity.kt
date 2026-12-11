@@ -204,12 +204,17 @@ object Alarms {
         edit.apply()
         db.close()
     }
-    fun onAlarmFired(c:Context,id:Long,slot:Int):Boolean {
+    @Synchronized fun onAlarmFired(c:Context,id:Long,slot:Int):Boolean {
         val db=Store(c)
         val medicine=db.all().firstOrNull{it.id==id && enabled(it,slot)}
         val done=medicine==null || db.isDone(id,slot)
         db.close()
         if(medicine==null) return false
+        val key="lastFired_${id}_$slot"
+        val now=System.currentTimeMillis()
+        val previous=prefs(c).getLong(key,0L)
+        if(previous>0L && now-previous<60_000L) return false
+        prefs(c).edit().putLong(key,now).apply()
         scheduleTomorrow(c,id,slot)
         return !done
     }
