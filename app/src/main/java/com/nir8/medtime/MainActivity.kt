@@ -303,6 +303,14 @@ object Alarms {
         db.close()
         MedTimeWidget.updateAll(c)
     }
+    fun restoreAfterBoot(c:Context) {
+        val db=Store(c)
+        val edit=prefs(c).edit()
+        db.all().forEach { medicine -> for(slot in 0..2) edit.remove("lastFired_${medicine.id}_$slot") }
+        edit.apply()
+        db.close()
+        schedule(c)
+    }
 }
 object AlarmAudio {
     // The service owns one looping player. Stop it explicitly when the user
@@ -413,7 +421,7 @@ class AlarmSoundService:Service() {
 }
 
 class TakenReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ val id=i.getLongExtra("id",-1);val slot=i.getIntExtra("slot",0);Alarms.afterTaken(c,id,slot);(c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt());AlarmAudio.stopIfNoActive(c) } }
-class BootReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ Alarms.schedule(c) } }
+class BootReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ if(i.action==Intent.ACTION_BOOT_COMPLETED) Alarms.restoreAfterBoot(c) else Alarms.schedule(c) } }
 class SessionStartReceiver:BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val slot=i.getIntExtra("slot",-1)
