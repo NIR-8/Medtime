@@ -54,6 +54,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
         if(old<3) db.execSQL("ALTER TABLE taken ADD COLUMN taken_at INTEGER NOT NULL DEFAULT 0")
         if(old<4) db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
     }
+    init { trimHistory() }
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7))) }
     }
@@ -83,11 +84,11 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
     private fun trimHistory() {
         val keep=HashSet<String>()
         readableDatabase.rawQuery(
-            "SELECT medicine_id,slot,day FROM (" +
-            "SELECT medicine_id,slot,day,taken_at AS event_at FROM taken UNION ALL " +
-            "SELECT medicine_id,slot,day,marked_at AS event_at FROM missed) " +
+            "SELECT medicine_id,slot,day,source FROM (" +
+            "SELECT medicine_id,slot,day,taken_at AS event_at,'taken' AS source FROM taken UNION ALL " +
+            "SELECT medicine_id,slot,day,marked_at AS event_at,'missed' AS source FROM missed) " +
             "ORDER BY event_at DESC LIMIT 15",null
-        ).use { c -> while(c.moveToNext()) keep.add("${c.getLong(0)}|${c.getInt(1)}|${c.getString(2)}") }
+        ).use { c -> while(c.moveToNext()) keep.add("${c.getString(3)}|${c.getLong(0)}|${c.getInt(1)}|${c.getString(2)}") }
         val db=writableDatabase
         db.beginTransaction()
         try {
@@ -96,7 +97,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
                 db.rawQuery("SELECT medicine_id,slot,day FROM $table",null).use { c ->
                     while(c.moveToNext()) {
                         val id=c.getLong(0); val slot=c.getInt(1); val day=c.getString(2)
-                        if("$id|$slot|$day" !in keep) stale.add(arrayOf("$id","$slot",day))
+                        if("$table|$id|$slot|$day" !in keep) stale.add(arrayOf("$id","$slot",day))
                     }
                 }
                 stale.forEach { db.delete(table,"medicine_id=? AND slot=? AND day=?",it) }
