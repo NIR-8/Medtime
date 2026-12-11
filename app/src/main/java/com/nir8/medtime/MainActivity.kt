@@ -168,6 +168,7 @@ object Alarms {
             val group=all.filter { enabled(it,slot) }
             if(sessionStarted(c,slot)) {
                 ensureSequence(c,slot,db)
+                scheduleNextSessionStart(c,slot,now)
             } else {
                 group.forEach { cancelMedicineAlarm(c,it.id,slot) }
                 if(group.any { !db.isDone(it.id,slot) }) {
@@ -191,7 +192,7 @@ object Alarms {
         val intent=Intent(c,SessionStartReceiver::class.java).putExtra("slot",slot)
         val pi=PendingIntent.getBroadcast(c,sessionAlarmCode(slot),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val todayStart=LocalDateTime.of(now.toLocalDate(),time(c,slot))
-        val target=if(todayStart.isAfter(now)) todayStart else LocalDateTime.of(now.toLocalDate().plusDays(1),time(c,slot))
+        val target=if(!sessionStarted(c,slot) && !sessionDeferred(c,slot) && todayStart.isAfter(now)) todayStart else LocalDateTime.of(now.toLocalDate().plusDays(1),time(c,slot))
         val at=target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
         else if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
@@ -224,6 +225,7 @@ object Alarms {
     fun deferSession(c:Context,slot:Int) {
         if(slot !in 0..2 || sessionStarted(c,slot)) return
         prefs(c).edit().putString(deferredKey(slot),today()).apply()
+        scheduleNextSessionStart(c,slot,LocalDateTime.now())
         showSessionNotification(c,slot,true)
     }
     fun startSession(c:Context,slot:Int) {
@@ -233,6 +235,7 @@ object Alarms {
         val db=Store(c)
         scheduleSequence(c,slot,true,db)
         db.close()
+        scheduleNextSessionStart(c,slot,LocalDateTime.now())
         MedTimeWidget.updateAll(c)
     }
     private fun scheduleAt(c:Context,m:Medicine,s:Int,at:Long) {
