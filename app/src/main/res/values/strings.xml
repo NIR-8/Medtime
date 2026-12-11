@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_description">Shows the next medicine reminder and lets you mark it Taken.</string>
+    <string name="widget_description">Shows the current medicine session, scheduled medicine times, and Start now or Later actions.</string>
 </resources>
