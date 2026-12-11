@@ -115,10 +115,14 @@ object Alarms {
     fun currentOrNextSlot(c:Context):Int {
         val db=Store(c)
         val all=db.all()
+        val deferred=(0..2).filter { slot ->
+            sessionDeferred(c,slot) && all.any { medicine -> enabled(medicine,slot) && !db.isDone(medicine.id,slot) }
+        }.minByOrNull { time(c,it) }
         val active=(0..2).filter { slot ->
             sessionStarted(c,slot) && all.any { medicine -> enabled(medicine,slot) && !db.isDone(medicine.id,slot) }
         }.maxOrNull()
         db.close()
+        if(deferred!=null) return deferred
         if(active!=null) return active
         val now=LocalTime.now()
         return (0..2).filter { time(c,it)<=now }.maxByOrNull { time(c,it) }
