@@ -152,6 +152,7 @@ object Alarms {
         val db=Store(c)
         for(s in 0..2) if(sessionStarted(c,s)) scheduleSequence(c,s,false,db)
         db.close()
+        AlarmAudio.stopIfNoActive(c)
         MedTimeWidget.updateAll(c)
     }
     fun schedule(c:Context,reset:Boolean=false) {
