@@ -74,7 +74,7 @@ class MedTimeWidget : AppWidgetProvider() {
                 when (sessionSlot) { 0 -> it.morning; 1 -> it.afternoon; else -> it.evening }
             }
             val pendingMedicines = group.filter { !db.isDone(it.id, sessionSlot) }
-            val nextMedicine = pendingMedicines.firstOrNull()
+            val nextMedicine = pendingMedicines.minByOrNull { medicine ->\n                Alarms.prefs(context).getLong("due_${medicine.id}_$sessionSlot", Long.MAX_VALUE).let { if (it > 0L) it else Long.MAX_VALUE }\n            }
             val sessionTaken = group.count { db.taken(it.id, sessionSlot) }
             val sessionMissed = group.count { db.missed(it.id, sessionSlot) }
             val sessionTotal = group.size
