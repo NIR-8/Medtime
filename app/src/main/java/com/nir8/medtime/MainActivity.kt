@@ -106,6 +106,11 @@ object Alarms {
     fun gap(c:Context)=prefs(c).getInt("gap",10)
     fun gapEnabled(c:Context)=prefs(c).getBoolean("gap_enabled",true)
     private fun enabled(m:Medicine,s:Int)=when(s){0->m.morning;1->m.afternoon;else->m.evening}
+    fun doseTime(c:Context,m:Medicine,s:Int):LocalTime {
+        val group=Store(c).use { db -> db.all().filter { enabled(it,s) } }
+        val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
+        return time(c,s).plusMinutes((if(gapEnabled(c)) index*gap(c) else 0).toLong())
+    }
     private fun dueFor(m:Medicine,s:Int,group:List<Medicine>,date:LocalDate,c:Context):LocalDateTime {
         val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
         val offset=if(gapEnabled(c)) index*gap(c) else 0
@@ -132,6 +137,10 @@ object Alarms {
         val editor=prefs(c).edit()
         for(s in 0..2) {
             val group=all.filter{enabled(it,s)}
+            all.filter { !enabled(it,s) }.forEach { medicine ->
+                pending(c,medicine.id,s,PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it);it.cancel() }
+                editor.remove("due_${medicine.id}_$s")
+            }
             group.forEach { medicine ->
                 val pi=pending(c,medicine.id,s,PendingIntent.FLAG_UPDATE_CURRENT)!!
                 am.cancel(pi)
@@ -280,8 +289,8 @@ class SnoozeReceiver:BroadcastReceiver() {
         val slot=i.getIntExtra("slot",0).coerceIn(0,2)
         if(id<=0L) return
         Alarms.snooze(c,id,slot)
-        c.stopService(Intent(c,AlarmSoundService::class.java))
         (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt())
+        AlarmAudio.stopIfNoActive(c)
     }
 }
 class AlarmSoundService:Service() {
