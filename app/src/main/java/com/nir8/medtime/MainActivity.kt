@@ -238,6 +238,28 @@ object Alarms {
         refreshSlotSummary(c,slot)
         MedTimeWidget.updateAll(c)
     }
+    fun afterUndo(c:Context,id:Long) {
+        val db=Store(c)
+        val all=db.all()
+        val medicine=all.firstOrNull{it.id==id}
+        if(medicine==null){db.close();return}
+        val now=LocalDateTime.now()
+        val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        for(slot in 0..2) {
+            val pi=pending(c,id,slot,PendingIntent.FLAG_UPDATE_CURRENT)!!
+            am.cancel(pi)
+            prefs(c).edit().remove("due_${id}_$slot").apply()
+            if(enabled(medicine,slot) && !db.isDone(id,slot)) {
+                val group=all.filter{enabled(it,slot)}
+                val planned=dueFor(medicine,slot,group,now.toLocalDate(),c)
+                val next=if(planned.isAfter(now)) planned else now.plusMinutes(1)
+                scheduleAt(c,medicine,slot,next)
+            }
+        }
+        db.close()
+        for(slot in 0..2) refreshSlotSummary(c,slot)
+        MedTimeWidget.updateAll(c)
+    }
     fun afterTaken(c:Context,id:Long,slot:Int) {
         val db=Store(c)
         if(!db.isDone(id,slot)) db.mark(id,slot)
