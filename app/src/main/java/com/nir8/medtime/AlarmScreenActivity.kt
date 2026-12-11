@@ -2,6 +2,7 @@ package com.nir8.medtime
 
 import android.app.Activity
 import android.app.NotificationManager
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
