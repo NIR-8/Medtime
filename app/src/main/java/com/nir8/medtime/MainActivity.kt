@@ -412,7 +412,7 @@ class MainActivity:Activity() {
         val gapRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,14f,Palette.line)}
         val gapText=LinearLayout(this).apply{orientation=1}
         gapText.addView(txt("Medicine-to-medicine gap",13f,Palette.ink,true))
-        gapText.addView(txt(if(Alarms.gapEnabled(this)) "Next medicine waits after you tap Taken" else "OFF • Next medicine is reminded immediately after Taken",11f,Palette.muted))
+        gapText.addView(txt(if(Alarms.gapEnabled(this)) "Reminders are spaced by ${Alarms.gap(this)} minutes; take medicines in any order." else "OFF • All medicines are scheduled at the session start.",11f,Palette.muted))
         gapRow.addView(gapText,LinearLayout.LayoutParams(0,-2,1f))
         val gapSwitch=Switch(this).apply {
             text=""; isChecked=Alarms.gapEnabled(this@MainActivity)
@@ -421,7 +421,7 @@ class MainActivity:Activity() {
                 Alarms.prefs(this@MainActivity).edit().putBoolean("gap_enabled",enabled)
                     .remove("nextAt_0").remove("nextAt_1").remove("nextAt_2")
                     .remove("nextId_0").remove("nextId_1").remove("nextId_2").apply()
-                Alarms.schedule(this@MainActivity);render()
+                Alarms.schedule(this@MainActivity,true);render()
             }
         }
         gapRow.addView(gapSwitch)
