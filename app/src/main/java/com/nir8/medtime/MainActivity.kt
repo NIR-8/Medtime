@@ -113,6 +113,13 @@ object Alarms {
     fun sessionStarted(c:Context,s:Int)=prefs(c).getString(startedKey(s),null)==today()
     fun sessionDeferred(c:Context,s:Int)=prefs(c).getString(deferredKey(s),null)==today()
     fun currentOrNextSlot(c:Context):Int {
+        val db=Store(c)
+        val all=db.all()
+        val active=(0..2).filter { slot ->
+            sessionStarted(c,slot) && all.any { medicine -> enabled(medicine,slot) && !db.isDone(medicine.id,slot) }
+        }.maxOrNull()
+        db.close()
+        if(active!=null) return active
         val now=LocalTime.now()
         return (0..2).filter { time(c,it)<=now }.maxByOrNull { time(c,it) }
             ?: (0..2).minByOrNull { time(c,it) } ?: 0
@@ -156,7 +163,7 @@ object Alarms {
         for(slot in 0..2) {
             val group=all.filter { enabled(it,slot) }
             if(sessionStarted(c,slot)) {
-                scheduleSequence(c,slot,false,db)
+                ensureSequence(c,slot,db)
             } else {
                 group.forEach { cancelMedicineAlarm(c,it.id,slot) }
                 if(!sessionDeferred(c,slot) && group.any { !db.isDone(it.id,slot) }) {
@@ -227,6 +234,15 @@ object Alarms {
         if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
         else am.setExact(AlarmManager.RTC_WAKEUP,at,pi)
     }
+    private fun ensureSequence(c:Context,slot:Int,db:Store) {
+        val all=db.all()
+        val first=all.firstOrNull { enabled(it,slot) && !db.isDone(it.id,slot) }
+        if(first==null) { scheduleSequence(c,slot,false,db); return }
+        val due=prefs(c).getLong("due_${first.id}_$slot",0L)
+        val fired=prefs(c).getLong("lastFired_${first.id}_$slot",0L)
+        if(due<=0L) scheduleSequence(c,slot,true,db)
+        else if(due>System.currentTimeMillis() || fired<due) scheduleAt(c,first,slot,maxOf(due,System.currentTimeMillis()+1000L))
+    }
     @Synchronized private fun scheduleSequence(c:Context,slot:Int,firstNow:Boolean,db:Store) {
         val all=db.all()
         val group=all.filter { enabled(it,slot) }
@@ -256,6 +272,7 @@ object Alarms {
         val isNext=pending.firstOrNull()?.id==id
         val done=medicine==null || db.isDone(id,slot)
         db.close()
+        if(medicine!=null && !done && isNext) prefs(c).edit().putLong("lastFired_${id}_$slot",System.currentTimeMillis()).apply()
         return medicine!=null && !done && isNext
     }
     fun afterTaken(c:Context,id:Long,slot:Int) {
@@ -481,7 +498,7 @@ class MainActivity:Activity() {
             if(!started) {
                 val buttons=LinearLayout(this).apply{orientation=0}
                 buttons.addView(action("Start now",true){Alarms.startSession(this@MainActivity,sessionSlot);render()},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
-                buttons.addView(action("Later"){Alarms.deferSession(this@MainActivity,sessionSlot);render()},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+                if(!deferred) buttons.addView(action("Later"){Alarms.deferSession(this@MainActivity,sessionSlot);render()},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
                 sessionCard.addView(buttons)
             } else {
                 sessionGroup.forEach { medicine ->
@@ -568,7 +585,10 @@ class MainActivity:Activity() {
                     val slot=TextView(this).apply{text=n;textSize=12f;typeface=Typeface.DEFAULT_BOLD;setTextColor(when(s){2->0xFF6E6599.toInt();1->Palette.amberInk;else->Palette.green});background=shape(when(s){2->0xFFF0EDFA.toInt();1->Palette.amber;else->Palette.mint},10f);setPadding(dp(10),dp(6),dp(10),dp(6))}
                     row.addView(slot)
                     val firstInSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull()?.id==m.id
-                    val scheduleLabel=Alarms.time(this@MainActivity,s).plusMinutes((if(Alarms.gapEnabled(this@MainActivity)) medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.indexOfFirst { it.id==m.id }.coerceAtLeast(0)*Alarms.gap(this@MainActivity) else 0).toLong()).toString()
+                    val planned=Alarms.prefs(this@MainActivity).getLong("due_${m.id}_$s",0L)
+                    val scheduleLabel=if(Alarms.sessionStarted(this@MainActivity,s) && planned>0L)
+                        DateTimeFormatter.ofPattern("h:mm a").format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(planned),ZoneId.systemDefault()))
+                    else DateTimeFormatter.ofPattern("h:mm a").format(Alarms.time(this@MainActivity,s).plusMinutes((if(Alarms.gapEnabled(this@MainActivity)) medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.indexOfFirst { it.id==m.id }.coerceAtLeast(0)*Alarms.gap(this@MainActivity) else 0).toLong()))
                     row.addView(txt(scheduleLabel,if(firstInSlot)14f else 11f,Palette.ink,firstInSlot).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
                     val nextForSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull { !db.isDone(it.id,s) }
                     if(db.taken(m.id,s)) row.addView(txt("✓ Taken",12f,Palette.green,true))
@@ -591,7 +611,7 @@ class MainActivity:Activity() {
                 val label=LinearLayout(this).apply{orientation=1}
                 label.addView(txt(m.name,15f,Palette.ink,true));label.addView(txt("All scheduled doses recorded today",11f,Palette.green))
                 doneCard.addView(label,LinearLayout.LayoutParams(0,-2,1f))
-                doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Mark today's doses for "+m.name+" as not taken?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->(0..2).forEach{s->db.unmark(m.id,s)};Alarms.afterUndo(this,m.id);render()}.show()})
+                doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Add "+m.name+" back to the current session?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->db.unmark(m.id,Alarms.currentOrNextSlot(this));Alarms.afterUndo(this,m.id);render()}.show()})
                 doneCard.addView(action("Edit"){addDialog(m)})
                 root.addView(doneCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
             }
