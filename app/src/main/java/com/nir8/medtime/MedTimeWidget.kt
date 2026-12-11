@@ -201,9 +201,9 @@ class WidgetTakenReceiver : android.content.BroadcastReceiver() {
         val slot = intent.getIntExtra("slot", 0)
         if (id <= 0L || slot !in 0..2) return
         Alarms.afterTaken(context, id, slot)
-        context.stopService(Intent(context, AlarmSoundService::class.java))
         val notifications = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
         notifications.cancel((id * 10 + slot).toInt())
+        AlarmAudio.stopIfNoActive(context)
         MedTimeWidget.updateAll(context)
     }
 }
