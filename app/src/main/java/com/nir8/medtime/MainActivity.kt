@@ -42,6 +42,7 @@ private object Palette {
     const val amberInk = 0xFF916321.toInt()
 }
 data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?)
+data class DoseRecord(val medicineId:Long, val name:String, val instruction:String, val method:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
 class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT)")
@@ -70,20 +71,63 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun missed(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM missed WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun isDone(id:Long,s:Int)=taken(id,s)||missed(id,s)
-    fun markMissed(id:Long,s:Int) { writableDatabase.execSQL("INSERT OR IGNORE INTO missed(medicine_id,slot,day,marked_at) VALUES(?,?,?,?)",arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis())) }
+    fun markMissed(id:Long,s:Int) {
+        writableDatabase.execSQL("INSERT OR IGNORE INTO missed(medicine_id,slot,day,marked_at) VALUES(?,?,?,?)",arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis()))
+        trimHistory()
+    }
     fun mark(id:Long,s:Int) {
         writableDatabase.execSQL("INSERT OR IGNORE INTO taken(medicine_id,slot,day,taken_at) VALUES(?,?,?,?)",
             arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis()))
+        trimHistory()
+    }
+    private fun trimHistory() {
+        val keep=HashSet<String>()
+        readableDatabase.rawQuery(
+            "SELECT medicine_id,slot,day FROM (" +
+            "SELECT medicine_id,slot,day,taken_at AS event_at FROM taken UNION ALL " +
+            "SELECT medicine_id,slot,day,marked_at AS event_at FROM missed) " +
+            "ORDER BY event_at DESC LIMIT 15",null
+        ).use { c -> while(c.moveToNext()) keep.add("${c.getLong(0)}|${c.getInt(1)}|${c.getString(2)}") }
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            for(table in listOf("taken","missed")) {
+                val stale=ArrayList<Array<String>>()
+                db.rawQuery("SELECT medicine_id,slot,day FROM $table",null).use { c ->
+                    while(c.moveToNext()) {
+                        val id=c.getLong(0); val slot=c.getInt(1); val day=c.getString(2)
+                        if("$id|$slot|$day" !in keep) stale.add(arrayOf("$id","$slot",day))
+                    }
+                }
+                stale.forEach { db.delete(table,"medicine_id=? AND slot=? AND day=?",it) }
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+    fun completedToday(): List<DoseRecord> = readableDatabase.rawQuery(
+        "SELECT events.medicine_id,COALESCE(medicine.name,'Deleted medicine'),COALESCE(medicine.instruction,'')," +
+        "COALESCE(medicine.method,'DIRECT'),events.slot,events.day,events.event_at,events.status FROM (" +
+        "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status FROM taken UNION ALL " +
+        "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status FROM missed) events " +
+        "LEFT JOIN medicine ON medicine.id=events.medicine_id WHERE events.day=? ORDER BY events.event_at ASC,events.medicine_id ASC",
+        arrayOf(LocalDate.now().toString())
+    ).use { c ->
+        buildList {
+            while(c.moveToNext()) add(DoseRecord(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),
+                c.getInt(4),c.getString(5),c.getLong(6),c.getString(7)))
+        }
     }
     fun unmark(id:Long,s:Int) {
         writableDatabase.delete("taken","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
         writableDatabase.delete("missed","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
     }
-    fun history(): List<String> = readableDatabase.rawQuery(
+    fun history(): List<String> {
+        trimHistory()
+        return readableDatabase.rawQuery(
         "SELECT medicine.name,events.slot,events.day,events.event_at,events.status FROM (" +
         "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status FROM taken UNION ALL " +
         "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status FROM missed) events " +
-        "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.day DESC,events.event_at DESC LIMIT 200",null
+        "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.event_at DESC LIMIT 15",null
     ).use { cursor ->
         buildList {
             while(cursor.moveToNext()) {
@@ -95,6 +139,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
                 add("$day • $slot • $name • ${cursor.getString(4)} • $time")
             }
         }
+    }
     }
     fun remove(id:Long) { writableDatabase.delete("medicine","id=?",arrayOf("$id")); writableDatabase.delete("taken","medicine_id=?",arrayOf("$id")); writableDatabase.delete("missed","medicine_id=?",arrayOf("$id")) }
     fun clearAll() { writableDatabase.delete("taken",null,null); writableDatabase.delete("missed",null,null); writableDatabase.delete("medicine",null,null) }
@@ -576,7 +621,7 @@ class MainActivity:Activity() {
         }
         val isComplete:(Medicine)->Boolean={m-> val active=(0..2).filter{s->when(s){0->m.morning;1->m.afternoon;else->m.evening}};active.isNotEmpty() && active.all{s->db.isDone(m.id,s)}}
         val pendingMedicines=medicines.filterNot(isComplete)
-        val completedMedicines=medicines.filter(isComplete)
+        val completedDoses=db.completedToday()
         root.addView(section("To take"))
         pendingMedicines.forEachIndexed{medicineNumber,m->
             val card=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(15),dp(16),dp(12));background=shape(Palette.white,20f,Palette.line)}
@@ -626,15 +671,22 @@ class MainActivity:Activity() {
             }
             root.addView(card,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         }
-        if(completedMedicines.isNotEmpty()){
-            root.addView(section("Completed"))
-            completedMedicines.forEach { m ->
+        if(completedDoses.isNotEmpty()){
+            root.addView(section("Completed • consumption order"))
+            completedDoses.forEachIndexed { index, dose ->
                 val doneCard=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,16f,Palette.line)}
                 val label=LinearLayout(this).apply{orientation=1}
-                label.addView(txt(m.name,15f,Palette.ink,true));label.addView(txt("All scheduled doses recorded today",11f,Palette.green))
+                val time=if(dose.eventAt>0L) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(dose.eventAt)) else "Time not recorded"
+                val slotName=listOf("Morning","Afternoon","Evening").getOrElse(dose.slot){"Dose"}
+                label.addView(txt("${index+1}. ${dose.name}",15f,Palette.ink,true))
+                label.addView(txt("$slotName • $time • ${if(dose.status=="TAKEN") "Taken" else "Missed"}",12f,if(dose.status=="TAKEN") Palette.green else Palette.amberInk,true).apply{setPadding(0,dp(3),0,0)})
+                val method=when(dose.method){"DIRECT"->"Directly on tongue";"WATER"->"Mixed with water";else->dose.instruction.ifBlank{"Custom instructions"}}
+                label.addView(txt(method,11f,Palette.muted).apply{setPadding(0,dp(2),0,0)})
+                if(dose.instruction.isNotBlank() && dose.method!="CUSTOM") label.addView(txt(dose.instruction,11f,Palette.muted))
                 doneCard.addView(label,LinearLayout.LayoutParams(0,-2,1f))
-                doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Add "+m.name+" back to the current session?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->db.unmark(m.id,Alarms.currentOrNextSlot(this));Alarms.afterUndo(this,m.id);render()}.show()})
-                doneCard.addView(action("Edit"){addDialog(m)})
+                doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Move ${dose.name} • $slotName back to the current session?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->db.unmark(dose.medicineId,dose.slot);Alarms.afterUndo(this,dose.medicineId);render()}.show()})
+                val medicine=medicines.firstOrNull{it.id==dose.medicineId}
+                if(medicine!=null) doneCard.addView(action("Edit"){addDialog(medicine)},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(5)})
                 root.addView(doneCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
             }
         }
