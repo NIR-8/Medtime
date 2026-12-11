@@ -74,7 +74,9 @@ class MedTimeWidget : AppWidgetProvider() {
                 when (sessionSlot) { 0 -> it.morning; 1 -> it.afternoon; else -> it.evening }
             }
             val pendingMedicines = group.filter { !db.isDone(it.id, sessionSlot) }
-            val nextMedicine = pendingMedicines.minByOrNull { medicine ->\n                Alarms.prefs(context).getLong("due_${medicine.id}_$sessionSlot", Long.MAX_VALUE).let { if (it > 0L) it else Long.MAX_VALUE }\n            }
+            val nextMedicine = pendingMedicines.minByOrNull { medicine ->
+                Alarms.prefs(context).getLong("due_${medicine.id}_$sessionSlot", Long.MAX_VALUE).let { if (it > 0L) it else Long.MAX_VALUE }
+            }
             val sessionTaken = group.count { db.taken(it.id, sessionSlot) }
             val sessionMissed = group.count { db.missed(it.id, sessionSlot) }
             val sessionTotal = group.size
@@ -83,14 +85,11 @@ class MedTimeWidget : AppWidgetProvider() {
             var chosenAt = 0L
             var chosenIsMedicineGap = false
             if (nextMedicine != null) {
-                val saved = Alarms.prefs(context).getLong("nextAt_$sessionSlot", 0L)
-                val savedId = Alarms.prefs(context).getLong("nextId_$sessionSlot", -1L)
+                val saved = Alarms.prefs(context).getLong("due_${nextMedicine.id}_$sessionSlot", 0L)
+                val savedDate = if (saved > 0L) LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(saved), ZoneId.systemDefault()).toLocalDate() else null
                 val isMedicineGap = group.indexOfFirst { it.id == nextMedicine.id } > 0 &&
-                    saved > 0L && savedId == nextMedicine.id && Alarms.gapEnabled(context)
-                chosenAt = if (isMedicineGap) saved else {
-                    val due = LocalDateTime.of(today, Alarms.doseTime(context, nextMedicine, sessionSlot))
-                    due.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                }
+                    saved > System.currentTimeMillis() && savedDate == today && Alarms.gapEnabled(context)
+                chosenAt = if (isMedicineGap) saved else 0L
                 chosenIsMedicineGap = isMedicineGap
             }
             db.close()
