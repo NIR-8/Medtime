@@ -110,6 +110,7 @@ class MedTimeWidget : AppWidgetProvider() {
                     views.setTextViewText(R.id.widget_detail, "Tap to open your schedule")
                     views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_start, android.view.View.GONE)
                 } else if (allRecorded && isSessionStarted && group.isNotEmpty()) {
                     views.setTextViewText(R.id.widget_title, "SESSION COMPLETE")
                     views.setTextViewText(R.id.widget_medicine, "Congratulations! ${slotNames[sessionSlot]} session completed")
@@ -160,7 +161,7 @@ class MedTimeWidget : AppWidgetProvider() {
                         views.setViewVisibility(R.id.widget_countdown, android.view.View.GONE)
                     }
                     views.setViewVisibility(R.id.widget_taken, android.view.View.GONE)
-                    views.setViewVisibility(R.id.widget_start, if (isSessionStarted) android.view.View.VISIBLE else android.view.View.GONE)
+                    views.setViewVisibility(R.id.widget_start, android.view.View.VISIBLE)
                     val startIntent = PendingIntent.getActivity(
                         context, 730000 + id,
                         Intent(context, MainActivity::class.java).putExtra("start_session", sessionSlot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
