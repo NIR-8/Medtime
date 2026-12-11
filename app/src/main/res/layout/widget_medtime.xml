@@ -59,6 +59,17 @@
         android:visibility="gone" />
 
     <Button
+        android:id="@+id/widget_later"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layout_marginTop="6dp"
+        android:text="LATER"
+        android:textAllCaps="true"
+        android:textColor="#183B32"
+        android:backgroundTint="#E5F2EA"
+        android:visibility="gone" />
+
+    <Button
         android:id="@+id/widget_taken"
         android:layout_width="match_parent"
         android:layout_height="42dp"
