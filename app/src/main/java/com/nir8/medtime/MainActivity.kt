@@ -230,14 +230,6 @@ object Alarms {
         scheduleTomorrow(c,id,slot)
         MedTimeWidget.updateAll(c)
     }
-    fun snooze(c:Context,id:Long,slot:Int) {
-        val db=Store(c)
-        val medicine=db.all().firstOrNull{it.id==id && enabled(it,slot) && !db.isDone(it.id,slot)}
-        db.close()
-        if(medicine!=null) scheduleAt(c,medicine,slot,LocalDateTime.now().plusMinutes(10))
-        refreshSlotSummary(c,slot)
-        MedTimeWidget.updateAll(c)
-    }
     fun afterUndo(c:Context,id:Long) {
         val db=Store(c)
         val all=db.all()
@@ -269,12 +261,9 @@ object Alarms {
     }
 }
 object AlarmAudio {
+    // The service owns one looping player. Stop it explicitly when the user
+    // pauses or completes a reminder; persistent notifications are not alarms.
     fun stopIfNoActive(c:Context) {
-        if(Build.VERSION.SDK_INT>=23) {
-            val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            val another=nm.activeNotifications.any { it.id!=9001 }
-            if(another) return
-        }
         c.stopService(Intent(c,AlarmSoundService::class.java))
     }
 }
@@ -304,28 +293,42 @@ class ReminderReceiver: BroadcastReceiver() {
         val openApp=PendingIntent.getActivity(c,800000+(id*10+slot).toInt(),
             Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),Intent(c,TakenReceiver::class.java).putExtra("id",id).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val snooze=PendingIntent.getBroadcast(c,900000+(id*10+slot).toInt(),Intent(c,SnoozeReceiver::class.java).putExtra("id",id).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pause=PendingIntent.getBroadcast(c,910000+(id*10+slot).toInt(),Intent(c,ReminderActionReceiver::class.java).putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label","Paused"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val remember=PendingIntent.getBroadcast(c,920000+(id*10+slot).toInt(),Intent(c,ReminderActionReceiver::class.java).putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label","Remember later"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
         nm.notify((id*10+slot).toInt(),b.setSmallIcon(R.drawable.ic_notification).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
             .setContentText(instruction.ifBlank{"Time for your medicine"}).setContentIntent(openApp)
             .setFullScreenIntent(fullScreen,true).setCategory(Notification.CATEGORY_ALARM)
             .setPriority(Notification.PRIORITY_MAX).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setAutoCancel(false)
             .addAction(android.R.drawable.checkbox_on_background,"Taken",mark)
-            .addAction(android.R.drawable.ic_lock_idle_alarm,"Snooze 10 min",snooze).build())
+            .addAction(android.R.drawable.ic_media_pause,"Pause",pause)
+            .addAction(android.R.drawable.ic_menu_recent_history,"Remember Later",remember).build())
     }
 }
 
-class SnoozeReceiver:BroadcastReceiver() {
+class ReminderActionReceiver:BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val id=i.getLongExtra("id",-1L)
         val slot=i.getIntExtra("slot",0).coerceIn(0,2)
         if(id<=0L) return
-        Alarms.snooze(c,id,slot)
-        (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt())
         AlarmAudio.stopIfNoActive(c)
-    }
-}
-class AlarmSoundService:Service() {
+        val name=i.getStringExtra("name") ?: "Medicine"
+        val label=i.getStringExtra("label") ?: "Paused"
+        val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val open=PendingIntent.getActivity(c,800000+(id*10+slot).toInt(),Intent(c,MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),
+            Intent(c,TakenReceiver::class.java).putExtra("id",id).putExtra("slot",slot),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
+        nm.notify((id*10+slot).toInt(),builder.setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("$name • reminder")
+            .setContentText(if(label=="Remember later") "Saved for later. Tap to open MedTime when convenient." else "Paused. This reminder will stay here until you mark it taken.")
+            .setContentIntent(open).setCategory(Notification.CATEGORY_REMINDER)
+            .setPriority(Notification.PRIORITY_DEFAULT).setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(true).setAutoCancel(false)
+            .addAction(android.R.drawable.checkbox_on_background,"Taken",mark).build())
+}class AlarmSoundService:Service() {
     private var player:MediaPlayer?=null
     override fun onBind(intent:Intent?)=null
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
