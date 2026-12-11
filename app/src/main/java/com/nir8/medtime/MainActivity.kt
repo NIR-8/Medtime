@@ -185,7 +185,8 @@ object Alarms {
         val todayStart=LocalDateTime.of(now.toLocalDate(),time(c,slot))
         val target=if(todayStart.isAfter(now)) todayStart else LocalDateTime.of(now.toLocalDate().plusDays(1),time(c,slot))
         val at=target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+        if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+        else if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
         else am.setExact(AlarmManager.RTC_WAKEUP,at,pi)
     }
     fun showSessionNotification(c:Context,slot:Int,deferred:Boolean) {
@@ -231,7 +232,8 @@ object Alarms {
         val pi=PendingIntent.getBroadcast(c,requestCode(m.id,s),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         prefs(c).edit().putLong("due_${m.id}_$s",at).apply()
-        if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+        if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+        else if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
         else am.setExact(AlarmManager.RTC_WAKEUP,at,pi)
     }
     private fun ensureSequence(c:Context,slot:Int,db:Store) {
