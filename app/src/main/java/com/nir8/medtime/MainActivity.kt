@@ -101,162 +101,183 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
 }
 object Alarms {
     private val defaults = listOf("08:00","13:00","19:00")
+    private val names = listOf("Morning","Afternoon","Evening")
     fun prefs(c:Context)=c.getSharedPreferences("schedule",0)
     fun time(c:Context,s:Int)=LocalTime.parse(prefs(c).getString("time$s",defaults[s])!!)
-    fun gap(c:Context)=prefs(c).getInt("gap",10)
+    fun gap(c:Context)=prefs(c).getInt("gap",10).coerceIn(1,120)
     fun gapEnabled(c:Context)=prefs(c).getBoolean("gap_enabled",true)
     private fun enabled(m:Medicine,s:Int)=when(s){0->m.morning;1->m.afternoon;else->m.evening}
+    private fun startedKey(s:Int)="session_started_$s"
+    private fun deferredKey(s:Int)="session_deferred_$s"
+    private fun today()=LocalDate.now().toString()
+    fun sessionStarted(c:Context,s:Int)=prefs(c).getString(startedKey(s),null)==today()
+    fun sessionDeferred(c:Context,s:Int)=prefs(c).getString(deferredKey(s),null)==today()
+    fun currentOrNextSlot(c:Context):Int {
+        val now=LocalTime.now()
+        return (0..2).filter { time(c,it)<=now }.maxByOrNull { time(c,it) }
+            ?: (0..2).minByOrNull { time(c,it) } ?: 0
+    }
     fun doseTime(c:Context,m:Medicine,s:Int):LocalTime {
         val group=Store(c).use { db -> db.all().filter { enabled(it,s) } }
         val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
         return time(c,s).plusMinutes((if(gapEnabled(c)) index*gap(c) else 0).toLong())
     }
-    private fun dueFor(m:Medicine,s:Int,group:List<Medicine>,date:LocalDate,c:Context):LocalDateTime {
-        val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
-        val offset=if(gapEnabled(c)) index*gap(c) else 0
-        return LocalDateTime.of(date,time(c,s).plusMinutes(offset.toLong()))
-    }
     private fun requestCode(id:Long,slot:Int)=(id*10+slot).toInt()
-    private fun pending(c:Context,id:Long,slot:Int,flags:Int):PendingIntent? =
+    private fun medicinePending(c:Context,id:Long,slot:Int,flags:Int):PendingIntent? =
         PendingIntent.getBroadcast(c,requestCode(id,slot),Intent(c,ReminderReceiver::class.java),flags or PendingIntent.FLAG_IMMUTABLE)
-    fun cancelMedicine(c:Context,id:Long) {
+    private fun sessionNotificationId(slot:Int)=51000+slot
+    private fun sessionAlarmCode(slot:Int)=52000+slot
+    private fun cancelMedicineAlarm(c:Context,id:Long,slot:Int) {
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        medicinePending(c,id,slot,PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it);it.cancel() }
+    }
+    fun cancelMedicine(c:Context,id:Long) {
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         for(s in 0..2) {
-            pending(c,id,s,PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it);it.cancel() }
+            cancelMedicineAlarm(c,id,s)
             prefs(c).edit().remove("due_${id}_$s").apply()
             nm.cancel(requestCode(id,s))
         }
-        AlarmAudio.stopIfNoActive(c)
+        val db=Store(c)
+        for(s in 0..2) if(sessionStarted(c,s)) scheduleSequence(c,s,false,db)
+        db.close()
+        MedTimeWidget.updateAll(c)
     }
     fun schedule(c:Context,reset:Boolean=false) {
         val db=Store(c)
         val all=db.all()
-        val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val now=LocalDateTime.now()
         if(reset) {
-            val clear=prefs(c).edit()
-            all.forEach { m -> for(slot in 0..2) clear.remove("due_${m.id}_$slot") }
-            clear.apply()
+            val editor=prefs(c).edit()
+            all.forEach { m -> for(slot in 0..2) editor.remove("due_${m.id}_$slot") }
+            editor.apply()
+            for(m in all) for(slot in 0..2) cancelMedicineAlarm(c,m.id,slot)
         }
-        val editor=prefs(c).edit()
-        for(s in 0..2) {
-            val group=all.filter{enabled(it,s)}
-            all.filter { !enabled(it,s) }.forEach { medicine ->
-                pending(c,medicine.id,s,PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it);it.cancel() }
-                editor.remove("due_${medicine.id}_$s")
-            }
-            group.forEach { medicine ->
-                val pi=pending(c,medicine.id,s,PendingIntent.FLAG_UPDATE_CURRENT)!!
-                am.cancel(pi)
-                val key="due_${medicine.id}_$s"
-                val saved=prefs(c).getLong(key,0L)
-                val isDone=db.isDone(medicine.id,s)
-                val due=if(!isDone && saved>System.currentTimeMillis()) {
-                    LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(saved),ZoneId.systemDefault())
-                } else {
-                    var planned=dueFor(medicine,s,group,now.toLocalDate(),c)
-                    if(!planned.isAfter(now) || isDone) planned=dueFor(medicine,s,group,now.toLocalDate().plusDays(1),c)
-                    planned
+        for(slot in 0..2) {
+            val group=all.filter { enabled(it,slot) }
+            if(sessionStarted(c,slot)) {
+                scheduleSequence(c,slot,false,db)
+            } else {
+                group.forEach { cancelMedicineAlarm(c,it.id,slot) }
+                if(!sessionDeferred(c,slot) && group.any { !db.isDone(it.id,slot) }) {
+                    val startAt=LocalDateTime.of(LocalDate.now(),time(c,slot))
+                    if(!startAt.isAfter(now) && prefs(c).getString("session_notice_$slot",null)!=today()) {
+                        showSessionNotification(c,slot,false)
+                    }
                 }
-                scheduleAt(c,medicine,s,due)
+                scheduleNextSessionStart(c,slot,now)
             }
-            val pendingGroup=group.filter{!db.isDone(it.id,s)}
-            val earliest=pendingGroup.mapNotNull { m ->
-                val at=prefs(c).getLong("due_${m.id}_$s",0L)
-                if(at>0L) m to at else null
-            }.minByOrNull{it.second}
-            if(earliest!=null) editor.putLong("nextAt_$s",earliest.second).putLong("nextId_$s",earliest.first.id)
-            else editor.remove("nextAt_$s").remove("nextId_$s")
         }
-        editor.apply()
         db.close()
         MedTimeWidget.updateAll(c)
     }
-    private fun scheduleAt(c:Context,m:Medicine,s:Int,dt:LocalDateTime) {
+    private fun scheduleNextSessionStart(c:Context,slot:Int,now:LocalDateTime) {
+        val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val intent=Intent(c,SessionStartReceiver::class.java).putExtra("slot",slot)
+        val pi=PendingIntent.getBroadcast(c,sessionAlarmCode(slot),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val todayStart=LocalDateTime.of(now.toLocalDate(),time(c,slot))
+        val target=if(todayStart.isAfter(now)) todayStart else LocalDateTime.of(now.toLocalDate().plusDays(1),time(c,slot))
+        val at=target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+        else am.setExact(AlarmManager.RTC_WAKEUP,at,pi)
+    }
+    fun showSessionNotification(c:Context,slot:Int,deferred:Boolean) {
+        if(Build.VERSION.SDK_INT>=26) {
+            val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.createNotificationChannel(NotificationChannel("medtime_session","Medicine session reminders",NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val startIntent=Intent(c,SessionActionReceiver::class.java).setAction("com.nir8.medtime.START_SESSION").putExtra("slot",slot)
+        val start=PendingIntent.getBroadcast(c,53000+slot,startIntent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val laterIntent=Intent(c,SessionActionReceiver::class.java).setAction("com.nir8.medtime.LATER_SESSION").putExtra("slot",slot)
+        val later=PendingIntent.getBroadcast(c,54000+slot,laterIntent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open=PendingIntent.getActivity(c,55000+slot,Intent(c,MainActivity::class.java).putExtra("session_slot",slot).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_session") else Notification.Builder(c)
+        val notification=builder.setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if(deferred) "${names[slot]} session is waiting" else "${names[slot]} session is ready")
+            .setContentText(if(deferred) "Your session is postponed. Start whenever you're ready." else "Start your medicine session when you're ready.")
+            .setContentIntent(open).setCategory(Notification.CATEGORY_REMINDER)
+            .setPriority(Notification.PRIORITY_DEFAULT).setAutoCancel(false).setOngoing(deferred)
+            .addAction(android.R.drawable.ic_media_play,"Start now",start)
+            .apply { if(!deferred) addAction(android.R.drawable.ic_menu_recent_history,"Later",later) }
+            .build()
+        nm.notify(sessionNotificationId(slot),notification)
+        prefs(c).edit().putString("session_notice_$slot",today()).apply()
+        MedTimeWidget.updateAll(c)
+    }
+    fun deferSession(c:Context,slot:Int) {
+        if(slot !in 0..2 || sessionStarted(c,slot)) return
+        prefs(c).edit().putString(deferredKey(slot),today()).apply()
+        showSessionNotification(c,slot,true)
+    }
+    fun startSession(c:Context,slot:Int) {
+        if(slot !in 0..2) return
+        prefs(c).edit().putString(startedKey(slot),today()).remove(deferredKey(slot)).apply()
+        (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(sessionNotificationId(slot))
+        val db=Store(c)
+        scheduleSequence(c,slot,true,db)
+        db.close()
+        MedTimeWidget.updateAll(c)
+    }
+    private fun scheduleAt(c:Context,m:Medicine,s:Int,at:Long) {
         val intent=Intent(c,ReminderReceiver::class.java).putExtra("id",m.id).putExtra("name",m.name).putExtra("instruction",m.instruction).putExtra("slot",s)
         val pi=PendingIntent.getBroadcast(c,requestCode(m.id,s),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val ms=dt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        prefs(c).edit().putLong("due_${m.id}_$s",ms).apply()
-        if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,ms,pi)
-        } else {
-            val show=PendingIntent.getActivity(c,0,Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            am.setAlarmClock(AlarmManager.AlarmClockInfo(ms,show),pi)
-        }
+        prefs(c).edit().putLong("due_${m.id}_$s",at).apply()
+        if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+        else am.setExact(AlarmManager.RTC_WAKEUP,at,pi)
     }
-    private fun scheduleTomorrow(c:Context,id:Long,slot:Int):Boolean {
-        val db=Store(c)
-        val medicine=db.all().firstOrNull{it.id==id && enabled(it,slot)}
-        val group=db.all().filter{enabled(it,slot)}
-        db.close()
-        if(medicine==null) return false
-        scheduleAt(c,medicine,slot,dueFor(medicine,slot,group,LocalDate.now().plusDays(1),c))
-        refreshSlotSummary(c,slot)
-        return true
-    }
-    private fun refreshSlotSummary(c:Context,slot:Int) {
-        val db=Store(c)
-        val group=db.all().filter{enabled(it,slot) && !db.isDone(it.id,slot)}
-        val earliest=group.mapNotNull { m ->
-            val at=prefs(c).getLong("due_${m.id}_$slot",0L)
-            if(at>0L) m to at else null
-        }.minByOrNull{it.second}
+    @Synchronized private fun scheduleSequence(c:Context,slot:Int,firstNow:Boolean,db:Store) {
+        val all=db.all()
+        val group=all.filter { enabled(it,slot) }
+        group.forEach { cancelMedicineAlarm(c,it.id,slot) }
+        val pending=group.filter { !db.isDone(it.id,slot) }
         val edit=prefs(c).edit()
-        if(earliest==null) edit.remove("nextAt_$slot").remove("nextId_$slot")
-        else edit.putLong("nextAt_$slot",earliest.second).putLong("nextId_$slot",earliest.first.id)
-        edit.apply()
-        db.close()
+        group.forEach { edit.remove("due_${it.id}_$slot") }
+        if(pending.isEmpty()) {
+            edit.remove("nextAt_$slot").remove("nextId_$slot").apply()
+            MedTimeWidget.updateAll(c)
+            return
+        }
+        val now=System.currentTimeMillis()
+        val step=if(gapEnabled(c)) gap(c)*60_000L else 0L
+        val firstAt=if(firstNow) now+1000L else now+step
+        pending.forEachIndexed { index,m -> edit.putLong("due_${m.id}_$slot",firstAt+index*step) }
+        edit.putLong("nextAt_$slot",firstAt).putLong("nextId_$slot",pending.first().id).apply()
+        scheduleAt(c,pending.first(),slot,firstAt)
+        MedTimeWidget.updateAll(c)
     }
     @Synchronized fun onAlarmFired(c:Context,id:Long,slot:Int):Boolean {
+        if(slot !in 0..2 || !sessionStarted(c,slot)) return false
         val db=Store(c)
-        val medicine=db.all().firstOrNull{it.id==id && enabled(it,slot)}
+        val all=db.all()
+        val medicine=all.firstOrNull { it.id==id && enabled(it,slot) }
+        val pending=all.filter { enabled(it,slot) && !db.isDone(it.id,slot) }
+        val isNext=pending.firstOrNull()?.id==id
         val done=medicine==null || db.isDone(id,slot)
         db.close()
-        if(medicine==null) return false
-        val key="lastFired_${id}_$slot"
-        val now=System.currentTimeMillis()
-        val previous=prefs(c).getLong(key,0L)
-        if(previous>0L && now-previous<60_000L) return false
-        prefs(c).edit().putLong(key,now).apply()
-        scheduleTomorrow(c,id,slot)
-        return !done
+        return medicine!=null && !done && isNext
+    }
+    fun afterTaken(c:Context,id:Long,slot:Int) {
+        if(slot !in 0..2) return
+        val db=Store(c)
+        if(!db.isDone(id,slot)) db.mark(id,slot)
+        if(sessionStarted(c,slot)) scheduleSequence(c,slot,false,db)
+        db.close()
+        MedTimeWidget.updateAll(c)
     }
     fun afterMissed(c:Context,id:Long,slot:Int) {
+        if(slot !in 0..2) return
         val db=Store(c)
         if(!db.isDone(id,slot)) db.markMissed(id,slot)
+        if(sessionStarted(c,slot)) scheduleSequence(c,slot,false,db)
         db.close()
-        scheduleTomorrow(c,id,slot)
         MedTimeWidget.updateAll(c)
     }
     fun afterUndo(c:Context,id:Long) {
         val db=Store(c)
-        val all=db.all()
-        val medicine=all.firstOrNull{it.id==id}
-        if(medicine==null){db.close();return}
-        val now=LocalDateTime.now()
-        val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        for(slot in 0..2) {
-            val pi=pending(c,id,slot,PendingIntent.FLAG_UPDATE_CURRENT)!!
-            am.cancel(pi)
-            prefs(c).edit().remove("due_${id}_$slot").apply()
-            if(enabled(medicine,slot) && !db.isDone(id,slot)) {
-                val group=all.filter{enabled(it,slot)}
-                val planned=dueFor(medicine,slot,group,now.toLocalDate(),c)
-                val next=if(planned.isAfter(now)) planned else now.plusMinutes(1)
-                scheduleAt(c,medicine,slot,next)
-            }
-        }
+        for(slot in 0..2) if(sessionStarted(c,slot)) scheduleSequence(c,slot,true,db)
         db.close()
-        for(slot in 0..2) refreshSlotSummary(c,slot)
-        MedTimeWidget.updateAll(c)
-    }
-    fun afterTaken(c:Context,id:Long,slot:Int) {
-        val db=Store(c)
-        if(!db.isDone(id,slot)) db.mark(id,slot)
-        db.close()
-        scheduleTomorrow(c,id,slot)
         MedTimeWidget.updateAll(c)
     }
 }
@@ -370,7 +391,29 @@ class AlarmSoundService:Service() {
 
 class TakenReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ val id=i.getLongExtra("id",-1);val slot=i.getIntExtra("slot",0);Alarms.afterTaken(c,id,slot);(c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt());AlarmAudio.stopIfNoActive(c) } }
 class BootReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ Alarms.schedule(c) } }
-
+class SessionStartReceiver:BroadcastReceiver() {
+    override fun onReceive(c:Context,i:Intent) {
+        val slot=i.getIntExtra("slot",-1)
+        if(slot !in 0..2 || Alarms.sessionStarted(c,slot) || Alarms.sessionDeferred(c,slot)) return
+        val db=Store(c)
+        val hasPending=db.all().any { medicine ->
+            (when(slot) { 0->medicine.morning;1->medicine.afternoon;else->medicine.evening }) && !db.isDone(medicine.id,slot)
+        }
+        db.close()
+        if(hasPending) Alarms.showSessionNotification(c,slot,false)
+        Alarms.schedule(c)
+    }
+}
+class SessionActionReceiver:BroadcastReceiver() {
+    override fun onReceive(c:Context,i:Intent) {
+        val slot=i.getIntExtra("slot",-1)
+        if(slot !in 0..2) return
+        when(i.action) {
+            "com.nir8.medtime.START_SESSION" -> Alarms.startSession(c,slot)
+            "com.nir8.medtime.LATER_SESSION" -> Alarms.deferSession(c,slot)
+        }
+    }
+}
 class MainActivity:Activity() {
     private lateinit var db:Store
     private lateinit var root:LinearLayout
@@ -383,7 +426,7 @@ class MainActivity:Activity() {
         super.onCreate(b);db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
-        render();requestExactAlarmAccessIfNeeded();requestFullScreenAlarmAccessIfNeeded();Alarms.schedule(this)
+        render();requestExactAlarmAccessIfNeeded();Alarms.schedule(this)
     }
     override fun onResume(){super.onResume();if(::root.isInitialized){render();if(Build.VERSION.SDK_INT>=31){val am=getSystemService(Context.ALARM_SERVICE) as AlarmManager;if(am.canScheduleExactAlarms())Alarms.schedule(this)}}}
     private fun requestExactAlarmAccessIfNeeded(){
@@ -427,6 +470,28 @@ class MainActivity:Activity() {
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=doses.coerceAtLeast(1);progress=done;progressTintList=android.content.res.ColorStateList.valueOf(0xFFB8E2C7.toInt());progressBackgroundTintList=android.content.res.ColorStateList.valueOf(0xFF527466.toInt())}
         progressCard.addView(bar,LinearLayout.LayoutParams(-1,dp(6)));header.addView(progressCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(18)})
         root.addView(header)
+        val sessionSlot=Alarms.currentOrNextSlot(this)
+        val sessionGroup=medicines.filter { (when(sessionSlot){0->it.morning;1->it.afternoon;else->it.evening}) && !db.isDone(it.id,sessionSlot) }
+        if(sessionGroup.isNotEmpty()) {
+            val started=Alarms.sessionStarted(this,sessionSlot)
+            val deferred=Alarms.sessionDeferred(this,sessionSlot)
+            val sessionCard=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(14),dp(16),dp(14));background=shape(Palette.white,18f,Palette.line)}
+            sessionCard.addView(txt("${listOf("Morning","Afternoon","Evening")[sessionSlot]} session",16f,Palette.ink,true))
+            sessionCard.addView(txt(if(started) "Session in progress • ${sessionGroup.size} medicines remaining" else if(deferred) "Postponed • Start whenever you're ready" else "Starts at ${Alarms.time(this,sessionSlot)}",12f,Palette.muted).apply{setPadding(0,dp(4),0,dp(10))})
+            if(!started) {
+                val buttons=LinearLayout(this).apply{orientation=0}
+                buttons.addView(action("Start now",true){Alarms.startSession(this@MainActivity,sessionSlot);render()},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+                buttons.addView(action("Later"){Alarms.deferSession(this@MainActivity,sessionSlot);render()},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+                sessionCard.addView(buttons)
+            } else {
+                sessionGroup.forEach { medicine ->
+                    val due=Alarms.prefs(this).getLong("due_${medicine.id}_$sessionSlot",0L)
+                    val stamp=if(due>0L) DateTimeFormatter.ofPattern("h:mm a").format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(due),ZoneId.systemDefault())) else "Pending"
+                    sessionCard.addView(txt("${medicine.name} • $stamp",12f,Palette.muted).apply{setPadding(0,dp(4),0,0)})
+                }
+            }
+            root.addView(sessionCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
+        }
         root.addView(section("Daily reminder times"))
         val times=LinearLayout(this).apply{orientation=0}
         listOf("Morning","Afternoon","Evening").forEachIndexed{s,n->
