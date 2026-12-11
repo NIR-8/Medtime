@@ -176,6 +176,13 @@ object Alarms {
         db.close()
         MedTimeWidget.updateAll(c)
     }
+    fun snooze(c:Context,id:Long,slot:Int) {
+        val db=Store(c)
+        val medicine=db.all().firstOrNull { it.id==id }
+        db.close()
+        if(medicine!=null) scheduleAt(c,medicine,slot,LocalDateTime.now().plusMinutes(10))
+        MedTimeWidget.updateAll(c)
+    }
     fun afterTaken(c:Context,id:Long,slot:Int) {
         val db=Store(c)
         if(db.isDone(id,slot)) { db.close(); MedTimeWidget.updateAll(c); return }
@@ -216,15 +223,27 @@ class ReminderReceiver: BroadcastReceiver() {
         val openApp=PendingIntent.getActivity(c,800000+(id*10+slot).toInt(),
             Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),Intent(c,TakenReceiver::class.java).putExtra("id",id).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val snooze=PendingIntent.getBroadcast(c,900000+(id*10+slot).toInt(),Intent(c,SnoozeReceiver::class.java).putExtra("id",id).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
         nm.notify((id*10+slot).toInt(),b.setSmallIcon(R.drawable.ic_notification).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
             .setContentText(instruction.ifBlank{"Time for your medicine"}).setContentIntent(openApp)
             .setFullScreenIntent(fullScreen,true).setCategory(Notification.CATEGORY_ALARM)
             .setPriority(Notification.PRIORITY_MAX).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setAutoCancel(false)
-            .addAction(android.R.drawable.checkbox_on_background,"Taken",mark).build())
+            .addAction(android.R.drawable.checkbox_on_background,"Taken",mark)
+            .addAction(android.R.drawable.ic_lock_idle_alarm,"Snooze 10 min",snooze).build())
     }
 }
 
+class SnoozeReceiver:BroadcastReceiver() {
+    override fun onReceive(c:Context,i:Intent) {
+        val id=i.getLongExtra("id",-1L)
+        val slot=i.getIntExtra("slot",0).coerceIn(0,2)
+        if(id<=0L) return
+        Alarms.snooze(c,id,slot)
+        c.stopService(Intent(c,AlarmSoundService::class.java))
+        (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt())
+    }
+}
 class AlarmSoundService:Service() {
     private var player:MediaPlayer?=null
     override fun onBind(intent:Intent?)=null
