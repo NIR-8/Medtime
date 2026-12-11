@@ -170,7 +170,7 @@ object Alarms {
         val group=db.all().filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }
         db.markMissed(id,slot)
         val index=group.indexOfFirst { it.id==id }
-        val next=group.drop(index+1).firstOrNull { !db.isDone(it.id,slot) }
+        val next=group.firstOrNull { !db.isDone(it.id,slot) }
         if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(if(gapEnabled(c)) gap(c).toLong() else 0L))
         else prefs(c).edit().remove("nextAt_$slot").remove("nextId_$slot").apply()
         db.close()
@@ -189,7 +189,7 @@ object Alarms {
         val group=db.all().filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }
         db.mark(id,slot)
         val index=group.indexOfFirst { it.id==id }
-        val next=group.drop(index+1).firstOrNull { !db.isDone(it.id,slot) }
+        val next=group.firstOrNull { !db.isDone(it.id,slot) }
         if(next!=null) scheduleAt(c,next,slot,LocalDateTime.now().plusMinutes(if(gapEnabled(c)) gap(c).toLong() else 0L))
         else prefs(c).edit().remove("nextAt_$slot").remove("nextId_$slot").apply()
         db.close()
@@ -420,12 +420,12 @@ class MainActivity:Activity() {
                     val nextForSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull { !db.isDone(it.id,s) }
                     if(db.taken(m.id,s)) row.addView(txt("✓ Taken",12f,Palette.green,true))
                     else if(db.missed(m.id,s)) row.addView(txt("! Missed",12f,Palette.amberInk,true))
-                    else if(nextForSlot?.id==m.id) {
+                    else {
                         val buttons=LinearLayout(this@MainActivity).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
                         buttons.addView(action("Taken",true){Alarms.afterTaken(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((m.id*10+s).toInt());render()})
                         buttons.addView(action("Missed"){AlertDialog.Builder(this@MainActivity).setMessage("Record this dose as missed? Follow your healthcare professional's advice about what to do next.").setNegativeButton("Cancel",null).setPositiveButton("Mark missed"){_,_->Alarms.afterMissed(this@MainActivity,m.id,s);stopService(Intent(this@MainActivity,AlarmSoundService::class.java));(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((m.id*10+s).toInt());render()}.show()},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(6)})
                         row.addView(buttons)
-                    } else row.addView(txt("Waiting",11f,Palette.muted,true))
+                    }
                     card.addView(row)
                 }
             }
