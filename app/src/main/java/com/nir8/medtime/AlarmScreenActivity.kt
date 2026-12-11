@@ -77,7 +77,7 @@ class AlarmScreenActivity:Activity() {
             textSize=15f;setTextColor(Color.rgb(226,238,231));gravity=Gravity.CENTER
             setPadding(0,0,0,dp(10))
         })
-        scroll.addView(content,ScrollView.LayoutParams(-1,-2))
+        scroll.addView(content,android.widget.FrameLayout.LayoutParams(-1,-2))
         screen.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
 
         val actions=LinearLayout(this).apply {
