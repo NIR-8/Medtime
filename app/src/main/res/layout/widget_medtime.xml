@@ -48,6 +48,17 @@
         android:textStyle="bold" />
 
     <Button
+        android:id="@+id/widget_start"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:layout_marginTop="12dp"
+        android:text="START TAKING MEDICINES NOW"
+        android:textAllCaps="true"
+        android:textColor="#FFFFFF"
+        android:backgroundTint="#26745A"
+        android:visibility="gone" />
+
+    <Button
         android:id="@+id/widget_taken"
         android:layout_width="match_parent"
         android:layout_height="42dp"
