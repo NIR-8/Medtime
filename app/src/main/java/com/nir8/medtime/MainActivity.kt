@@ -497,7 +497,7 @@ class MainActivity:Activity() {
                 val label=LinearLayout(this).apply{orientation=1}
                 label.addView(txt(m.name,15f,Palette.ink,true));label.addView(txt("All scheduled doses recorded today",11f,Palette.green))
                 doneCard.addView(label,LinearLayout.LayoutParams(0,-2,1f))
-                doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Mark today's doses for "+m.name+" as not taken?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->(0..2).forEach{s->db.unmark(m.id,s)};Alarms.schedule(this,true);render()}.show()})
+                doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Mark today's doses for "+m.name+" as not taken?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->(0..2).forEach{s->db.unmark(m.id,s)};Alarms.afterUndo(this,m.id);render()}.show()})
                 doneCard.addView(action("Edit"){addDialog(m)})
                 root.addView(doneCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
             }
