@@ -589,7 +589,7 @@ class MainActivity:Activity() {
             root.addView(sessionCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         }
         // Show the next session after the currently displayed session.
-        val pendingSlots = (0..2).filter { slot -> medicines.any { medicine ->
+        val pendingSlots = (0..2).filter { slot -> slot != sessionSlot && medicines.any { medicine ->
             (when(slot){0->medicine.morning;1->medicine.afternoon;else->medicine.evening}) && !db.isDone(medicine.id,slot)
         } }
         val laterSlots = pendingSlots.filter { Alarms.time(this,it) > Alarms.time(this,sessionSlot) }
@@ -606,7 +606,7 @@ class MainActivity:Activity() {
             if(nextMedicines.size>3) nextCard.addView(txt("+ ${nextMedicines.size-3} more",11f,Palette.muted).apply { setPadding(0,dp(3),0,0) })
             root.addView(nextCard,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(10) })
         } else if(medicines.isNotEmpty()) {
-            root.addView(txt("No pending sessions. Your scheduled medicines are complete for today.",12f,Palette.green,true).apply { setPadding(dp(4),dp(12),dp(4),dp(4)) })
+            root.addView(txt("No later sessions are pending today.",12f,Palette.green,true).apply { setPadding(dp(4),dp(12),dp(4),dp(4)) })
         }
         root.addView(section("Daily reminder times"))
         val times=LinearLayout(this).apply{orientation=0}
