@@ -141,26 +141,6 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 5) {
         writableDatabase.delete("taken","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
         writableDatabase.delete("missed","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
     }
-    fun history(): List<String> {
-        trimHistory()
-        return readableDatabase.rawQuery(
-        "SELECT medicine.name,events.slot,events.day,events.event_at,events.status FROM (" +
-        "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status FROM taken UNION ALL " +
-        "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status FROM missed) events " +
-        "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.event_at DESC LIMIT 15",null
-    ).use { cursor ->
-        buildList {
-            while(cursor.moveToNext()) {
-                val name=cursor.getString(0) ?: "Deleted medicine"
-                val slot=listOf("Morning","Afternoon","Evening").getOrElse(cursor.getInt(1)){"Dose"}
-                val day=cursor.getString(2) ?: ""
-                val at=cursor.getLong(3)
-                val time=if(at>0) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at)) else "Time not recorded"
-                add("$day • $slot • $name • ${cursor.getString(4)} • $time")
-            }
-        }
-    }
-    }
     fun remove(id:Long) { writableDatabase.delete("medicine","id=?",arrayOf("$id")); writableDatabase.delete("taken","medicine_id=?",arrayOf("$id")); writableDatabase.delete("missed","medicine_id=?",arrayOf("$id")) }
     fun clearAll() { writableDatabase.delete("taken",null,null); writableDatabase.delete("missed",null,null); writableDatabase.delete("medicine",null,null) }
 }
