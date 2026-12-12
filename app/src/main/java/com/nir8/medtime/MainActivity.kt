@@ -459,20 +459,22 @@ class AlarmSoundService:Service() {
         }
         val notification=if(Build.VERSION.SDK_INT>=26) Notification.Builder(this,"medtime_playback") else Notification.Builder(this)
         startForeground(9001,notification.setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("MedTime alarm is ringing")
-            .setContentText("Open MedTime and tap Taken to stop the ringtone.")
+            .setContentTitle("MedTime medicine reminder")
+            .setContentText("A gentle reminder is playing. Mark this dose as taken when ready.")
             .setOngoing(true).build())
         if(player==null) try {
-            val uri=RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            // Prefer the device's softer notification chime over an alarm tone.
+            val uri=RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                ?: throw IllegalStateException("No alarm ringtone is configured")
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: throw IllegalStateException("No reminder sound is configured")
             player=MediaPlayer().apply {
                 setWakeMode(this@AlarmSoundService, android.os.PowerManager.PARTIAL_WAKE_LOCK)
-                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                setVolume(0.55f,0.55f)
                 setDataSource(this@AlarmSoundService,uri)
-                isLooping=true
+                isLooping=false
                 setOnPreparedListener { mp -> try { mp.start() } catch(_:Exception) { stopSelf() } }
                 setOnErrorListener { mp,_,_-> mp.release();player=null;stopSelf();true }
                 prepareAsync()
