@@ -43,16 +43,18 @@ private object Palette {
 }
 data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?)
 data class DoseRecord(val medicineId:Long, val name:String, val instruction:String, val method:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
-class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
+data class HistoryItem(val medicineId:Long,val slot:Int,val day:String,val eventAt:Long,val status:String,val pinned:Boolean,val label:String)
+class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT)")
-        db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,taken_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
-        db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
+        db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,taken_at INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
+        db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,pinned INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
     }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
         if(old<2) db.execSQL("ALTER TABLE medicine ADD COLUMN image_uri TEXT")
         if(old<3) db.execSQL("ALTER TABLE taken ADD COLUMN taken_at INTEGER NOT NULL DEFAULT 0")
         if(old<4) db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
+        if(old<5) { db.execSQL("ALTER TABLE taken ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"); db.execSQL("ALTER TABLE missed ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0") }
     }
     init { trimHistory() }
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
@@ -89,28 +91,38 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
         trimHistory()
     }
     private fun trimHistory() {
-        val keep=HashSet<String>()
-        readableDatabase.rawQuery(
-            "SELECT medicine_id,slot,day,source FROM (" +
-            "SELECT medicine_id,slot,day,taken_at AS event_at,'taken' AS source FROM taken UNION ALL " +
-            "SELECT medicine_id,slot,day,marked_at AS event_at,'missed' AS source FROM missed) " +
-            "ORDER BY event_at DESC LIMIT 15",null
-        ).use { c -> while(c.moveToNext()) keep.add("${c.getString(3)}|${c.getLong(0)}|${c.getInt(1)}|${c.getString(2)}") }
+        val cutoff=System.currentTimeMillis()-6L*24*60*60*1000
         val db=writableDatabase
         db.beginTransaction()
         try {
-            for(table in listOf("taken","missed")) {
-                val stale=ArrayList<Array<String>>()
-                db.rawQuery("SELECT medicine_id,slot,day FROM $table",null).use { c ->
-                    while(c.moveToNext()) {
-                        val id=c.getLong(0); val slot=c.getInt(1); val day=c.getString(2)
-                        if("$table|$id|$slot|$day" !in keep) stale.add(arrayOf("$id","$slot",day))
-                    }
-                }
-                stale.forEach { db.delete(table,"medicine_id=? AND slot=? AND day=?",it) }
-            }
+            db.delete("taken","taken_at<? AND pinned=0",arrayOf(cutoff.toString()))
+            db.delete("missed","marked_at<? AND pinned=0",arrayOf(cutoff.toString()))
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+    }
+    fun togglePinned(item:HistoryItem) {
+        val table=if(item.status=="TAKEN") "taken" else "missed"
+        val timeColumn=if(item.status=="TAKEN") "taken_at" else "marked_at"
+        writableDatabase.execSQL(
+            "UPDATE $table SET pinned=CASE WHEN pinned=1 THEN 0 ELSE 1 END WHERE medicine_id=? AND slot=? AND day=? AND $timeColumn=?",
+            arrayOf(item.medicineId,item.slot,item.day,item.eventAt)
+        )
+    }
+    fun history(): List<HistoryItem> {
+        trimHistory()
+        return readableDatabase.rawQuery(
+            "SELECT events.medicine_id,events.slot,events.day,events.event_at,events.status,events.pinned,COALESCE(medicine.name,'Deleted medicine') FROM (" +
+            "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status,pinned FROM taken UNION ALL " +
+            "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status,pinned FROM missed) events " +
+            "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.event_at DESC",null
+        ).use { cursor ->
+            buildList {
+                while(cursor.moveToNext()) {
+                    add(HistoryItem(cursor.getLong(0),cursor.getInt(1),cursor.getString(2),cursor.getLong(3),
+                        cursor.getString(4),cursor.getInt(5)==1,cursor.getString(6) ?: "Deleted medicine"))
+                }
+            }
+        }
     }
     fun completedToday(): List<DoseRecord> = readableDatabase.rawQuery(
         "SELECT events.medicine_id,COALESCE(medicine.name,'Deleted medicine'),COALESCE(medicine.instruction,'')," +
@@ -784,11 +796,14 @@ class MainActivity:Activity() {
 
     private fun showHistory() {
         val entries=db.history()
-        AlertDialog.Builder(this)
-            .setTitle("Dose history")
-            .setMessage(if(entries.isEmpty()) "No dose history has been recorded yet." else entries.mapIndexed { index, entry -> "${index + 1}.  $entry" }.joinToString("\n\n"))
-            .setPositiveButton("Close",null)
-            .show()
+        val labels=entries.map { item ->
+            val slot=listOf("Morning","Afternoon","Evening").getOrElse(item.slot){"Dose"}
+            val time=if(item.eventAt>0) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(item.eventAt)) else "Time not recorded"
+            "${if(item.pinned) "★ " else ""}${item.day} • $slot • ${item.label} • ${item.status} • $time"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Dose history · tap an entry to pin/unpin")
+            .setItems(labels) { _, index -> db.togglePinned(entries[index]); showHistory() }
+            .setNegativeButton("Close",null).show()
     }
     private var selectedImageUri:String?=null
     private var medicineImagePreview:ImageView?=null
