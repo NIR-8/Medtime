@@ -72,6 +72,13 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun missed(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM missed WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun isDone(id:Long,s:Int)=taken(id,s)||missed(id,s)
+    fun latestEventAt(slot:Int):Long = readableDatabase.rawQuery(
+        "SELECT event_at FROM (" +
+        "SELECT taken_at AS event_at FROM taken WHERE slot=? AND day=? UNION ALL " +
+        "SELECT marked_at AS event_at FROM missed WHERE slot=? AND day=?) " +
+        "ORDER BY event_at DESC LIMIT 1",
+        arrayOf("$slot",LocalDate.now().toString(),"$slot",LocalDate.now().toString())
+    ).use { cursor -> if(cursor.moveToFirst()) cursor.getLong(0) else 0L }
     fun markMissed(id:Long,s:Int) {
         writableDatabase.execSQL("INSERT OR IGNORE INTO missed(medicine_id,slot,day,marked_at) VALUES(?,?,?,?)",arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis()))
         trimHistory()
@@ -317,7 +324,9 @@ object Alarms {
         }
         val now=System.currentTimeMillis()
         val step=if(gapEnabled(c)) gap(c)*60_000L else 0L
-        val firstAt=if(firstNow) now+1000L else now+step
+        // Anchor the next reminder to the latest recorded dose, not the original session clock.
+        val lastRecordedAt=if(firstNow) 0L else db.latestEventAt(slot)
+        val firstAt=if(firstNow) now+1000L else maxOf(now,lastRecordedAt)+step
         pending.forEachIndexed { index,m -> edit.putLong("due_${m.id}_$slot",firstAt+index*step) }
         edit.putLong("nextAt_$slot",firstAt).putLong("nextId_$slot",pending.first().id).apply()
         scheduleAt(c,pending.first(),slot,firstAt)
