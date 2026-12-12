@@ -620,10 +620,16 @@ class MainActivity:Activity() {
             empty.addView(txt("Add its name, timing and how it should be taken.",13f,Palette.muted).apply{gravity=Gravity.CENTER})
             root.addView(empty,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         }
-        val isComplete:(Medicine)->Boolean={m-> val active=(0..2).filter{s->when(s){0->m.morning;1->m.afternoon;else->m.evening}};active.isNotEmpty() && active.all{s->db.isDone(m.id,s)}}
-        val pendingMedicines=medicines.filterNot(isComplete)
-        val completedDoses=db.completedToday()
-        root.addView(section("To take"))
+        // The dashboard is session-focused: a dose is completed for this session
+        // as soon as its current session slot is recorded, even if later sessions remain.
+        val displaySlot=Alarms.currentOrNextSlot(this)
+        val sessionName=listOf("Morning","Afternoon","Evening").getOrElse(displaySlot){"Current"}
+        val pendingMedicines=medicines.filter { m ->
+            val scheduled=when(displaySlot){0->m.morning;1->m.afternoon;else->m.evening}
+            scheduled && !db.isDone(m.id,displaySlot)
+        }
+        val completedDoses=db.completedToday().filter { it.slot==displaySlot }
+        root.addView(section("To take • $sessionName session"))
         pendingMedicines.forEachIndexed{medicineNumber,m->
             val card=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(15),dp(16),dp(12));background=shape(Palette.white,20f,Palette.line)}
             val top=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
@@ -673,7 +679,7 @@ class MainActivity:Activity() {
             root.addView(card,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
         }
         if(completedDoses.isNotEmpty()){
-            root.addView(section("Completed • consumption order"))
+            root.addView(section("Completed • $sessionName session · consumption order"))
             completedDoses.forEachIndexed { index, dose ->
                 val doneCard=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,16f,Palette.line)}
                 val label=LinearLayout(this).apply{orientation=1}
