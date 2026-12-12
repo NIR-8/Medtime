@@ -588,6 +588,26 @@ class MainActivity:Activity() {
             }
             root.addView(sessionCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12)})
         }
+        // Show the next session after the currently displayed session.
+        val pendingSlots = (0..2).filter { slot -> slot != sessionSlot && medicines.any { medicine ->
+            (when(slot){0->medicine.morning;1->medicine.afternoon;else->medicine.evening}) && !db.isDone(medicine.id,slot)
+        } }
+        val laterSlots = pendingSlots.filter { Alarms.time(this,it) > Alarms.time(this,sessionSlot) }
+        val nextSessionSlot = if(medicines.isEmpty()) null else laterSlots.minByOrNull { Alarms.time(this,it) } ?: pendingSlots.minByOrNull { Alarms.time(this,it) }
+        if(nextSessionSlot != null) {
+            val nextName=listOf("Morning","Afternoon","Evening")[nextSessionSlot]
+            val nextMedicines=medicines.filter { medicine -> (when(nextSessionSlot){0->medicine.morning;1->medicine.afternoon;else->medicine.evening}) && !db.isDone(medicine.id,nextSessionSlot) }
+            val tomorrow=Alarms.time(this,nextSessionSlot) <= Alarms.time(this,sessionSlot)
+            val nextCard=LinearLayout(this).apply { orientation=1;setPadding(dp(16),dp(14),dp(16),dp(14));background=shape(Palette.mint,18f) }
+            nextCard.addView(txt("NEXT SESSION",10f,Palette.green,true))
+            nextCard.addView(txt("$nextName • ${if(tomorrow) "Tomorrow" else "Today"} at ${Alarms.time(this,nextSessionSlot)}",16f,Palette.ink,true).apply { setPadding(0,dp(5),0,dp(4)) })
+            nextCard.addView(txt("${nextMedicines.size} ${if(nextMedicines.size==1) "medicine" else "medicines"} scheduled",12f,Palette.muted))
+            nextMedicines.take(3).forEach { nextCard.addView(txt("• ${it.name}",12f,Palette.ink).apply { setPadding(0,dp(4),0,0) }) }
+            if(nextMedicines.size>3) nextCard.addView(txt("+ ${nextMedicines.size-3} more",11f,Palette.muted).apply { setPadding(0,dp(3),0,0) })
+            root.addView(nextCard,LinearLayout.LayoutParams(-1,-2).apply { topMargin=dp(10) })
+        } else if(medicines.isNotEmpty()) {
+            root.addView(txt("No later sessions are pending today.",12f,Palette.green,true).apply { setPadding(dp(4),dp(12),dp(4),dp(4)) })
+        }
         root.addView(section("Daily reminder times"))
         val times=LinearLayout(this).apply{orientation=0}
         listOf("Morning","Afternoon","Evening").forEachIndexed{s,n->
