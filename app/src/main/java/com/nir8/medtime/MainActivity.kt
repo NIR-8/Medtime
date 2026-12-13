@@ -329,6 +329,7 @@ object Alarms {
         group.forEach { edit.remove("due_${it.id}_$slot") }
         if(pending.isEmpty()) {
             edit.remove("nextAt_$slot").remove("nextId_$slot").apply()
+            showPharmacyReminder(c,slot,db)
             MedTimeWidget.updateAll(c)
             return
         }
