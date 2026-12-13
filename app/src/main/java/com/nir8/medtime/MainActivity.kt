@@ -185,6 +185,51 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
+    fun exportHistoryForVault(): JSONArray = readableDatabase.rawQuery(
+        "SELECT COALESCE(m.sync_id,''),e.slot,e.day,e.event_at,e.status,e.pinned,COALESCE(m.name,'Deleted medicine') FROM (" +
+        "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status,pinned FROM taken UNION ALL " +
+        "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status,pinned FROM missed) e " +
+        "LEFT JOIN medicine m ON m.id=e.medicine_id ORDER BY e.event_at DESC", null
+    ).use { c ->
+        JSONArray().apply {
+            while(c.moveToNext()) put(JSONObject().put("medicineSyncId",c.getString(0))
+                .put("slot",c.getInt(1)).put("day",c.getString(2)).put("eventAt",c.getLong(3))
+                .put("status",c.getString(4)).put("pinned",c.getInt(5)==1).put("medicineName",c.getString(6)))
+        }
+    }
+    fun mergeHistoryFromVault(items: JSONArray) {
+        val db=writableDatabase
+        val cutoff=System.currentTimeMillis()-6L*24L*60L*60L*1000L
+        db.beginTransaction()
+        try {
+            for(i in 0 until items.length()) {
+                val j=items.optJSONObject(i) ?: continue
+                val syncId=j.optString("medicineSyncId","")
+                val day=j.optString("day","")
+                val slot=j.optInt("slot",-1)
+                val status=j.optString("status","")
+                val eventAt=j.optLong("eventAt",0L)
+                val pinned=j.optBoolean("pinned",false)
+                if(syncId.isBlank() || day.isBlank() || slot !in 0..2 || status !in listOf("TAKEN","MISSED")) continue
+                if(!pinned && eventAt<cutoff) continue
+                val medicineId=db.rawQuery("SELECT id FROM medicine WHERE sync_id=?",arrayOf(syncId)).use { c -> if(c.moveToFirst()) c.getLong(0) else -1L }
+                if(medicineId<0) continue
+                val table=if(status=="TAKEN") "taken" else "missed"
+                val timeColumn=if(status=="TAKEN") "taken_at" else "marked_at"
+                val existing=db.rawQuery("SELECT $timeColumn,pinned FROM $table WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$medicineId","$slot",day)).use { c ->
+                    if(c.moveToFirst()) Pair(c.getLong(0),c.getInt(1)==1) else null
+                }
+                val values=android.content.ContentValues().apply {
+                    put("medicine_id",medicineId);put("slot",slot);put("day",day)
+                    put(timeColumn,maxOf(eventAt,existing?.first ?: 0L))
+                    put("pinned",if(pinned || existing?.second==true)1 else 0)
+                }
+                db.insertWithOnConflict(table,null,values,SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        trimHistory()
+    }
     fun clearAll() { writableDatabase.delete("taken",null,null); writableDatabase.delete("missed",null,null); writableDatabase.delete("medicine",null,null) }
 }
 object Alarms {
