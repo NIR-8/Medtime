@@ -44,9 +44,9 @@ private object Palette {
 data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?, val category:String)
 data class DoseRecord(val medicineId:Long, val name:String, val instruction:String, val method:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
 data class HistoryRecord(val medicineId:Long, val name:String, val slot:Int, val day:String, val eventAt:Long, val status:String, val pinned:Boolean)
-class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
+class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT,category TEXT NOT NULL DEFAULT 'AYURVEDIC',sync_id TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT,category TEXT NOT NULL DEFAULT 'AYURVEDIC',sync_id TEXT NOT NULL,updated_at INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,taken_at INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
         db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,pinned INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
     }
@@ -63,9 +63,14 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
             db.execSQL("ALTER TABLE medicine ADD COLUMN sync_id TEXT")
             db.execSQL("UPDATE medicine SET sync_id=lower(hex(randomblob(16))) WHERE sync_id IS NULL OR sync_id=''")
         }
+        if(old<8) {
+            db.execSQL("ALTER TABLE medicine ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE medicine ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE medicine SET updated_at=CAST(strftime('%s','now') AS INTEGER)*1000 WHERE updated_at=0")
+        }
     }
     init { trimHistory() }
-    fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
+    fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine WHERE deleted=0 ORDER BY name COLLATE NOCASE, id", null).use { c ->
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7),if(c.getColumnCount()>8)c.getString(8) ?: "AYURVEDIC" else "AYURVEDIC")) }
     }
     fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC"):Long {
@@ -73,12 +78,12 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
             put("name",n); put("instruction",i); put("method",m)
             put("morning",if(a)1 else 0); put("afternoon",if(b)1 else 0); put("evening",if(d)1 else 0)
             put("image_uri",image); put("category",if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC")
-            put("sync_id",java.util.UUID.randomUUID().toString())
+            put("sync_id",java.util.UUID.randomUUID().toString()); put("updated_at",System.currentTimeMillis()); put("deleted",0)
         }
         return writableDatabase.insert("medicine",null,values)
     }
     fun update(id:Long,n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC") {
-        writableDatabase.execSQL("UPDATE medicine SET name=?,instruction=?,method=?,morning=?,afternoon=?,evening=?,image_uri=?,category=? WHERE id=?", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image,if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC",id))
+        writableDatabase.execSQL("UPDATE medicine SET name=?,instruction=?,method=?,morning=?,afternoon=?,evening=?,image_uri=?,category=? WHERE id=?", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image,if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC",System.currentTimeMillis(),id))
     }
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun missed(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM missed WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
@@ -146,9 +151,9 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
         writableDatabase.execSQL("UPDATE $table SET pinned=? WHERE medicine_id=? AND slot=? AND day=?",arrayOf(if(pinned)1 else 0,record.medicineId,record.slot,record.day))
         trimHistory()
     }
-    fun remove(id:Long) { writableDatabase.delete("medicine","id=?",arrayOf("$id")); writableDatabase.delete("taken","medicine_id=?",arrayOf("$id")); writableDatabase.delete("missed","medicine_id=?",arrayOf("$id")) }
+    fun remove(id:Long) { writableDatabase.execSQL("UPDATE medicine SET deleted=1,updated_at=? WHERE id=?",arrayOf(System.currentTimeMillis(),id)) }
     fun exportForVault(): JSONArray = readableDatabase.rawQuery(
-        "SELECT name,instruction,method,morning,afternoon,evening,category,sync_id FROM medicine ORDER BY id", null
+        "SELECT name,instruction,method,morning,afternoon,evening,category,sync_id,updated_at,deleted FROM medicine ORDER BY id", null
     ).use { c ->
         JSONArray().apply {
             while(c.moveToNext()) put(JSONObject()
@@ -157,7 +162,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
                 .put("method",c.getString(2) ?: "DIRECT")
                 .put("morning",c.getInt(3)==1).put("afternoon",c.getInt(4)==1).put("evening",c.getInt(5)==1)
                 .put("category",c.getString(6) ?: "AYURVEDIC")
-                .put("syncId",c.getString(7) ?: ""))
+                .put("syncId",c.getString(7) ?: "").put("updatedAt",c.getLong(8)).put("deleted",c.getInt(9)==1))
         }
     }
     fun mergeFromVault(items: JSONArray) {
@@ -168,7 +173,9 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
                 val j=items.optJSONObject(i) ?: continue
                 val syncId=j.optString("syncId","")
                 if(syncId.isBlank()) continue
-                val exists=db.rawQuery("SELECT id FROM medicine WHERE sync_id=?",arrayOf(syncId)).use { it.moveToFirst() }
+                val remoteUpdated=j.optLong("updatedAt",0L)
+                val localUpdated=db.rawQuery("SELECT updated_at FROM medicine WHERE sync_id=?",arrayOf(syncId)).use { if(it.moveToFirst()) it.getLong(0) else -1L }
+                if(localUpdated>remoteUpdated) continue
                 val values=android.content.ContentValues().apply {
                     put("name",j.optString("name",""))
                     put("instruction",j.optString("instruction",""))
@@ -177,9 +184,9 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
                     put("afternoon",if(j.optBoolean("afternoon"))1 else 0)
                     put("evening",if(j.optBoolean("evening"))1 else 0)
                     put("category",if(j.optString("category")=="PHARMACY") "PHARMACY" else "AYURVEDIC")
-                    put("sync_id",syncId)
+                    put("sync_id",syncId);put("updated_at",remoteUpdated);put("deleted",if(j.optBoolean("deleted"))1 else 0)
                 }
-                if(exists) db.update("medicine",values,"sync_id=?",arrayOf(syncId))
+                if(localUpdated>=0) db.update("medicine",values,"sync_id=?",arrayOf(syncId))
                 else db.insert("medicine",null,values)
             }
             db.setTransactionSuccessful()
