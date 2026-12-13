@@ -48,7 +48,7 @@ class MedTimeWidget : AppWidgetProvider() {
             val started=Alarms.sessionStarted(context,slot)
             val deferred=Alarms.sessionDeferred(context,slot)
             val prefs=Alarms.prefs(context)
-            val next=pending.firstOrNull()
+            val next=pending.firstOrNull { it.category!="PHARMACY" }
             val due=next?.let { prefs.getLong("due_${it.id}_$slot",0L) } ?: 0L
             val taken=group.count { db.taken(it.id,slot) }
             db.close()
@@ -64,18 +64,22 @@ class MedTimeWidget : AppWidgetProvider() {
                     all.isEmpty()->"No medicines added"
                     pending.isEmpty()->"All medicines in this session are completed"
                     else->pending.mapIndexed { index,m ->
-                        val stamp=if(started) prefs.getLong("due_${m.id}_$slot",0L)
-                            else LocalDateTime.of(LocalDateTime.now().toLocalDate(),Alarms.time(context,slot))
-                                .plusMinutes((if(Alarms.gapEnabled(context)) index*Alarms.gap(context) else 0).toLong())
-                                .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                        (if(prefs.contains("remembered_${m.id}_${slot}")) "↪ REMIND LATER: " else "• ") + "${m.name}  " + if(stamp>0L) formatter.format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(stamp),ZoneId.systemDefault())) else ""
+                        val stamp=if(m.category=="PHARMACY") 0L else if(started) prefs.getLong("due_${m.id}_$slot",0L)
+                            else {
+                                val ayurvedicIndex=group.filter { it.category!="PHARMACY" }.indexOfFirst { it.id==m.id }.coerceAtLeast(0)
+                                LocalDateTime.of(LocalDateTime.now().toLocalDate(),Alarms.time(context,slot))
+                                    .plusMinutes((if(Alarms.gapEnabled(context)) ayurvedicIndex*Alarms.gap(context) else 0).toLong())
+                                    .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                            }
+                        (if(prefs.contains("remembered_${m.id}_${slot}")) "↪ REMIND LATER: " else "• ") + "${m.name}" + if(m.category=="PHARMACY") " • together" else if(stamp>0L) "  "+formatter.format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(stamp),ZoneId.systemDefault())) else ""
                     }.joinToString("\n").let { if(it.length>220) it.take(217)+"…" else it }
                 })
                 views.setTextViewText(R.id.widget_detail,when {
                     all.isEmpty()->"Tap to open your schedule"
                     pending.isEmpty()->"Taken: $taken/${group.size}"
                     started && pending.any { prefs.contains("remembered_${it.id}_${slot}") }->"Reminded later items stay here without another alarm. Mark them taken when ready."
-                    started->"Next medicine: ${next?.name ?: ""}" + if(due>0L) " • " + formatter.format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(due),ZoneId.systemDefault())) else ""
+                    started && next==null && pending.any { it.category=="PHARMACY" }->"Pharmacy tablets are grouped together in one reminder."
+                    started->"Next Ayurvedic medicine: ${next?.name ?: ""}" + if(due>0L) " • " + formatter.format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(due),ZoneId.systemDefault())) else ""
                     deferred->"Session is waiting. Tap Start now whenever you're ready."
                     else->"Session starts at " + formatter.format(LocalDateTime.of(LocalDateTime.now().toLocalDate(),Alarms.time(context,slot)))
                 })
