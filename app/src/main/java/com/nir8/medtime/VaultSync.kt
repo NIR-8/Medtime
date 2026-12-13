@@ -125,6 +125,7 @@ object VaultSync {
             val path=collection()+"/"+enc(id)
             request(docUrl(path)+"?updateMask.fieldPaths=payload","PATCH",body,token())
         }
+        syncHistory(c,store)
         saveRefresh(c,refreshToken)
         store.close()
         syncSettings(c)
@@ -193,7 +194,73 @@ object VaultSync {
         return out
     }
 
-    private fun collection()="users/"+enc(uid)+"/apps/medtime/medicines"
+    private fun syncHistory(c:Context,store:Store) {
+        val remote=readRemoteCollection("history")
+        val local=store.exportHistoryForVault()
+        val cutoff=System.currentTimeMillis()-6L*24L*60L*60L*1000L
+        val merged=LinkedHashMap<String,JSONObject>()
+        for(i in 0 until remote.length()) {
+            val item=remote.optJSONObject(i) ?: continue
+            val id=historyId(item)
+            if(item.optBoolean("pinned") || item.optLong("eventAt",0L)>=cutoff) merged[id]=item
+        }
+        for(i in 0 until local.length()) {
+            val item=local.getJSONObject(i)
+            val id=historyId(item)
+            val old=merged[id]
+            if(old!=null) {
+                item.put("pinned",item.optBoolean("pinned") || old.optBoolean("pinned"))
+                item.put("eventAt",maxOf(item.optLong("eventAt"),old.optLong("eventAt")))
+            }
+            merged[id]=item
+        }
+        val all=JSONArray()
+        merged.values.forEach { all.put(it) }
+        store.mergeHistoryFromVault(all)
+        val finalItems=store.exportHistoryForVault()
+        val keep=HashSet<String>()
+        for(i in 0 until finalItems.length()) {
+            val item=finalItems.getJSONObject(i)
+            val id=historyId(item);keep.add(id)
+            val path=collection("history")+"/"+enc(id)
+            val body=JSONObject().put("fields",JSONObject().put("payload",JSONObject().put("stringValue",item.toString())))
+            request(docUrl(path)+"?updateMask.fieldPaths=payload","PATCH",body,token())
+        }
+        for(i in 0 until remote.length()) {
+            val item=remote.optJSONObject(i) ?: continue
+            val docId=item.optString("__docId")
+            if(docId.isNotBlank() && !keep.contains(historyId(item))) {
+                request(docUrl(collection("history")+"/"+enc(docId)),"DELETE",null,token())
+            }
+        }
+    }
+
+    private fun historyId(j:JSONObject):String {
+        val raw=listOf(j.optString("medicineSyncId"),j.optInt("slot").toString(),j.optString("day"),j.optString("status")).joinToString("|")
+        val digest=java.security.MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
+        return "h_"+Base64.encodeToString(digest,Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING).take(32)
+    }
+
+    private fun readRemoteCollection(name:String):JSONArray {
+        val out=JSONArray()
+        var page=""
+        do {
+            val url=docUrl(collection(name))+"?pageSize=1000"+(if(page.isBlank()) "" else "&pageToken="+enc(page))
+            val j=request(url,"GET",null,token())
+            val docs=j.optJSONArray("documents") ?: JSONArray()
+            for(i in 0 until docs.length()) {
+                val d=docs.optJSONObject(i) ?: continue
+                try {
+                    val raw=d.getJSONObject("fields").getJSONObject("payload").getString("stringValue")
+                    out.put(JSONObject(raw).put("__docId",d.optString("name").substringAfterLast("/")))
+                } catch(_:Exception) {}
+            }
+            page=j.optString("nextPageToken","")
+        } while(page.isNotBlank())
+        return out
+    }
+
+    private fun collection(name:String="medicines")="users/"+enc(uid)+"/apps/medtime/"+name
     private fun docUrl(path:String)="https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents/$path"
     private fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20")
 
