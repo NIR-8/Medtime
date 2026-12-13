@@ -63,9 +63,10 @@ object VaultSync {
                     val spec=PBEKeySpec(password.toCharArray(),("nir8-vault-auth2:"+u).toByteArray(Charsets.UTF_8),600000,256)
                     val v2=Base64.encodeToString(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded,Base64.NO_WRAP)
                     spec.clearPassword()
-                    val update=request("https://identitytoolkit.googleapis.com/v1/accounts:update?key=$API_KEY","POST",
-                        JSONObject().put("idToken",a.getString("idToken")).put("password",v2).put("returnSecureToken",true),null)
-                    a=update; 
+                    try {
+                        a=request("https://identitytoolkit.googleapis.com/v1/accounts:update?key=$API_KEY","POST",
+                            JSONObject().put("idToken",a.getString("idToken")).put("password",v2).put("returnSecureToken",true),null)
+                    } catch(_:Exception) { /* keep the valid legacy session; OneVault can retry the upgrade */ }
                 }
                 uid=a.getString("localId"); idToken=a.getString("idToken"); refreshToken=a.getString("refreshToken")
                 expiresAt=System.currentTimeMillis()+a.optLong("expiresIn",3600)*1000L
