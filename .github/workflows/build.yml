@@ -82,11 +82,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
+          GH_REPO: ${{ github.repository }}
         run: |
           TAG="v$VERSION"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/app-debug.apk --clobber
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/app-debug.apk --clobber --repo "$GH_REPO"
           else
             gh release create "$TAG" dist/app-debug.apk \
-              --title "MedTime $TAG" --generate-notes --target main --latest
+              --title "MedTime $TAG" --generate-notes --target main --latest --repo "$GH_REPO"
           fi
