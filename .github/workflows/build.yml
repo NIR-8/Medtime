@@ -16,12 +16,18 @@ on:
       - 'gradle.properties'
       - '.github/workflows/build.yml'
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -61,15 +67,26 @@ jobs:
           name: medtime-${{ steps.version.outputs.version }}-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: medtime-${{ needs.build.outputs.version }}-apk
+          path: dist
       - name: Publish latest MedTime release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          TAG="v${{ steps.version.outputs.version }}"
+          TAG="v$VERSION"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" app/build/outputs/apk/debug/app-debug.apk --clobber
+            gh release upload "$TAG" dist/app-debug.apk --clobber
           else
-            gh release create "$TAG" app/build/outputs/apk/debug/app-debug.apk \
-              --title "MedTime ${TAG}" --generate-notes --target main --latest
+            gh release create "$TAG" dist/app-debug.apk \
+              --title "MedTime $TAG" --generate-notes --target main --latest
           fi
