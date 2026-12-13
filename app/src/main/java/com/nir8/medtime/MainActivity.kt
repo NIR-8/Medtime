@@ -75,8 +75,8 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 5) {
     fun isDone(id:Long,s:Int)=taken(id,s)||missed(id,s)
     fun latestEventAt(slot:Int):Long = readableDatabase.rawQuery(
         "SELECT event_at FROM (" +
-        "SELECT taken_at AS event_at FROM taken WHERE slot=? AND day=? UNION ALL " +
-        "SELECT marked_at AS event_at FROM missed WHERE slot=? AND day=?) " +
+        "SELECT t.taken_at AS event_at FROM taken t JOIN medicine m ON m.id=t.medicine_id WHERE t.slot=? AND t.day=? AND m.category!='PHARMACY' UNION ALL " +
+        "SELECT x.marked_at AS event_at FROM missed x JOIN medicine m ON m.id=x.medicine_id WHERE x.slot=? AND x.day=? AND m.category!='PHARMACY') " +
         "ORDER BY event_at DESC LIMIT 1",
         arrayOf("$slot",LocalDate.now().toString(),"$slot",LocalDate.now().toString())
     ).use { cursor -> if(cursor.moveToFirst()) cursor.getLong(0) else 0L }
@@ -191,7 +191,8 @@ object Alarms {
             ?: (0..2).minByOrNull { time(c,it) } ?: 0
     }
     fun doseTime(c:Context,m:Medicine,s:Int):LocalTime {
-        val group=Store(c).use { db -> db.all().filter { enabled(it,s) } }
+        if(m.category=="PHARMACY") return time(c,s)
+        val group=Store(c).use { db -> db.all().filter { enabled(it,s) && it.category!="PHARMACY" } }
         val index=group.indexOfFirst{it.id==m.id}.coerceAtLeast(0)
         return time(c,s).plusMinutes((if(gapEnabled(c)) index*gap(c) else 0).toLong())
     }
@@ -364,7 +365,7 @@ object Alarms {
         val db=Store(c)
         val all=db.all()
         val medicine=all.firstOrNull { it.id==id && enabled(it,slot) }
-        val pending=all.filter { enabled(it,slot) && !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
+        val pending=all.filter { enabled(it,slot) && it.category!="PHARMACY" && !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
         val isNext=pending.firstOrNull()?.id==id
         val deferred=prefs(c).contains("remembered_${id}_${slot}")
         val done=medicine==null || db.isDone(id,slot) || deferred
