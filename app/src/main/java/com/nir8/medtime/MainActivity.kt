@@ -43,17 +43,22 @@ private object Palette {
 }
 data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?, val category:String)
 data class DoseRecord(val medicineId:Long, val name:String, val instruction:String, val method:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
-class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 5) {
+data class HistoryRecord(val medicineId:Long, val name:String, val slot:Int, val day:String, val eventAt:Long, val status:String, val pinned:Boolean)
+class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 6) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT,category TEXT NOT NULL DEFAULT 'AYURVEDIC')")
-        db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,taken_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
-        db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
+        db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,taken_at INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
+        db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,pinned INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
     }
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
         if(old<2) db.execSQL("ALTER TABLE medicine ADD COLUMN image_uri TEXT")
         if(old<3) db.execSQL("ALTER TABLE taken ADD COLUMN taken_at INTEGER NOT NULL DEFAULT 0")
         if(old<4) db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
         if(old<5) db.execSQL("ALTER TABLE medicine ADD COLUMN category TEXT NOT NULL DEFAULT 'AYURVEDIC'")
+        if(old<6) {
+            db.execSQL("ALTER TABLE taken ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE missed ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+        }
     }
     init { trimHistory() }
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
@@ -90,26 +95,14 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 5) {
         trimHistory()
     }
     private fun trimHistory() {
-        val keep=HashSet<String>()
-        readableDatabase.rawQuery(
-            "SELECT medicine_id,slot,day,source FROM (" +
-            "SELECT medicine_id,slot,day,taken_at AS event_at,'taken' AS source FROM taken UNION ALL " +
-            "SELECT medicine_id,slot,day,marked_at AS event_at,'missed' AS source FROM missed) " +
-            "ORDER BY event_at DESC LIMIT 15",null
-        ).use { c -> while(c.moveToNext()) keep.add("${c.getString(3)}|${c.getLong(0)}|${c.getInt(1)}|${c.getString(2)}") }
+        val cutoff=System.currentTimeMillis()-6L*24L*60L*60L*1000L
         val db=writableDatabase
         db.beginTransaction()
         try {
-            for(table in listOf("taken","missed")) {
-                val stale=ArrayList<Array<String>>()
-                db.rawQuery("SELECT medicine_id,slot,day FROM $table",null).use { c ->
-                    while(c.moveToNext()) {
-                        val id=c.getLong(0); val slot=c.getInt(1); val day=c.getString(2)
-                        if("$table|$id|$slot|$day" !in keep) stale.add(arrayOf("$id","$slot",day))
-                    }
-                }
-                stale.forEach { db.delete(table,"medicine_id=? AND slot=? AND day=?",it) }
-            }
+            db.delete("taken","pinned=0 AND taken_at>0 AND taken_at<?",arrayOf("$cutoff"))
+            db.delete("missed","pinned=0 AND marked_at>0 AND marked_at<?",arrayOf("$cutoff"))
+            db.delete("taken","pinned=0 AND taken_at<=0",null)
+            db.delete("missed","pinned=0 AND (marked_at IS NULL OR marked_at<=0)",null)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -130,25 +123,23 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 5) {
         writableDatabase.delete("taken","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
         writableDatabase.delete("missed","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
     }
-    fun history(): List<String> {
+    fun history(): List<HistoryRecord> {
         trimHistory()
         return readableDatabase.rawQuery(
-        "SELECT medicine.name,events.slot,events.day,events.event_at,events.status FROM (" +
-        "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status FROM taken UNION ALL " +
-        "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status FROM missed) events " +
-        "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.event_at DESC LIMIT 15",null
-    ).use { cursor ->
-        buildList {
-            while(cursor.moveToNext()) {
-                val name=cursor.getString(0) ?: "Deleted medicine"
-                val slot=listOf("Morning","Afternoon","Evening").getOrElse(cursor.getInt(1)){"Dose"}
-                val day=cursor.getString(2) ?: ""
-                val at=cursor.getLong(3)
-                val time=if(at>0) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(at)) else "Time not recorded"
-                add("$day • $slot • $name • ${cursor.getString(4)} • $time")
+            "SELECT events.medicine_id,COALESCE(medicine.name,'Deleted medicine'),events.slot,events.day,events.event_at,events.status,events.pinned FROM (" +
+            "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status,pinned FROM taken UNION ALL " +
+            "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status,pinned FROM missed) events " +
+            "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.pinned DESC,events.event_at DESC",null
+        ).use { cursor ->
+            buildList {
+                while(cursor.moveToNext()) add(HistoryRecord(cursor.getLong(0),cursor.getString(1),cursor.getInt(2),cursor.getString(3),cursor.getLong(4),cursor.getString(5),cursor.getInt(6)==1))
             }
         }
     }
+    fun setHistoryPinned(record:HistoryRecord,pinned:Boolean) {
+        val table=if(record.status=="TAKEN") "taken" else "missed"
+        writableDatabase.execSQL("UPDATE $table SET pinned=? WHERE medicine_id=? AND slot=? AND day=?",arrayOf(if(pinned)1 else 0,record.medicineId,record.slot,record.day))
+        trimHistory()
     }
     fun remove(id:Long) { writableDatabase.delete("medicine","id=?",arrayOf("$id")); writableDatabase.delete("taken","medicine_id=?",arrayOf("$id")); writableDatabase.delete("missed","medicine_id=?",arrayOf("$id")) }
     fun clearAll() { writableDatabase.delete("taken",null,null); writableDatabase.delete("missed",null,null); writableDatabase.delete("medicine",null,null) }
