@@ -213,14 +213,13 @@ object VaultSync {
         for(i in 0 until remote.length()) {
             val item=remote.optJSONObject(i) ?: continue
             val id=historyId(item)
-            if(item.optBoolean("pinned") || item.optLong("eventAt",0L)>=cutoff) merged[id]=item
+            if(item.optLong("eventAt",0L)>=cutoff) merged[id]=item
         }
         for(i in 0 until local.length()) {
             val item=local.getJSONObject(i)
             val id=historyId(item)
             val old=merged[id]
             if(old!=null) {
-                item.put("pinned",item.optBoolean("pinned") || old.optBoolean("pinned"))
                 item.put("eventAt",maxOf(item.optLong("eventAt"),old.optLong("eventAt")))
             }
             merged[id]=item
@@ -236,10 +235,6 @@ object VaultSync {
             val path=collection("history")+"/"+enc(id)
             val body=JSONObject().put("fields",JSONObject().put("payload",JSONObject().put("stringValue",item.toString())))
             request(docUrl(path)+"?updateMask.fieldPaths=payload","PATCH",body,token())
-        }
-        for(i in 0 until remote.length()) {
-            val item=remote.optJSONObject(i) ?: continue
-            if(item.optBoolean("pinned")) keep.add(historyId(item))
         }
         for(i in 0 until remote.length()) {
             val item=remote.optJSONObject(i) ?: continue
