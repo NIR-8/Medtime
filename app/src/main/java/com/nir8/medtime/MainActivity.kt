@@ -849,10 +849,50 @@ class MainActivity:Activity() {
     }
 
     private fun showHistory() {
-        val entries=db.history()
+        val content=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setPadding(dp(16),dp(8),dp(16),dp(8))
+        }
+        val scroll=ScrollView(this).apply {
+            addView(content)
+            layoutParams=LinearLayout.LayoutParams(-1,dp(440))
+        }
+        lateinit var refresh:()->Unit
+        refresh={
+            content.removeAllViews()
+            val entries=db.history()
+            if(entries.isEmpty()) {
+                content.addView(txt("No dose history in the last six days.",14f,Palette.muted))
+            } else entries.forEach { entry ->
+                val slot=listOf("Morning","Afternoon","Evening").getOrElse(entry.slot){"Dose"}
+                val time=if(entry.eventAt>0) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(entry.eventAt)) else "Time not recorded"
+                val label=TextView(this).apply {
+                    text=(if(entry.pinned) "📌 " else "")+entry.day+" • "+slot+"\n"+entry.name+" • "+entry.status+" • "+time
+                    textSize=13f
+                    setTextColor(Palette.ink)
+                    setPadding(0,dp(8),dp(8),dp(8))
+                    layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+                }
+                val pin=Button(this).apply {
+                    text=if(entry.pinned) "Unpin" else "Pin"
+                    isAllCaps=false
+                    setOnClickListener { db.setHistoryPinned(entry,!entry.pinned); refresh() }
+                }
+                val row=LinearLayout(this).apply {
+                    orientation=LinearLayout.HORIZONTAL
+                    gravity=Gravity.CENTER_VERTICAL
+                    setPadding(0,dp(4),0,dp(4))
+                    addView(label)
+                    addView(pin)
+                }
+                content.addView(row)
+                content.addView(View(this).apply { setBackgroundColor(Palette.line) },LinearLayout.LayoutParams(-1,dp(1)))
+            }
+        }
+        refresh()
         AlertDialog.Builder(this)
-            .setTitle("Dose history")
-            .setMessage(if(entries.isEmpty()) "No dose history has been recorded yet." else entries.mapIndexed { index, entry -> "${index + 1}.  $entry" }.joinToString("\n\n"))
+            .setTitle("Dose history · last 6 days")
+            .setView(scroll)
             .setPositiveButton("Close",null)
             .show()
     }
