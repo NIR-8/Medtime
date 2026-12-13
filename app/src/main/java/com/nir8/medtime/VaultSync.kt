@@ -228,6 +228,10 @@ object VaultSync {
         }
         for(i in 0 until remote.length()) {
             val item=remote.optJSONObject(i) ?: continue
+            if(item.optBoolean("pinned")) keep.add(historyId(item))
+        }
+        for(i in 0 until remote.length()) {
+            val item=remote.optJSONObject(i) ?: continue
             val docId=item.optString("__docId")
             if(docId.isNotBlank() && !keep.contains(historyId(item))) {
                 request(docUrl(collection("history")+"/"+enc(docId)),"DELETE",null,token())
