@@ -43,7 +43,7 @@ private object Palette {
 }
 data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?, val category:String)
 data class DoseRecord(val medicineId:Long, val name:String, val instruction:String, val method:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
-data class HistoryRecord(val medicineId:Long, val name:String, val slot:Int, val day:String, val eventAt:Long, val status:String, val pinned:Boolean)
+data class HistoryRecord(val medicineId:Long, val name:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
 class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT,category TEXT NOT NULL DEFAULT 'AYURVEDIC',sync_id TEXT NOT NULL,updated_at INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0)")
@@ -108,10 +108,10 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
         val db=writableDatabase
         db.beginTransaction()
         try {
-            db.delete("taken","pinned=0 AND taken_at>0 AND taken_at<?",arrayOf("$cutoff"))
-            db.delete("missed","pinned=0 AND marked_at>0 AND marked_at<?",arrayOf("$cutoff"))
-            db.delete("taken","pinned=0 AND taken_at<=0",null)
-            db.delete("missed","pinned=0 AND (marked_at IS NULL OR marked_at<=0)",null)
+            db.delete("taken","taken_at>0 AND taken_at<?",arrayOf("$cutoff"))
+            db.delete("missed","marked_at>0 AND marked_at<?",arrayOf("$cutoff"))
+            db.delete("taken","taken_at<=0",null)
+            db.delete("missed","marked_at IS NULL OR marked_at<=0",null)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -135,20 +135,15 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
     fun history(): List<HistoryRecord> {
         trimHistory()
         return readableDatabase.rawQuery(
-            "SELECT events.medicine_id,COALESCE(medicine.name,'Deleted medicine'),events.slot,events.day,events.event_at,events.status,events.pinned FROM (" +
-            "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status,pinned FROM taken UNION ALL " +
-            "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status,pinned FROM missed) events " +
-            "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.pinned DESC,events.event_at DESC",null
+            "SELECT events.medicine_id,COALESCE(medicine.name,'Deleted medicine'),events.slot,events.day,events.event_at,events.status FROM (" +
+            "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status FROM taken UNION ALL " +
+            "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status FROM missed) events " +
+            "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.event_at DESC",null
         ).use { cursor ->
             buildList {
-                while(cursor.moveToNext()) add(HistoryRecord(cursor.getLong(0),cursor.getString(1),cursor.getInt(2),cursor.getString(3),cursor.getLong(4),cursor.getString(5),cursor.getInt(6)==1))
+                while(cursor.moveToNext()) add(HistoryRecord(cursor.getLong(0),cursor.getString(1),cursor.getInt(2),cursor.getString(3),cursor.getLong(4),cursor.getString(5)))
             }
         }
-    }
-    fun setHistoryPinned(record:HistoryRecord,pinned:Boolean) {
-        val table=if(record.status=="TAKEN") "taken" else "missed"
-        writableDatabase.execSQL("UPDATE $table SET pinned=? WHERE medicine_id=? AND slot=? AND day=?",arrayOf(if(pinned)1 else 0,record.medicineId,record.slot,record.day))
-        trimHistory()
     }
     fun remove(id:Long) { writableDatabase.execSQL("UPDATE medicine SET deleted=1,updated_at=? WHERE id=?",arrayOf(System.currentTimeMillis(),id)) }
     fun exportForVault(): JSONArray = readableDatabase.rawQuery(
@@ -192,15 +187,15 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
         } finally { db.endTransaction() }
     }
     fun exportHistoryForVault(): JSONArray = readableDatabase.rawQuery(
-        "SELECT COALESCE(m.sync_id,''),e.slot,e.day,e.event_at,e.status,e.pinned,COALESCE(m.name,'Deleted medicine') FROM (" +
-        "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status,pinned FROM taken UNION ALL " +
-        "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status,pinned FROM missed) e " +
+        "SELECT COALESCE(m.sync_id,''),e.slot,e.day,e.event_at,e.status,COALESCE(m.name,'Deleted medicine') FROM (" +
+        "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status FROM taken UNION ALL " +
+        "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status FROM missed) e " +
         "LEFT JOIN medicine m ON m.id=e.medicine_id ORDER BY e.event_at DESC", null
     ).use { c ->
         JSONArray().apply {
             while(c.moveToNext()) put(JSONObject().put("medicineSyncId",c.getString(0))
                 .put("slot",c.getInt(1)).put("day",c.getString(2)).put("eventAt",c.getLong(3))
-                .put("status",c.getString(4)).put("pinned",c.getInt(5)==1).put("medicineName",c.getString(6)))
+                .put("status",c.getString(4)).put("medicineName",c.getString(5)))
         }
     }
     fun mergeHistoryFromVault(items: JSONArray) {
@@ -215,20 +210,18 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
                 val slot=j.optInt("slot",-1)
                 val status=j.optString("status","")
                 val eventAt=j.optLong("eventAt",0L)
-                val pinned=j.optBoolean("pinned",false)
                 if(syncId.isBlank() || day.isBlank() || slot !in 0..2 || status !in listOf("TAKEN","MISSED")) continue
-                if(!pinned && eventAt<cutoff) continue
+                if(eventAt<cutoff) continue
                 val medicineId=db.rawQuery("SELECT id FROM medicine WHERE sync_id=?",arrayOf(syncId)).use { c -> if(c.moveToFirst()) c.getLong(0) else -1L }
                 if(medicineId<0) continue
                 val table=if(status=="TAKEN") "taken" else "missed"
                 val timeColumn=if(status=="TAKEN") "taken_at" else "marked_at"
-                val existing=db.rawQuery("SELECT $timeColumn,pinned FROM $table WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$medicineId","$slot",day)).use { c ->
-                    if(c.moveToFirst()) Pair(c.getLong(0),c.getInt(1)==1) else null
+                val existing=db.rawQuery("SELECT $timeColumn FROM $table WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$medicineId","$slot",day)).use { c ->
+                    if(c.moveToFirst()) c.getLong(0) else null
                 }
                 val values=android.content.ContentValues().apply {
                     put("medicine_id",medicineId);put("slot",slot);put("day",day)
-                    put(timeColumn,maxOf(eventAt,existing?.first ?: 0L))
-                    put("pinned",if(pinned || existing?.second==true)1 else 0)
+                    put(timeColumn,maxOf(eventAt,existing ?: 0L))
                 }
                 db.insertWithOnConflict(table,null,values,SQLiteDatabase.CONFLICT_REPLACE)
             }
@@ -573,7 +566,7 @@ class ReminderActionReceiver:BroadcastReceiver() {
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),
             Intent(c,TakenReceiver::class.java).putExtra("id",id).putExtra("slot",slot),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v3") else Notification.Builder(c)
+        val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
         MedTimeWidget.updateAll(c)
         nm.notify((id*10+slot).toInt(),builder.setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("$name • reminder")
@@ -1007,23 +1000,17 @@ class MainActivity:Activity() {
                 val slot=listOf("Morning","Afternoon","Evening").getOrElse(entry.slot){"Dose"}
                 val time=if(entry.eventAt>0) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(entry.eventAt)) else "Time not recorded"
                 val label=TextView(this).apply {
-                    text=(if(entry.pinned) "📌 " else "")+entry.day+" • "+slot+"\n"+entry.name+" • "+entry.status+" • "+time
+                    text=entry.day+" • "+slot+"\n"+entry.name+" • "+entry.status+" • "+time
                     textSize=13f
                     setTextColor(Palette.ink)
                     setPadding(0,dp(8),dp(8),dp(8))
                     layoutParams=LinearLayout.LayoutParams(0,-2,1f)
-                }
-                val pin=Button(this).apply {
-                    text=if(entry.pinned) "Unpin" else "Pin"
-                    isAllCaps=false
-                    setOnClickListener { db.setHistoryPinned(entry,!entry.pinned); refresh() }
                 }
                 val row=LinearLayout(this).apply {
                     orientation=LinearLayout.HORIZONTAL
                     gravity=Gravity.CENTER_VERTICAL
                     setPadding(0,dp(4),0,dp(4))
                     addView(label)
-                    addView(pin)
                 }
                 content.addView(row)
                 content.addView(View(this).apply { setBackgroundColor(Palette.line) },LinearLayout.LayoutParams(-1,dp(1)))
