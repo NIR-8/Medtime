@@ -691,7 +691,7 @@ class MainActivity:Activity() {
             text = "Create Vault ID"
             isAllCaps = false
             setOnClickListener {
-                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://nir-8.github.io/OneVault/?create=1&utm_source=chatgpt.com")))
+                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://nir-8.github.io/OneVault/?create=1")))
             }
         })
         val dialog=AlertDialog.Builder(this).setTitle("Connect OneVault")
