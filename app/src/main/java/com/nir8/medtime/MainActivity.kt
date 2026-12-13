@@ -83,7 +83,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
         return writableDatabase.insert("medicine",null,values)
     }
     fun update(id:Long,n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC") {
-        writableDatabase.execSQL("UPDATE medicine SET name=?,instruction=?,method=?,morning=?,afternoon=?,evening=?,image_uri=?,category=? WHERE id=?", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image,if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC",System.currentTimeMillis(),id))
+        writableDatabase.execSQL("UPDATE medicine SET name=?,instruction=?,method=?,morning=?,afternoon=?,evening=?,image_uri=?,category=?,updated_at=?,deleted=0 WHERE id=?", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image,if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC",System.currentTimeMillis(),id))
     }
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun missed(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM missed WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
