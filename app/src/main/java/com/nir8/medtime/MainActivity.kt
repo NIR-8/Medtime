@@ -1007,7 +1007,6 @@ class MainActivity:Activity() {
                     gravity=Gravity.CENTER_VERTICAL
                     setPadding(0,dp(4),0,dp(4))
                     addView(label)
-                    addView(pin)
                 }
                 content.addView(row)
                 content.addView(View(this).apply { setBackgroundColor(Palette.line) },LinearLayout.LayoutParams(-1,dp(1)))
