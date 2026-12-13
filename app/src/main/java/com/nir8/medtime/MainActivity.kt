@@ -314,7 +314,7 @@ object Alarms {
         val all=db.all()
         val group=all.filter { enabled(it,slot) }
         group.forEach { cancelMedicineAlarm(c,it.id,slot) }
-        val pending=group.filter { !db.isDone(it.id,slot) }
+        val pending=group.filter { !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
         val edit=prefs(c).edit()
         group.forEach { edit.remove("due_${it.id}_$slot") }
         if(pending.isEmpty()) {
