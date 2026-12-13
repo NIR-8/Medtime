@@ -413,7 +413,6 @@ class ReminderReceiver: BroadcastReceiver() {
         val takenIntent=Intent(c,TakenReceiver::class.java).setAction("com.nir8.medtime.ACTION_TAKEN").setData(android.net.Uri.parse("medtime://taken/$id/$slot")).putExtra("id",id).putExtra("slot",slot)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),takenIntent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val pause=PendingIntent.getBroadcast(c,910000+(id*10+slot).toInt(),Intent(c,ReminderActionReceiver::class.java).putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label","Paused"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val remember=PendingIntent.getBroadcast(c,920000+(id*10+slot).toInt(),Intent(c,ReminderActionReceiver::class.java).putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label","Remember later"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
         nm.notify((id*10+slot).toInt(),b.setSmallIcon(R.drawable.ic_notification).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
             .setContentText(instruction.ifBlank{"Time for your medicine"}).setContentIntent(fullScreen)
@@ -433,7 +432,10 @@ class ReminderActionReceiver:BroadcastReceiver() {
         AlarmAudio.stopIfNoActive(c)
         val name=i.getStringExtra("name") ?: "Medicine"
         val label=i.getStringExtra("label") ?: "Paused"
-        if(label=="Remember later") Alarms.prefs(c).edit().putString("remembered_${id}_${slot}",name).apply()
+        if(label=="Remember later") {
+            Alarms.prefs(c).edit().putString("remembered_${id}_${slot}",name).apply()
+            MedTimeWidget.updateAll(c)
+        }
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val open=PendingIntent.getActivity(c,800000+(id*10+slot).toInt(),Intent(c,MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -477,7 +479,7 @@ class AlarmSoundService:Service() {
                 setWakeMode(this@AlarmSoundService, android.os.PowerManager.PARTIAL_WAKE_LOCK)
                 setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                setVolume(0.55f,0.55f)
+                setVolume(0.8f,0.8f)
                 setDataSource(this@AlarmSoundService,uri)
                 isLooping=false
                 setOnPreparedListener { mp -> try { mp.start() } catch(_:Exception) { stopSelf() } }
