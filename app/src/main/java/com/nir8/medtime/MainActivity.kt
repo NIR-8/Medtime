@@ -44,9 +44,9 @@ private object Palette {
 data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?, val category:String)
 data class DoseRecord(val medicineId:Long, val name:String, val instruction:String, val method:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
 data class HistoryRecord(val medicineId:Long, val name:String, val slot:Int, val day:String, val eventAt:Long, val status:String, val pinned:Boolean)
-class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 6) {
+class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT,category TEXT NOT NULL DEFAULT 'AYURVEDIC')")
+        db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT,category TEXT NOT NULL DEFAULT 'AYURVEDIC',sync_id TEXT NOT NULL)")
         db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,taken_at INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
         db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,pinned INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
     }
@@ -59,6 +59,10 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 6) {
             db.execSQL("ALTER TABLE taken ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
             db.execSQL("ALTER TABLE missed ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
         }
+        if(old<7) {
+            db.execSQL("ALTER TABLE medicine ADD COLUMN sync_id TEXT")
+            db.execSQL("UPDATE medicine SET sync_id=lower(hex(randomblob(16))) WHERE sync_id IS NULL OR sync_id=''")
+        }
     }
     init { trimHistory() }
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
@@ -69,6 +73,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 6) {
             put("name",n); put("instruction",i); put("method",m)
             put("morning",if(a)1 else 0); put("afternoon",if(b)1 else 0); put("evening",if(d)1 else 0)
             put("image_uri",image); put("category",if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC")
+            put("sync_id",java.util.UUID.randomUUID().toString())
         }
         return writableDatabase.insert("medicine",null,values)
     }
@@ -142,6 +147,44 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 6) {
         trimHistory()
     }
     fun remove(id:Long) { writableDatabase.delete("medicine","id=?",arrayOf("$id")); writableDatabase.delete("taken","medicine_id=?",arrayOf("$id")); writableDatabase.delete("missed","medicine_id=?",arrayOf("$id")) }
+    fun exportForVault(): JSONArray = readableDatabase.rawQuery(
+        "SELECT name,instruction,method,morning,afternoon,evening,category,sync_id FROM medicine ORDER BY id", null
+    ).use { c ->
+        JSONArray().apply {
+            while(c.moveToNext()) put(JSONObject()
+                .put("name",c.getString(0) ?: "")
+                .put("instruction",c.getString(1) ?: "")
+                .put("method",c.getString(2) ?: "DIRECT")
+                .put("morning",c.getInt(3)==1).put("afternoon",c.getInt(4)==1).put("evening",c.getInt(5)==1)
+                .put("category",c.getString(6) ?: "AYURVEDIC")
+                .put("syncId",c.getString(7) ?: ""))
+        }
+    }
+    fun mergeFromVault(items: JSONArray) {
+        val db=writableDatabase
+        db.beginTransaction()
+        try {
+            for(i in 0 until items.length()) {
+                val j=items.optJSONObject(i) ?: continue
+                val syncId=j.optString("syncId","")
+                if(syncId.isBlank()) continue
+                val exists=db.rawQuery("SELECT id FROM medicine WHERE sync_id=?",arrayOf(syncId)).use { it.moveToFirst() }
+                val values=android.content.ContentValues().apply {
+                    put("name",j.optString("name",""))
+                    put("instruction",j.optString("instruction,""))
+                    put("method",j.optString("method","DIRECT"))
+                    put("morning",if(j.optBoolean("morning"))1 else 0)
+                    put("afternoon",if(j.optBoolean("afternoon"))1 else 0)
+                    put("evening",if(j.optBoolean("evening"))1 else 0)
+                    put("category",if(j.optString("category")=="PHARMACY") "PHARMACY" else "AYURVEDIC")
+                    put("sync_id",syncId)
+                }
+                if(exists) db.update("medicine",values,"sync_id=?",arrayOf(syncId))
+                else db.insert("medicine",null,values)
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
     fun clearAll() { writableDatabase.delete("taken",null,null); writableDatabase.delete("missed",null,null); writableDatabase.delete("medicine",null,null) }
 }
 object Alarms {
