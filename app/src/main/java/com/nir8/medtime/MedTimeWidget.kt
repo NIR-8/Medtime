@@ -68,12 +68,13 @@ class MedTimeWidget : AppWidgetProvider() {
                             else LocalDateTime.of(LocalDateTime.now().toLocalDate(),Alarms.time(context,slot))
                                 .plusMinutes((if(Alarms.gapEnabled(context)) index*Alarms.gap(context) else 0).toLong())
                                 .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                        "• ${m.name}  " + if(stamp>0L) formatter.format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(stamp),ZoneId.systemDefault())) else ""
+                        (if(prefs.contains("remembered_${m.id}_${slot}")) "↪ REMIND LATER: " else "• ") + "${m.name}  " + if(stamp>0L) formatter.format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(stamp),ZoneId.systemDefault())) else ""
                     }.joinToString("\n").let { if(it.length>220) it.take(217)+"…" else it }
                 })
                 views.setTextViewText(R.id.widget_detail,when {
                     all.isEmpty()->"Tap to open your schedule"
                     pending.isEmpty()->"Taken: $taken/${group.size}"
+                    started && pending.any { prefs.contains("remembered_${it.id}_${slot}") }->"Reminded later items stay here without another alarm. Mark them taken when ready."
                     started->"Next medicine: ${next?.name ?: ""}" + if(due>0L) " • " + formatter.format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(due),ZoneId.systemDefault())) else ""
                     deferred->"Session is waiting. Tap Start now whenever you're ready."
                     else->"Session starts at " + formatter.format(LocalDateTime.of(LocalDateTime.now().toLocalDate(),Alarms.time(context,slot)))
