@@ -108,7 +108,7 @@ class AlarmScreenActivity:Activity() {
         }
         actions.addView(pause,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(8)})
         val remember=Button(this).apply {
-            text="REMEMBER LATER"
+            text="REMIND ME LATER"
             textSize=15f;typeface=Typeface.DEFAULT_BOLD
             setTextColor(green)
             backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(226,238,231))
