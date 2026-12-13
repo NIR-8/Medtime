@@ -127,6 +127,57 @@ object VaultSync {
         }
         saveRefresh(c,refreshToken)
         store.close()
+        syncSettings(c)
+    }
+
+    private fun settingsSnapshot(c:Context):JSONObject {
+        val p=Alarms.prefs(c)
+        return JSONObject()
+            .put("time0",p.getString("time0","08:00"))
+            .put("time1",p.getString("time1","13:00"))
+            .put("time2",p.getString("time2","19:00"))
+            .put("gap",p.getInt("gap",10))
+            .put("gapEnabled",p.getBoolean("gap_enabled",true))
+    }
+
+    private fun syncSettings(c:Context) {
+        val prefs=Alarms.prefs(c)
+        val local=settingsSnapshot(c)
+        val localText=local.toString()
+        val previous=prefs.getString("vault_last_settings","") ?: ""
+        var localUpdated=prefs.getLong("vault_settings_updated",0L)
+        if(localText!=previous) {
+            localUpdated=System.currentTimeMillis()
+            prefs.edit().putLong("vault_settings_updated",localUpdated).apply()
+        }
+        val path="users/"+enc(uid)+"/apps/medtime/settings/main"
+        val url=docUrl(path)
+        var remote:JSONObject?=null
+        try {
+            val doc=request(url,"GET",null,token())
+            val raw=doc.optJSONObject("fields")?.optJSONObject("payload")?.optString("stringValue")
+            if(!raw.isNullOrBlank()) remote=JSONObject(raw)
+        } catch(e:Exception) {
+            if(!(e.message ?: "").contains("HTTP 404")) throw e
+        }
+        val remoteUpdated=remote?.optLong("updatedAt",0L) ?: 0L
+        if(remote!=null && remoteUpdated>localUpdated) {
+            prefs.edit()
+                .putString("time0",remote.optString("time0","08:00"))
+                .putString("time1",remote.optString("time1","13:00"))
+                .putString("time2",remote.optString("time2","19:00"))
+                .putInt("gap",remote.optInt("gap",10).coerceIn(1,120))
+                .putBoolean("gap_enabled",remote.optBoolean("gapEnabled",true))
+                .putLong("vault_settings_updated",remoteUpdated)
+                .putString("vault_last_settings",settingsSnapshot(c).toString())
+                .apply()
+        } else {
+            val payload=JSONObject(local.toString()).put("updatedAt",if(localUpdated>0) localUpdated else System.currentTimeMillis())
+            request(url+"?updateMask.fieldPaths=payload","PATCH",
+                JSONObject().put("fields",JSONObject().put("payload",JSONObject().put("stringValue",payload.toString()))),token())
+            prefs.edit().putLong("vault_settings_updated",payload.getLong("updatedAt"))
+                .putString("vault_last_settings",localText).apply()
+        }
     }
 
     private fun readRemote():JSONArray {
