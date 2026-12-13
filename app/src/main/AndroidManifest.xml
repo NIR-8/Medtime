@@ -16,6 +16,7 @@
         </activity>
         <service android:name=".AlarmSoundService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <receiver android:name=".PharmacyTakenReceiver" android:exported="false" />
         <receiver android:name=".TakenReceiver" android:exported="false" />
         <receiver android:name=".ReminderActionReceiver" android:exported="false" />
         <receiver android:name=".BootReceiver" android:enabled="true" android:exported="false">
