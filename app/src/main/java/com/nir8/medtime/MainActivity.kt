@@ -89,11 +89,10 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
     fun missed(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM missed WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun isDone(id:Long,s:Int)=taken(id,s)||missed(id,s)
     fun latestEventAt(slot:Int):Long = readableDatabase.rawQuery(
-        "SELECT event_at FROM (" +
-        "SELECT t.taken_at AS event_at FROM taken t JOIN medicine m ON m.id=t.medicine_id WHERE t.slot=? AND t.day=? AND m.category!='PHARMACY' UNION ALL " +
-        "SELECT x.marked_at AS event_at FROM missed x JOIN medicine m ON m.id=x.medicine_id WHERE x.slot=? AND x.day=? AND m.category!='PHARMACY') " +
-        "ORDER BY event_at DESC LIMIT 1",
-        arrayOf("$slot",LocalDate.now().toString(),"$slot",LocalDate.now().toString())
+        "SELECT t.taken_at FROM taken t JOIN medicine m ON m.id=t.medicine_id " +
+        "WHERE t.slot=? AND t.day=? AND m.category!='PHARMACY' " +
+        "ORDER BY t.taken_at DESC LIMIT 1",
+        arrayOf("$slot",LocalDate.now().toString())
     ).use { cursor -> if(cursor.moveToFirst()) cursor.getLong(0) else 0L }
     fun markMissed(id:Long,s:Int) {
         writableDatabase.execSQL("INSERT OR IGNORE INTO missed(medicine_id,slot,day,marked_at) VALUES(?,?,?,?)",arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis()))
