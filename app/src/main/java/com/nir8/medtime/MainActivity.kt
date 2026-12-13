@@ -55,7 +55,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
         if(old<4) db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
     }
     init { trimHistory() }
-    fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
+    fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY CASE WHEN UPPER(name) LIKE '%BP%' OR UPPER(name) LIKE '%BLOOD PRESSURE%' THEN 1 ELSE 0 END, name COLLATE NOCASE, id", null).use { c ->
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7))) }
     }
     fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?):Long {
@@ -339,7 +339,8 @@ object Alarms {
         val medicine=all.firstOrNull { it.id==id && enabled(it,slot) }
         val pending=all.filter { enabled(it,slot) && !db.isDone(it.id,slot) }
         val isNext=pending.firstOrNull()?.id==id
-        val done=medicine==null || db.isDone(id,slot)
+        val deferred=prefs(c).contains("remembered_${id}_${slot}")
+        val done=medicine==null || db.isDone(id,slot) || deferred
         db.close()
         if(medicine!=null && !done && isNext) prefs(c).edit().putLong("lastFired_${id}_$slot",System.currentTimeMillis()).apply()
         return medicine!=null && !done && isNext
@@ -348,6 +349,7 @@ object Alarms {
         if(slot !in 0..2) return
         val db=Store(c)
         if(!db.isDone(id,slot)) db.mark(id,slot)
+        prefs(c).edit().remove("remembered_${id}_${slot}").apply()
         if(sessionStarted(c,slot)) scheduleSequence(c,slot,false,db)
         db.close()
         MedTimeWidget.updateAll(c)
@@ -356,6 +358,7 @@ object Alarms {
         if(slot !in 0..2) return
         val db=Store(c)
         if(!db.isDone(id,slot)) db.markMissed(id,slot)
+        prefs(c).edit().remove("remembered_${id}_${slot}").apply()
         if(sessionStarted(c,slot)) scheduleSequence(c,slot,false,db)
         db.close()
         MedTimeWidget.updateAll(c)
@@ -418,7 +421,7 @@ class ReminderReceiver: BroadcastReceiver() {
             .setPriority(Notification.PRIORITY_MAX).setVisibility(Notification.VISIBILITY_PUBLIC).setOngoing(true).setAutoCancel(false)
             .addAction(android.R.drawable.checkbox_on_background,"Taken",mark)
             .addAction(android.R.drawable.ic_media_pause,"Pause",pause)
-            .addAction(android.R.drawable.ic_menu_recent_history,"Remember Later",remember).build())
+            .build())
     }
 }
 
@@ -430,6 +433,7 @@ class ReminderActionReceiver:BroadcastReceiver() {
         AlarmAudio.stopIfNoActive(c)
         val name=i.getStringExtra("name") ?: "Medicine"
         val label=i.getStringExtra("label") ?: "Paused"
+        if(label=="Remember later") Alarms.prefs(c).edit().putString("remembered_${id}_${slot}",name).apply()
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val open=PendingIntent.getActivity(c,800000+(id*10+slot).toInt(),Intent(c,MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -470,7 +474,7 @@ class AlarmSoundService:Service() {
                 ?: throw IllegalStateException("No reminder sound is configured")
             player=MediaPlayer().apply {
                 setWakeMode(this@AlarmSoundService, android.os.PowerManager.PARTIAL_WAKE_LOCK)
-                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 setVolume(0.55f,0.55f)
                 setDataSource(this@AlarmSoundService,uri)
