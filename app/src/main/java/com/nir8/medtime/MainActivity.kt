@@ -43,7 +43,7 @@ private object Palette {
 }
 data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?, val category:String)
 data class DoseRecord(val medicineId:Long, val name:String, val instruction:String, val method:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
-data class HistoryRecord(val medicineId:Long, val name:String, val slot:Int, val day:String, val eventAt:Long, val status:String, val pinned:Boolean)
+data class HistoryRecord(val medicineId:Long, val name:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
 class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT,category TEXT NOT NULL DEFAULT 'AYURVEDIC',sync_id TEXT NOT NULL,updated_at INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0)")
@@ -109,10 +109,10 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
         val db=writableDatabase
         db.beginTransaction()
         try {
-            db.delete("taken","pinned=0 AND taken_at>0 AND taken_at<?",arrayOf("$cutoff"))
-            db.delete("missed","pinned=0 AND marked_at>0 AND marked_at<?",arrayOf("$cutoff"))
-            db.delete("taken","pinned=0 AND taken_at<=0",null)
-            db.delete("missed","pinned=0 AND (marked_at IS NULL OR marked_at<=0)",null)
+            db.delete("taken","taken_at>0 AND taken_at<?",arrayOf("$cutoff"))
+            db.delete("missed","marked_at>0 AND marked_at<?",arrayOf("$cutoff"))
+            db.delete("taken","taken_at<=0",null)
+            db.delete("missed","marked_at IS NULL OR marked_at<=0",null)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
@@ -136,20 +136,15 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
     fun history(): List<HistoryRecord> {
         trimHistory()
         return readableDatabase.rawQuery(
-            "SELECT events.medicine_id,COALESCE(medicine.name,'Deleted medicine'),events.slot,events.day,events.event_at,events.status,events.pinned FROM (" +
-            "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status,pinned FROM taken UNION ALL " +
-            "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status,pinned FROM missed) events " +
-            "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.pinned DESC,events.event_at DESC",null
+            "SELECT events.medicine_id,COALESCE(medicine.name,'Deleted medicine'),events.slot,events.day,events.event_at,events.status FROM (" +
+            "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status FROM taken UNION ALL " +
+            "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status FROM missed) events " +
+            "LEFT JOIN medicine ON medicine.id=events.medicine_id ORDER BY events.event_at DESC",null
         ).use { cursor ->
             buildList {
-                while(cursor.moveToNext()) add(HistoryRecord(cursor.getLong(0),cursor.getString(1),cursor.getInt(2),cursor.getString(3),cursor.getLong(4),cursor.getString(5),cursor.getInt(6)==1))
+                while(cursor.moveToNext()) add(HistoryRecord(cursor.getLong(0),cursor.getString(1),cursor.getInt(2),cursor.getString(3),cursor.getLong(4),cursor.getString(5)))
             }
         }
-    }
-    fun setHistoryPinned(record:HistoryRecord,pinned:Boolean) {
-        val table=if(record.status=="TAKEN") "taken" else "missed"
-        writableDatabase.execSQL("UPDATE $table SET pinned=? WHERE medicine_id=? AND slot=? AND day=?",arrayOf(if(pinned)1 else 0,record.medicineId,record.slot,record.day))
-        trimHistory()
     }
     fun remove(id:Long) { writableDatabase.execSQL("UPDATE medicine SET deleted=1,updated_at=? WHERE id=?",arrayOf(System.currentTimeMillis(),id)) }
     fun exportForVault(): JSONArray = readableDatabase.rawQuery(
