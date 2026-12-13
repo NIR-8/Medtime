@@ -1,5 +1,10 @@
 # MedTime
 
+**Right Medicine. Right Time. Every Time.**
+
+Stay on schedule. Take control of your routine.
+
+
 A lightweight, offline-first Android medicine reminder.
 
 ## Features
