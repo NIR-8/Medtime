@@ -718,6 +718,35 @@ class MainActivity:Activity() {
         }
         dialog.show()
     }
+    private fun vaultStatusBadge():View {
+        val state=VaultSync.connectionStatus(this)
+        val label=when(state) {
+            "syncing" -> "Vault syncing"
+            "synced" -> "Vault connected · synced"
+            "error" -> "Vault sync issue"
+            "connected" -> "Vault connected"
+            else -> "Vault not connected"
+        }
+        val row=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            gravity=Gravity.CENTER_VERTICAL
+            setPadding(dp(10),dp(7),dp(12),dp(7))
+            background=shape(0xFF243B32.toInt(),18f)
+            isClickable=true
+            setOnClickListener { vaultDialog() }
+        }
+        val dot=TextView(this).apply {
+            text="●";textSize=12f
+            setTextColor(when(state){"syncing"->0xFFFFC857.toInt();"error"->0xFFFF6B6B.toInt();"synced","connected"->0xFFB8E2C7.toInt();else->0xFF87918B.toInt()})
+        }
+        if(state=="synced") android.animation.ObjectAnimator.ofFloat(dot,"alpha",0.35f,1f).apply {
+            duration=833;repeatCount=android.animation.ValueAnimator.INFINITE;repeatMode=android.animation.ValueAnimator.REVERSE;start()
+        }
+        row.addView(dot)
+        row.addView(txt(label,11f,Palette.white,true).apply { setPadding(dp(7),0,0,0) })
+        return row
+    }
+
     private fun render(){
         val scroll=ScrollView(this).apply{clipToPadding=false}
         root=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(12),dp(18),dp(30));setBackgroundColor(Palette.paper)}
@@ -728,6 +757,7 @@ class MainActivity:Activity() {
         val brandText=LinearLayout(this).apply{orientation=1;setPadding(dp(12),0,0,0)}
         brandText.addView(txt("MedTime",23f,Palette.white,true));brandText.addView(txt("A calmer daily routine",12f,0xFFBBD5C7.toInt()))
         brand.addView(brandText);header.addView(brand)
+        header.addView(vaultStatusBadge(),LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
         header.addView(txt(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM",Locale.getDefault())),13f,0xFFE2EEE7.toInt()).apply{setPadding(0,dp(18),0,0)})
         header.addView(action("OneVault sync"){vaultDialog()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
         val medicines=db.all()
