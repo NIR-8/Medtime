@@ -233,6 +233,7 @@ object Alarms {
             val group=all.filter { enabled(it,slot) }
             if(sessionStarted(c,slot)) {
                 ensureSequence(c,slot,db)
+                showPharmacyReminder(c,slot,db)
                 scheduleNextSessionStart(c,slot,now)
             } else {
                 group.forEach { cancelMedicineAlarm(c,it.id,slot) }
