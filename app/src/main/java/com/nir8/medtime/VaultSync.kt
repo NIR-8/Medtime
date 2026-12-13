@@ -106,7 +106,7 @@ object VaultSync {
         for(i in 0 until remote.length()) {
             val j=remote.optJSONObject(i) ?: continue
             val id=j.optString("syncId")
-            if(id.isNotBlank()) map[id]=j
+            if(id.isNotBlank()) { val old=map[id]; if(old==null || j.optLong("updatedAt",0L)>=old.optLong("updatedAt",0L)) map[id]=j }
         }
         for(i in 0 until local.length()) {
             val j=local.getJSONObject(i)
