@@ -48,7 +48,7 @@ class AlarmScreenActivity:Activity() {
             gravity=Gravity.CENTER_HORIZONTAL
         }
         content.addView(TextView(this).apply {
-            text="MEDTIME  •  MEDICINE REMINDER"
+            text="MEDTIME  •  RIGHT MEDICINE. RIGHT TIME."
             textSize=12f;setTextColor(Color.rgb(187,213,199));typeface=Typeface.DEFAULT_BOLD
             gravity=Gravity.CENTER
             setPadding(0,dp(4),0,dp(4))
