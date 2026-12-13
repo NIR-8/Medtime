@@ -1003,16 +1003,11 @@ class MainActivity:Activity() {
                 val slot=listOf("Morning","Afternoon","Evening").getOrElse(entry.slot){"Dose"}
                 val time=if(entry.eventAt>0) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(entry.eventAt)) else "Time not recorded"
                 val label=TextView(this).apply {
-                    text=(if(entry.pinned) "📌 " else "")+entry.day+" • "+slot+"\n"+entry.name+" • "+entry.status+" • "+time
+                    text=entry.day+" • "+slot+"\n"+entry.name+" • "+entry.status+" • "+time
                     textSize=13f
                     setTextColor(Palette.ink)
                     setPadding(0,dp(8),dp(8),dp(8))
                     layoutParams=LinearLayout.LayoutParams(0,-2,1f)
-                }
-                val pin=Button(this).apply {
-                    text=if(entry.pinned) "Unpin" else "Pin"
-                    isAllCaps=false
-                    setOnClickListener { db.setHistoryPinned(entry,!entry.pinned); refresh() }
                 }
                 val row=LinearLayout(this).apply {
                     orientation=LinearLayout.HORIZONTAL
