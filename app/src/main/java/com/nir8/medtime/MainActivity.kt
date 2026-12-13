@@ -89,11 +89,10 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 8) {
     fun missed(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM missed WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun isDone(id:Long,s:Int)=taken(id,s)||missed(id,s)
     fun latestEventAt(slot:Int):Long = readableDatabase.rawQuery(
-        "SELECT event_at FROM (" +
-        "SELECT t.taken_at AS event_at FROM taken t JOIN medicine m ON m.id=t.medicine_id WHERE t.slot=? AND t.day=? AND m.category!='PHARMACY' UNION ALL " +
-        "SELECT x.marked_at AS event_at FROM missed x JOIN medicine m ON m.id=x.medicine_id WHERE x.slot=? AND x.day=? AND m.category!='PHARMACY') " +
-        "ORDER BY event_at DESC LIMIT 1",
-        arrayOf("$slot",LocalDate.now().toString(),"$slot",LocalDate.now().toString())
+        "SELECT t.taken_at FROM taken t JOIN medicine m ON m.id=t.medicine_id " +
+        "WHERE t.slot=? AND t.day=? AND m.category!='PHARMACY' " +
+        "ORDER BY t.taken_at DESC LIMIT 1",
+        arrayOf("$slot",LocalDate.now().toString())
     ).use { cursor -> if(cursor.moveToFirst()) cursor.getLong(0) else 0L }
     fun markMissed(id:Long,s:Int) {
         writableDatabase.execSQL("INSERT OR IGNORE INTO missed(medicine_id,slot,day,marked_at) VALUES(?,?,?,?)",arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis()))
@@ -517,8 +516,12 @@ class ReminderReceiver: BroadcastReceiver() {
         db.close()
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if(Build.VERSION.SDK_INT>=26) {
-            val channel=NotificationChannel("medtime_alarm_v2","Medicine alarm reminders",NotificationManager.IMPORTANCE_HIGH)
-            channel.setSound(null,null)
+            val channel=NotificationChannel("medtime_alarm_v3","Medicine alarm reminders",NotificationManager.IMPORTANCE_HIGH)
+            val reminderSound=RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            channel.setSound(reminderSound,AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             nm.createNotificationChannel(channel)
         }
         val soundIntent=Intent(c,AlarmSoundService::class.java).putExtra("name",name)
@@ -534,7 +537,7 @@ class ReminderReceiver: BroadcastReceiver() {
         val takenIntent=Intent(c,TakenReceiver::class.java).setAction("com.nir8.medtime.ACTION_TAKEN").setData(android.net.Uri.parse("medtime://taken/$id/$slot")).putExtra("id",id).putExtra("slot",slot)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),takenIntent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val pause=PendingIntent.getBroadcast(c,910000+(id*10+slot).toInt(),Intent(c,ReminderActionReceiver::class.java).putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label","Paused"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
+        val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v3") else Notification.Builder(c)
         nm.notify((id*10+slot).toInt(),b.setSmallIcon(R.drawable.ic_notification).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
             .setContentText(instruction.ifBlank{"Time for your medicine"}).setContentIntent(fullScreen)
             .setFullScreenIntent(fullScreen,true).setCategory(Notification.CATEGORY_ALARM)
@@ -651,6 +654,7 @@ class MainActivity:Activity() {
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
         render();Alarms.schedule(this)
+        requestExactAlarmAccessIfNeeded()
         VaultSync.restoreAndSync(this) { ok, _ -> if(ok) runOnUiThread { Alarms.schedule(this,true); render() } }
     }
     override fun onResume(){super.onResume();if(::root.isInitialized){render();Alarms.schedule(this)}}
