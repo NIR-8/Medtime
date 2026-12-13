@@ -441,6 +441,7 @@ class ReminderActionReceiver:BroadcastReceiver() {
             Intent(c,TakenReceiver::class.java).putExtra("id",id).putExtra("slot",slot),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v2") else Notification.Builder(c)
+        MedTimeWidget.updateAll(c)
         nm.notify((id*10+slot).toInt(),builder.setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("$name • reminder")
             .setContentText(if(label=="Remember later") "Saved for later. Tap to open MedTime when convenient." else "Paused. This reminder will stay here until you mark it taken.")
