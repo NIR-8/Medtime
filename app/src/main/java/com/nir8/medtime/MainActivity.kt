@@ -687,6 +687,13 @@ class MainActivity:Activity() {
         val user=EditText(this).apply{hint="Vault user ID";setSingleLine(true);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
         val pass=EditText(this).apply{hint="Vault password";setSingleLine(true);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
         box.addView(user);box.addView(pass)
+        box.addView(Button(this).apply {
+            text = "Create Vault ID"
+            isAllCaps = false
+            setOnClickListener {
+                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://nir-8.github.io/OneVault/?create=1")))
+            }
+        })
         val dialog=AlertDialog.Builder(this).setTitle("Connect OneVault")
             .setMessage("Use your Vault user ID and password. Your medicine list and session timings will sync securely.")
             .setView(box).setNegativeButton("Cancel",null)
