@@ -1,0 +1,195 @@
+package com.nir8.medtime
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.KeyStore
+import java.util.UUID
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import java.util.concurrent.Executors
+
+/** OneVault medicine-list and schedule sync. The Vault password is never persisted. */
+object VaultSync {
+    private const val API_KEY = "AIzaSyAF1nxXeZhz7LvWpQFTnFYNifuZII_R-mE"
+    private const val PROJECT = "onekey-5067d"
+    private const val ADMIN_EMAIL = "tvk.manojkumar15@gmail.com"
+    private const val PREFS = "medtime_vault"
+    private const val KEY_ALIAS = "medtime_vault_refresh_v1"
+    private val executor = Executors.newSingleThreadExecutor()
+    @Volatile private var uid = ""
+    @Volatile private var refreshToken = ""
+    @Volatile private var idToken = ""
+    @Volatile private var expiresAt = 0L
+
+    fun connectAndSync(c: Context, userId: String, password: String, done: (Boolean,String)->Unit) {
+        val app=c.applicationContext
+        executor.execute {
+            try {
+                val u=userId.trim().lowercase()
+                require(Regex("^[a-z0-9_]{3,24}$").matches(u) && password.isNotEmpty()) { "Enter your Vault user ID and password." }
+                var auth:JSONObject?=null
+                var last=""
+                for(version in listOf(2,1)) {
+                    try {
+                        val salt=(if(version==1) "nir8-vault-auth:" else "nir8-vault-auth2:")+u
+                        val spec=PBEKeySpec(password.toCharArray(),salt.toByteArray(Charsets.UTF_8),if(version==1)310000 else 600000,256)
+                        val derived=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+                        spec.clearPassword()
+                        val pass=Base64.encodeToString(derived,Base64.NO_WRAP)
+                        auth=authAttempt(u+"@vault.nir8.invalid",pass)
+                        break
+                    } catch(e:Exception) {
+                        last=e.message ?: ""
+                        if(!last.contains("INVALID_LOGIN_CREDENTIALS") && !last.contains("EMAIL_NOT_FOUND") &&
+                            !last.contains("INVALID_PASSWORD") && !last.contains("INVALID_EMAIL")) throw e
+                    }
+                }
+                if(auth==null && u=="232615") auth=authAttempt(ADMIN_EMAIL,password)
+                val a=auth ?: throw IllegalArgumentException(if(last.contains("EMAIL_NOT_FOUND")) "Open OneVault and sign in once to migrate this older account, then try again." else "Vault ID or password is incorrect.")
+                uid=a.getString("localId"); idToken=a.getString("idToken"); refreshToken=a.getString("refreshToken")
+                expiresAt=System.currentTimeMillis()+a.optLong("expiresIn",3600)*1000L
+                saveRefresh(app,refreshToken)
+                syncNow(app)
+                done(true,"OneVault connected. Medicine list and session timings synced.")
+            } catch(e:Exception) { done(false,e.message ?: "Vault sync failed.") }
+        }
+    }
+
+    fun restoreAndSync(c:Context, done:(Boolean,String)->Unit = {_,_->}) {
+        val app=c.applicationContext
+        executor.execute {
+            try {
+                val stored=loadRefresh(app) ?: return@execute
+                refreshToken=stored
+                refresh()
+                syncNow(app)
+                done(true,"Medicine list synced with OneVault.")
+            } catch(e:Exception) { done(false,e.message ?: "Vault sync paused.") }
+        }
+    }
+
+    private fun authAttempt(email:String,password:String):JSONObject {
+        val body=JSONObject().put("email",email).put("password",password).put("returnSecureToken",true)
+        return request("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$API_KEY","POST",body,null)
+    }
+
+    private fun refresh() {
+        val body="grant_type=refresh_token&refresh_token="+enc(refreshToken)
+        val j=request("https://securetoken.googleapis.com/v1/token?key=$API_KEY","POST",body,null)
+        uid=j.getString("user_id"); idToken=j.getString("id_token"); refreshToken=j.getString("refresh_token")
+        expiresAt=System.currentTimeMillis()+j.optLong("expires_in",3600)*1000L
+    }
+
+    private fun token():String {
+        if(idToken.isEmpty() || System.currentTimeMillis()>expiresAt-60000L) refresh()
+        return idToken
+    }
+
+    private fun syncNow(c:Context) {
+        require(uid.isNotBlank()) { "Sign in to OneVault first." }
+        val store=Store(c)
+        val local=store.exportForVault()
+        val remote=readRemote()
+        val merged=JSONArray()
+        val map=LinkedHashMap<String,JSONObject>()
+        for(i in 0 until remote.length()) {
+            val j=remote.optJSONObject(i) ?: continue
+            val id=j.optString("syncId")
+            if(id.isNotBlank()) map[id]=j
+        }
+        for(i in 0 until local.length()) {
+            val j=local.getJSONObject(i)
+            val id=j.optString("syncId")
+            if(id.isNotBlank()) map[id]=j
+        }
+        map.values.forEach { merged.put(it) }
+        store.mergeFromVault(merged)
+        val finalItems=store.exportForVault()
+        for(i in 0 until finalItems.length()) {
+            val item=finalItems.getJSONObject(i)
+            val id=item.optString("syncId")
+            if(id.isBlank()) continue
+            val fields=JSONObject().put("payload",JSONObject().put("stringValue",item.toString()))
+            val body=JSONObject().put("fields",fields)
+            val path=collection()+"/"+enc(id)
+            request(docUrl(path)+"?updateMask.fieldPaths=payload","PATCH",body,token())
+        }
+        saveRefresh(c,refreshToken)
+        store.close()
+    }
+
+    private fun readRemote():JSONArray {
+        val out=JSONArray()
+        val j=request(docUrl(collection())+"?pageSize=1000","GET",null,token())
+        val docs=j.optJSONArray("documents") ?: return out
+        for(i in 0 until docs.length()) {
+            try {
+                val raw=docs.getJSONObject(i).getJSONObject("fields").getJSONObject("payload").getString("stringValue")
+                out.put(JSONObject(raw))
+            } catch(_:Exception) {}
+        }
+        return out
+    }
+
+    private fun collection()="users/"+enc(uid)+"/apps/medtime/medicines"
+    private fun docUrl(path:String)="https://firestore.googleapis.com/v1/projects/$PROJECT/databases/(default)/documents/$path"
+    private fun enc(s:String)=URLEncoder.encode(s,"UTF-8").replace("+","%20")
+
+    private fun request(url:String,method:String,body:Any?,bearer:String?):JSONObject {
+        val conn=URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod=method;conn.connectTimeout=20000;conn.readTimeout=25000
+        conn.setRequestProperty("Accept","application/json")
+        if(bearer!=null) conn.setRequestProperty("Authorization","Bearer $bearer")
+        if(body!=null) {
+            conn.doOutput=true;conn.setRequestProperty("Content-Type",if(body is String) "application/x-www-form-urlencoded" else "application/json")
+            conn.outputStream.use { it.write(if(body is String) body.toByteArray() else body.toString().toByteArray()) }
+        }
+        val code=conn.responseCode
+        val stream=if(code in 200..299) conn.inputStream else conn.errorStream
+        val text=stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+        conn.disconnect()
+        if(code !in 200..299) throw IllegalStateException("Vault sync HTTP $code: "+text.take(160))
+        return if(text.isBlank()) JSONObject() else JSONObject(text)
+    }
+
+    private fun localKey():SecretKey {
+        val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+        (ks.getKey(KEY_ALIAS,null) as? SecretKey)?.let{return it}
+        val gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore")
+        gen.init(KeyGenParameterSpec.Builder(KEY_ALIAS,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        return gen.generateKey()
+    }
+    private fun saveRefresh(c:Context,value:String) {
+        val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,localKey())
+        val encrypted=cipher.doFinal(value.toByteArray())
+        c.getSharedPreferences(PREFS,0).edit()
+            .putString("refresh_enc",Base64.encodeToString(encrypted,Base64.NO_WRAP))
+            .putString("refresh_iv",Base64.encodeToString(cipher.iv,Base64.NO_WRAP)).apply()
+    }
+    private fun loadRefresh(c:Context):String? {
+        val p=c.getSharedPreferences(PREFS,0)
+        val data=p.getString("refresh_enc",null) ?: return null
+        val iv=p.getString("refresh_iv",null) ?: return null
+        return try {
+            val cipher=Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE,localKey(),GCMParameterSpec(128,Base64.decode(iv,Base64.NO_WRAP)))
+            String(cipher.doFinal(Base64.decode(data,Base64.NO_WRAP)))
+        } catch(_:Exception) { null }
+    }
+    fun signOut(c:Context) {
+        uid="";idToken="";refreshToken="";expiresAt=0
+        c.getSharedPreferences(PREFS,0).edit().clear().apply()
+    }
+}
