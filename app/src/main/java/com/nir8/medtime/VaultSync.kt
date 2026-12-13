@@ -39,6 +39,7 @@ object VaultSync {
                 val u=userId.trim().lowercase()
                 require(Regex("^[a-z0-9_]{3,24}$").matches(u) && password.isNotEmpty()) { "Enter your Vault user ID and password." }
                 var auth:JSONObject?=null
+                var authVersion=0
                 var last=""
                 for(version in listOf(2,1)) {
                     try {
@@ -48,6 +49,7 @@ object VaultSync {
                         spec.clearPassword()
                         val pass=Base64.encodeToString(derived,Base64.NO_WRAP)
                         auth=authAttempt(u+"@vault.nir8.invalid",pass)
+                        authVersion=version
                         break
                     } catch(e:Exception) {
                         last=e.message ?: ""
@@ -56,7 +58,15 @@ object VaultSync {
                     }
                 }
                 if(auth==null && u=="232615") auth=authAttempt(ADMIN_EMAIL,password)
-                val a=auth ?: throw IllegalArgumentException(if(last.contains("EMAIL_NOT_FOUND")) "Open OneVault and sign in once to migrate this older account, then try again." else "Vault ID or password is incorrect.")
+                var a=auth ?: throw IllegalArgumentException(if(last.contains("EMAIL_NOT_FOUND")) "Open OneVault and sign in once to migrate this older account, then try again." else "Vault ID or password is incorrect.")
+                if(authVersion==1) {
+                    val spec=PBEKeySpec(password.toCharArray(),("nir8-vault-auth2:"+u).toByteArray(Charsets.UTF_8),600000,256)
+                    val v2=Base64.encodeToString(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded,Base64.NO_WRAP)
+                    spec.clearPassword()
+                    val update=request("https://identitytoolkit.googleapis.com/v1/accounts:update?key=$API_KEY","POST",
+                        JSONObject().put("idToken",a.getString("idToken")).put("password",v2).put("returnSecureToken",true),null)
+                    a=update; 
+                }
                 uid=a.getString("localId"); idToken=a.getString("idToken"); refreshToken=a.getString("refreshToken")
                 expiresAt=System.currentTimeMillis()+a.optLong("expiresIn",3600)*1000L
                 saveRefresh(app,refreshToken)
