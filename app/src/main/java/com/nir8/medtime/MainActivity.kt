@@ -41,11 +41,11 @@ private object Palette {
     const val amber = 0xFFF6EBD6.toInt()
     const val amberInk = 0xFF916321.toInt()
 }
-data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?)
+data class Medicine(val id: Long, val name: String, val instruction: String, val method: String, val morning: Boolean, val afternoon: Boolean, val evening: Boolean, val imageUri:String?, val category:String)
 data class DoseRecord(val medicineId:Long, val name:String, val instruction:String, val method:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
-class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
+class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 5) {
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT)")
+        db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT,category TEXT NOT NULL DEFAULT 'AYURVEDIC')")
         db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,taken_at INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
         db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
     }
@@ -53,21 +53,22 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 4) {
         if(old<2) db.execSQL("ALTER TABLE medicine ADD COLUMN image_uri TEXT")
         if(old<3) db.execSQL("ALTER TABLE taken ADD COLUMN taken_at INTEGER NOT NULL DEFAULT 0")
         if(old<4) db.execSQL("CREATE TABLE missed(medicine_id INTEGER,slot INTEGER,day TEXT,marked_at INTEGER,PRIMARY KEY(medicine_id,slot,day))")
+        if(old<5) db.execSQL("ALTER TABLE medicine ADD COLUMN category TEXT NOT NULL DEFAULT 'AYURVEDIC'")
     }
     init { trimHistory() }
-    fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY CASE WHEN UPPER(name) LIKE '%BP%' OR UPPER(name) LIKE '%BLOOD PRESSURE%' THEN 1 ELSE 0 END, name COLLATE NOCASE, id", null).use { c ->
-        buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7))) }
+    fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine ORDER BY name COLLATE NOCASE, id", null).use { c ->
+        buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7),if(c.getColumnCount()>8)c.getString(8) ?: "AYURVEDIC" else "AYURVEDIC")) }
     }
-    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?):Long {
+    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC"):Long {
         val values=android.content.ContentValues().apply {
             put("name",n); put("instruction",i); put("method",m)
             put("morning",if(a)1 else 0); put("afternoon",if(b)1 else 0); put("evening",if(d)1 else 0)
-            put("image_uri",image)
+            put("image_uri",image); put("category",if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC")
         }
         return writableDatabase.insert("medicine",null,values)
     }
-    fun update(id:Long,n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?) {
-        writableDatabase.execSQL("UPDATE medicine SET name=?,instruction=?,method=?,morning=?,afternoon=?,evening=?,image_uri=? WHERE id=?", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image,id))
+    fun update(id:Long,n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC") {
+        writableDatabase.execSQL("UPDATE medicine SET name=?,instruction=?,method=?,morning=?,afternoon=?,evening=?,image_uri=?,category=? WHERE id=?", arrayOf(n,i,m,if(a)1 else 0,if(b)1 else 0,if(d)1 else 0,image,if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC",id))
     }
     fun taken(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM taken WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
     fun missed(id:Long,s:Int):Boolean = readableDatabase.rawQuery("SELECT 1 FROM missed WHERE medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString())).use{it.moveToFirst()}
@@ -160,6 +161,14 @@ object Alarms {
     fun gap(c:Context)=prefs(c).getInt("gap",10).coerceIn(1,120)
     fun gapEnabled(c:Context)=prefs(c).getBoolean("gap_enabled",true)
     private fun enabled(m:Medicine,s:Int)=when(s){0->m.morning;1->m.afternoon;else->m.evening}
+    fun enabledForSession(m:Medicine,s:Int)=enabled(m,s)
+    fun refreshAfterPharmacyTaken(c:Context,slot:Int) {
+        val db=Store(c)
+        if(sessionStarted(c,slot)) scheduleSequence(c,slot,false,db)
+        showPharmacyReminder(c,slot,db)
+        db.close()
+        MedTimeWidget.updateAll(c)
+    }
     private fun startedKey(s:Int)="session_started_$s"
     private fun deferredKey(s:Int)="session_deferred_$s"
     private fun today()=LocalDate.now().toString()
@@ -190,6 +199,7 @@ object Alarms {
     private fun medicinePending(c:Context,id:Long,slot:Int,flags:Int):PendingIntent? =
         PendingIntent.getBroadcast(c,requestCode(id,slot),Intent(c,ReminderReceiver::class.java),flags or PendingIntent.FLAG_IMMUTABLE)
     private fun sessionNotificationId(slot:Int)=51000+slot
+    private fun pharmacyNotificationId(slot:Int)=56000+slot
     private fun sessionAlarmCode(slot:Int)=52000+slot
     private fun cancelMedicineAlarm(c:Context,id:Long,slot:Int) {
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -303,7 +313,7 @@ object Alarms {
     }
     private fun ensureSequence(c:Context,slot:Int,db:Store) {
         val all=db.all()
-        val first=all.firstOrNull { enabled(it,slot) && !db.isDone(it.id,slot) }
+        val first=all.firstOrNull { enabled(it,slot) && it.category!="PHARMACY" && !db.isDone(it.id,slot) }
         if(first==null) { scheduleSequence(c,slot,false,db); return }
         val due=prefs(c).getLong("due_${first.id}_$slot",0L)
         val fired=prefs(c).getLong("lastFired_${first.id}_$slot",0L)
@@ -312,7 +322,7 @@ object Alarms {
     }
     @Synchronized private fun scheduleSequence(c:Context,slot:Int,firstNow:Boolean,db:Store) {
         val all=db.all()
-        val group=all.filter { enabled(it,slot) }
+        val group=all.filter { enabled(it,slot) && it.category!="PHARMACY" }
         group.forEach { cancelMedicineAlarm(c,it.id,slot) }
         val pending=group.filter { !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
         val edit=prefs(c).edit()
@@ -330,7 +340,23 @@ object Alarms {
         pending.forEachIndexed { index,m -> edit.putLong("due_${m.id}_$slot",firstAt+index*step) }
         edit.putLong("nextAt_$slot",firstAt).putLong("nextId_$slot",pending.first().id).apply()
         scheduleAt(c,pending.first(),slot,firstAt)
+        showPharmacyReminder(c,slot,db)
         MedTimeWidget.updateAll(c)
+    }
+    private fun showPharmacyReminder(c:Context,slot:Int,db:Store) {
+        val pharmacy=db.all().filter { enabled(it,slot) && it.category=="PHARMACY" && !db.isDone(it.id,slot) }
+        val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if(pharmacy.isEmpty()) { nm.cancel(pharmacyNotificationId(slot)); return }
+        if(Build.VERSION.SDK_INT>=26) nm.createNotificationChannel(NotificationChannel("medtime_pharmacy","Pharmacy tablet reminders",NotificationManager.IMPORTANCE_HIGH))
+        val names=pharmacy.joinToString(", ") { it.name }
+        val taken=PendingIntent.getBroadcast(c,57000+slot,Intent(c,PharmacyTakenReceiver::class.java).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open=PendingIntent.getActivity(c,58000+slot,Intent(c,MainActivity::class.java).putExtra("session_slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_pharmacy") else Notification.Builder(c)
+        val notification=builder.setSmallIcon(R.drawable.ic_notification).setContentTitle("${listOf("Morning","Afternoon","Evening")[slot]} • Pharmacy tablets")
+            .setContentText(names).setStyle(Notification.BigTextStyle().bigText(names))
+            .setContentIntent(open).setCategory(Notification.CATEGORY_REMINDER).setPriority(Notification.PRIORITY_HIGH)
+            .setOngoing(true).setAutoCancel(false).addAction(android.R.drawable.checkbox_on_background,"All taken",taken).build()
+        nm.notify(pharmacyNotificationId(slot),notification)
     }
     @Synchronized fun onAlarmFired(c:Context,id:Long,slot:Int):Boolean {
         if(slot !in 0..2 || !sessionStarted(c,slot)) return false
@@ -385,6 +411,19 @@ object AlarmAudio {
         c.stopService(Intent(c,AlarmSoundService::class.java))
     }
 }
+class PharmacyTakenReceiver:BroadcastReceiver() {
+    override fun onReceive(context:Context,intent:Intent) {
+        val slot=intent.getIntExtra("slot",-1)
+        if(slot !in 0..2) return
+        val db=Store(context)
+        db.all().filter { Alarms.enabledForSession(it,slot) && it.category=="PHARMACY" && !db.isDone(it.id,slot) }
+            .forEach { db.mark(it.id,slot) }
+        db.close()
+        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(56000+slot)
+        Alarms.refreshAfterPharmacyTaken(context,slot)
+    }
+}
+
 class ReminderReceiver: BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val id=i.getLongExtra("id",-1); val slot=i.getIntExtra("slot",0)
@@ -805,6 +844,11 @@ class MainActivity:Activity() {
         selectedImageUri=existing?.imageUri
         val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),0,dp(18),0)}
         val name=EditText(this).apply{hint="Medicine name";setText(existing?.name.orEmpty())}
+        val category=RadioGroup(this).apply{orientation=1}
+        val ayurvedic=RadioButton(this).apply{text="Ayurvedic medicine";id=101}
+        val pharmacy=RadioButton(this).apply{text="Pharmacy tablet";id=102}
+        category.addView(ayurvedic);category.addView(pharmacy)
+        category.check(if(existing?.category=="PHARMACY")102 else 101)
         val note=EditText(this).apply{hint="Dose and instructions (optional)";setText(existing?.instruction.orEmpty())}
         val imagePreview=ImageView(this).apply{layoutParams=LinearLayout.LayoutParams(dp(76),dp(76));scaleType=ImageView.ScaleType.CENTER_CROP;if(!selectedImageUri.isNullOrBlank())setImageURI(android.net.Uri.parse(selectedImageUri))}
         medicineImagePreview=imagePreview
@@ -819,14 +863,15 @@ class MainActivity:Activity() {
         val custom=RadioButton(this).apply{text="Custom instructions";id=3}
         method.addView(direct);method.addView(water);method.addView(custom);method.check(when(existing?.method){"WATER"->2;"CUSTOM"->3;else->1})
         val a=CheckBox(this).apply{text="Morning";isChecked=existing?.morning?:true};val b=CheckBox(this).apply{text="Afternoon";isChecked=existing?.afternoon?:true};val c=CheckBox(this).apply{text="Evening";isChecked=existing?.evening?:true}
-        box.addView(name);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(method);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
+        box.addView(name);box.addView(txt("MEDICINE TYPE",11f,Palette.muted,true));box.addView(category);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(method);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
         val d=AlertDialog.Builder(this).setTitle(if(existing==null)"Add medicine" else "Edit medicine").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         d.setOnShowListener{d.getButton(-1).setOnClickListener{
             if(name.text.toString().isBlank()){name.error="Enter a name";return@setOnClickListener}
             if(!a.isChecked&&!b.isChecked&&!c.isChecked){Toast.makeText(this,"Choose at least one time",Toast.LENGTH_SHORT).show();return@setOnClickListener}
             val methodValue=when(method.checkedRadioButtonId){2->"WATER";3->"CUSTOM";else->"DIRECT"}
-            if(existing==null) db.add(name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri)
-            else db.update(existing.id,name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri)
+            val categoryValue=if(category.checkedRadioButtonId==102) "PHARMACY" else "AYURVEDIC"
+            if(existing==null) db.add(name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri,categoryValue)
+            else db.update(existing.id,name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri,categoryValue)
             d.dismiss();medicineImagePreview=null;photoToolsContainer=null;Alarms.schedule(this,true);render()
         }}
         d.show()
@@ -854,7 +899,7 @@ class MainActivity:Activity() {
         val data=JSONObject()
         val meds=JSONArray()
         db.all().forEach { m ->
-            val item=JSONObject().put("name",m.name).put("instruction",m.instruction).put("method",m.method)
+            val item=JSONObject().put("name",m.name).put("instruction",m.instruction).put("method",m.method).put("category",m.category)
                 .put("morning",m.morning).put("afternoon",m.afternoon).put("evening",m.evening)
             if(!m.imageUri.isNullOrBlank()) try {
                 val imageUri=android.net.Uri.parse(m.imageUri)
@@ -890,7 +935,7 @@ class MainActivity:Activity() {
                 image=android.net.Uri.fromFile(file).toString()
             }
             val restoredId=db.add(item.getString("name"),item.optString("instruction",""),item.optString("method","DIRECT"),
-                item.optBoolean("morning"),item.optBoolean("afternoon"),item.optBoolean("evening"),image)
+                item.optBoolean("morning"),item.optBoolean("afternoon"),item.optBoolean("evening"),image,item.optString("category","AYURVEDIC"))
             if(restoredId!=null){
                 if(item.optBoolean("morningTaken"))db.mark(restoredId,0)
                 if(item.optBoolean("afternoonTaken"))db.mark(restoredId,1)
