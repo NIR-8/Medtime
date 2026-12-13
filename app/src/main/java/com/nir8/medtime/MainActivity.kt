@@ -171,7 +171,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 7) {
                 val exists=db.rawQuery("SELECT id FROM medicine WHERE sync_id=?",arrayOf(syncId)).use { it.moveToFirst() }
                 val values=android.content.ContentValues().apply {
                     put("name",j.optString("name",""))
-                    put("instruction",j.optString("instruction,""))
+                    put("instruction",j.optString("instruction",""))
                     put("method",j.optString("method","DIRECT"))
                     put("morning",if(j.optBoolean("morning"))1 else 0)
                     put("afternoon",if(j.optBoolean("afternoon"))1 else 0)
