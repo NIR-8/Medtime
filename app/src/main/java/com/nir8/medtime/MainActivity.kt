@@ -632,8 +632,8 @@ class MainActivity:Activity() {
     }
     private fun vaultDialog() {
         val box=LinearLayout(this).apply{orientation=1;setPadding(dp(20),dp(8),dp(20),0)}
-        val user=EditText(this).apply{hint="Vault user ID";singleLine=true;inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
-        val pass=EditText(this).apply{hint="Vault password";singleLine=true;inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
+        val user=EditText(this).apply{hint="Vault user ID";setSingleLine(true);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
+        val pass=EditText(this).apply{hint="Vault password";setSingleLine(true);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
         box.addView(user);box.addView(pass)
         val dialog=AlertDialog.Builder(this).setTitle("Connect OneVault")
             .setMessage("Use your Vault user ID and password. Your medicine list and session timings will sync securely.")
