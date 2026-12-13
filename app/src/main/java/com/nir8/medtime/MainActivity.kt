@@ -702,6 +702,7 @@ class MainActivity:Activity() {
             },LinearLayout.LayoutParams(dp(28),-2))
             val identity=LinearLayout(this).apply{orientation=1}
             identity.addView(txt(m.name,17f,Palette.ink,true))
+            identity.addView(txt(if(m.category=="PHARMACY") "Pharmacy • grouped session reminder" else "Ayurvedic • sequential reminder",11f,Palette.green).apply{setPadding(0,dp(2),0,0)})
             val method=when(m.method){"DIRECT"->"Directly on tongue";"WATER"->"Mix with water";else->m.instruction.ifBlank{"Custom instructions"}}
             identity.addView(txt(method,12f,Palette.muted).apply{setPadding(0,dp(3),0,0)})
             if(!m.imageUri.isNullOrBlank()) top.addView(ImageView(this).apply{setImageURI(android.net.Uri.parse(m.imageUri));scaleType=ImageView.ScaleType.CENTER_CROP},LinearLayout.LayoutParams(dp(52),dp(52)).apply{marginEnd=dp(10)})
@@ -717,11 +718,16 @@ class MainActivity:Activity() {
                     val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(11),0,0)}
                     val slot=TextView(this).apply{text=n;textSize=12f;typeface=Typeface.DEFAULT_BOLD;setTextColor(when(s){2->0xFF6E6599.toInt();1->Palette.amberInk;else->Palette.green});background=shape(when(s){2->0xFFF0EDFA.toInt();1->Palette.amber;else->Palette.mint},10f);setPadding(dp(10),dp(6),dp(10),dp(6))}
                     row.addView(slot)
-                    val firstInSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull()?.id==m.id
+                    val slotMedicines=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }
+                    val firstInSlot=slotMedicines.filter { it.category!="PHARMACY" }.firstOrNull()?.id==m.id
                     val planned=Alarms.prefs(this@MainActivity).getLong("due_${m.id}_$s",0L)
-                    val scheduleLabel=if(Alarms.sessionStarted(this@MainActivity,s) && planned>0L)
-                        DateTimeFormatter.ofPattern("h:mm a").format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(planned),ZoneId.systemDefault()))
-                    else DateTimeFormatter.ofPattern("h:mm a").format(Alarms.time(this@MainActivity,s).plusMinutes((if(Alarms.gapEnabled(this@MainActivity)) medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.indexOfFirst { it.id==m.id }.coerceAtLeast(0)*Alarms.gap(this@MainActivity) else 0).toLong()))
+                    val scheduleLabel=if(m.category=="PHARMACY") "Together • "+DateTimeFormatter.ofPattern("h:mm a").format(Alarms.time(this@MainActivity,s))
+                        else if(Alarms.sessionStarted(this@MainActivity,s) && planned>0L)
+                            DateTimeFormatter.ofPattern("h:mm a").format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(planned),ZoneId.systemDefault()))
+                        else {
+                            val ayurvedicIndex=slotMedicines.filter { it.category!="PHARMACY" }.indexOfFirst { it.id==m.id }.coerceAtLeast(0)
+                            DateTimeFormatter.ofPattern("h:mm a").format(Alarms.time(this@MainActivity,s).plusMinutes((if(Alarms.gapEnabled(this@MainActivity)) ayurvedicIndex*Alarms.gap(this@MainActivity) else 0).toLong()))
+                        }
                     row.addView(txt(scheduleLabel,if(firstInSlot)14f else 11f,Palette.ink,firstInSlot).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
                     val nextForSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull { !db.isDone(it.id,s) }
                     if(db.taken(m.id,s)) row.addView(txt("✓ Taken",12f,Palette.green,true))
