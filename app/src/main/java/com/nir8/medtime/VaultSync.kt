@@ -32,8 +32,19 @@ object VaultSync {
     @Volatile private var idToken = ""
     @Volatile private var expiresAt = 0L
 
+    private fun setConnectionStatus(c:Context,state:String,detail:String="") {
+        val p=c.getSharedPreferences(PREFS,0)
+        p.edit().putString("connection_status",state).putString("connection_detail",detail)
+            .putLong("last_successful_sync",if(state=="synced") System.currentTimeMillis() else p.getLong("last_successful_sync",0L)).apply()
+    }
+    fun connectionStatus(c:Context):String {
+        val p=c.getSharedPreferences(PREFS,0)
+        return p.getString("connection_status",if(loadRefresh(c)!=null) "connected" else "disconnected") ?: "disconnected"
+    }
+
     fun connectAndSync(c: Context, userId: String, password: String, done: (Boolean,String)->Unit) {
         val app=c.applicationContext
+        setConnectionStatus(app,"syncing")
         executor.execute {
             try {
                 val u=userId.trim().lowercase()
@@ -72,8 +83,9 @@ object VaultSync {
                 expiresAt=System.currentTimeMillis()+a.optLong("expiresIn",3600)*1000L
                 saveRefresh(app,refreshToken)
                 syncNow(app)
+                setConnectionStatus(app,"synced")
                 done(true,"OneVault connected. Medicine list and session timings synced.")
-            } catch(e:Exception) { done(false,e.message ?: "Vault sync failed.") }
+            } catch(e:Exception) { setConnectionStatus(app,"error",e.message ?: "Vault sync failed."); done(false,e.message ?: "Vault sync failed.") }
         }
     }
 
@@ -81,12 +93,14 @@ object VaultSync {
         val app=c.applicationContext
         executor.execute {
             try {
-                val stored=loadRefresh(app) ?: return@execute
+                val stored=loadRefresh(app) ?: run { setConnectionStatus(app,"disconnected"); return@execute }
+                setConnectionStatus(app,"syncing")
                 refreshToken=stored
                 refresh()
                 syncNow(app)
+                setConnectionStatus(app,"synced")
                 done(true,"Medicine list synced with OneVault.")
-            } catch(e:Exception) { done(false,e.message ?: "Vault sync paused.") }
+            } catch(e:Exception) { setConnectionStatus(app,"error",e.message ?: "Vault sync paused."); done(false,e.message ?: "Vault sync paused.") }
         }
     }
 
@@ -318,6 +332,6 @@ object VaultSync {
     }
     fun signOut(c:Context) {
         uid="";idToken="";refreshToken="";expiresAt=0
-        c.getSharedPreferences(PREFS,0).edit().clear().apply()
+        c.getSharedPreferences(PREFS,0).edit().clear().putString("connection_status","disconnected").apply()
     }
 }
