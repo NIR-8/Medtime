@@ -337,7 +337,7 @@ object Alarms {
         val db=Store(c)
         val all=db.all()
         val medicine=all.firstOrNull { it.id==id && enabled(it,slot) }
-        val pending=all.filter { enabled(it,slot) && !db.isDone(it.id,slot) }
+        val pending=all.filter { enabled(it,slot) && !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
         val isNext=pending.firstOrNull()?.id==id
         val deferred=prefs(c).contains("remembered_${id}_${slot}")
         val done=medicine==null || db.isDone(id,slot) || deferred
