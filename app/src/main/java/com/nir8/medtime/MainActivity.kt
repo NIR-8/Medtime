@@ -606,6 +606,7 @@ class MainActivity:Activity() {
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
         render();Alarms.schedule(this)
+        VaultSync.restoreAndSync(this)
     }
     override fun onResume(){super.onResume();if(::root.isInitialized){render();Alarms.schedule(this)}}
     private fun requestExactAlarmAccessIfNeeded(){
@@ -629,6 +630,38 @@ class MainActivity:Activity() {
                 .show()
         }
     }
+    private fun vaultDialog() {
+        val box=LinearLayout(this).apply{orientation=1;setPadding(dp(20),dp(8),dp(20),0)}
+        val user=EditText(this).apply{hint="Vault user ID";singleLine=true;inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
+        val pass=EditText(this).apply{hint="Vault password";singleLine=true;inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
+        box.addView(user);box.addView(pass)
+        val dialog=AlertDialog.Builder(this).setTitle("Connect OneVault")
+            .setMessage("Use your Vault user ID and password. Your medicine list and session timings will sync securely.")
+            .setView(box).setNegativeButton("Cancel",null)
+            .setPositiveButton("Connect & sync",null)
+            .setNeutralButton("Sign out"){_,_->VaultSync.signOut(this);Toast.makeText(this,"OneVault disconnected on this device.",Toast.LENGTH_SHORT).show()}
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val id=user.text.toString().trim()
+                val password=pass.text.toString()
+                if(id.isBlank() || password.isBlank()) {
+                    Toast.makeText(this,"Enter your Vault user ID and password.",Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).text="Connecting…"
+                VaultSync.connectAndSync(this,id,password) { ok,message ->
+                    runOnUiThread {
+                        dialog.dismiss()
+                        Toast.makeText(this,message,Toast.LENGTH_LONG).show()
+                        if(ok) { Alarms.schedule(this);render() }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
     private fun render(){
         val scroll=ScrollView(this).apply{clipToPadding=false}
         root=LinearLayout(this).apply{orientation=1;setPadding(dp(18),dp(12),dp(18),dp(30));setBackgroundColor(Palette.paper)}
@@ -640,6 +673,7 @@ class MainActivity:Activity() {
         brandText.addView(txt("MedTime",23f,Palette.white,true));brandText.addView(txt("A calmer daily routine",12f,0xFFBBD5C7.toInt()))
         brand.addView(brandText);header.addView(brand)
         header.addView(txt(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM",Locale.getDefault())),13f,0xFFE2EEE7.toInt()).apply{setPadding(0,dp(18),0,0)})
+        header.addView(action("OneVault sync"){vaultDialog()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
         val medicines=db.all()
         val doses=medicines.sumOf{listOf(it.morning,it.afternoon,it.evening).count{v->v}}
         val done=medicines.sumOf{m->(0..2).count{s->(when(s){0->m.morning;1->m.afternoon;else->m.evening}) && db.taken(m.id,s)}}
