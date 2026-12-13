@@ -711,7 +711,8 @@ class MainActivity:Activity() {
                     runOnUiThread {
                         dialog.dismiss()
                         Toast.makeText(this,message,Toast.LENGTH_LONG).show()
-                        if(ok) { Alarms.schedule(this);render() }
+                        if(ok) Alarms.schedule(this)
+                        render()
                     }
                 }
             }
