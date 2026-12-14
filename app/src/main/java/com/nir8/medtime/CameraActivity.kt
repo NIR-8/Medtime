@@ -44,6 +44,7 @@ class CameraActivity : Activity() {
     private var handler: Handler?=null
     private var cameraId: String?=null
     private var flashAvailable=false
+    private var jpegRotation=90
     private var capturing=false
 
     override fun onCreate(state:Bundle?){
@@ -82,6 +83,9 @@ class CameraActivity : Activity() {
             val id=cameraId ?: throw IllegalStateException("No camera is available")
             val chars=manager.getCameraCharacteristics(id)
             flashAvailable=chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)==true
+            val displayDegrees=when(windowManager.defaultDisplay.rotation){Surface.ROTATION_90->90;Surface.ROTATION_180->180;Surface.ROTATION_270->270;else->0}
+            val sensorDegrees=chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            jpegRotation=(sensorDegrees-displayDegrees+360)%360
             reader=ImageReader.newInstance(1280,960,android.graphics.ImageFormat.JPEG,2).also{imageReader->
                 imageReader.setOnImageAvailableListener({source->
                     val image=source.acquireNextImage() ?: return@setOnImageAvailableListener
@@ -90,7 +94,7 @@ class CameraActivity : Activity() {
                         val bytes=ByteArray(buffer.remaining());buffer.get(bytes)
                         val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size)
                             ?: throw IllegalStateException("Captured image could not be decoded")
-                        val upright=Bitmap.createBitmap(decoded,0,0,decoded.width,decoded.height,Matrix().apply{postRotate(90f)},true)
+                        val upright=Bitmap.createBitmap(decoded,0,0,decoded.width,decoded.height,Matrix().apply{postRotate(jpegRotation.toFloat())},true)
                         if(upright!==decoded) decoded.recycle()
                         val targetRatio=2.0f
                         val crop=if(upright.width.toFloat()/upright.height>targetRatio) {
@@ -153,7 +157,7 @@ class CameraActivity : Activity() {
                 addTarget(output.surface)
                 set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO)
                 if(flashAvailable) set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_TORCH)
-                set(CaptureRequest.JPEG_ORIENTATION,90)
+                set(CaptureRequest.JPEG_ORIENTATION,jpegRotation)
             }.build()
             active.capture(request,object:CameraCaptureSession.CaptureCallback(){
                 override fun onCaptureFailed(s:CameraCaptureSession,r:CaptureRequest,f:android.hardware.camera2.CaptureFailure){capturing=false;runOnUiThread{Toast.makeText(this@CameraActivity,"Photo capture failed. Try again.",Toast.LENGTH_SHORT).show()}}
