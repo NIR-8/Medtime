@@ -9,6 +9,7 @@ A lightweight Android medicine reminder with local-first storage and optional On
 ## Features
 
 - Add and organize medicines as **Ayurvedic** or **Pharmacy** entries.
+- Search a starter tablet catalogue for common uses, a plain-language mechanism summary, important cautions and official medicine information links.
 - Schedule medicines independently for Morning, Afternoon and Evening.
 - Configure separate start times for the three daily sessions.
 - Set one shared interval between Ayurvedic medicines. Pharmacy reminders remain grouped at the session start.
