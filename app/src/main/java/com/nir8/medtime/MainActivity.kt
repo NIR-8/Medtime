@@ -931,28 +931,6 @@ class MainActivity:Activity() {
             times.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(if(s<2)8 else 0)})
         }
         root.addView(times)
-        val gapRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,14f,Palette.line)}
-        val gapText=LinearLayout(this).apply{orientation=1}
-        gapText.addView(txt("Ayurvedic medicine interval",13f,Palette.ink,true))
-        gapText.addView(txt(if(Alarms.gapEnabled(this)) "Wait ${Alarms.gap(this)} minutes between Ayurvedic medicines. Pharmacy medicines are not affected." else "OFF • Ayurvedic reminders are scheduled together.",11f,Palette.muted))
-        gapRow.addView(gapText,LinearLayout.LayoutParams(0,-2,1f))
-        val gapSwitch=Switch(this).apply {
-            text=""; isChecked=Alarms.gapEnabled(this@MainActivity)
-            contentDescription="Enable medicine-to-medicine gap"
-            setOnCheckedChangeListener { _, enabled ->
-                Alarms.prefs(this@MainActivity).edit().putBoolean("gap_enabled",enabled)
-                    .remove("nextAt_0").remove("nextAt_1").remove("nextAt_2")
-                    .remove("nextId_0").remove("nextId_1").remove("nextId_2").apply()
-                Alarms.schedule(this@MainActivity,true);render()
-            }
-        }
-        gapRow.addView(gapSwitch)
-        if(Alarms.gapEnabled(this)) gapRow.addView(action("${Alarms.gap(this)} min"){
-            val picker=NumberPicker(this).apply{minValue=1;maxValue=120;value=Alarms.gap(this@MainActivity).coerceIn(1,120);wrapSelectorWheel=false}
-            AlertDialog.Builder(this).setTitle("Gap between medicines").setMessage("Choose how long to wait after tapping Taken.").setView(picker)
-                .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).remove("nextAt_0").remove("nextAt_1").remove("nextAt_2").remove("nextId_0").remove("nextId_1").remove("nextId_2").apply();Alarms.schedule(this,true);render()}.show()
-        },LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
-        if(medicines.any { it.category!="PHARMACY" }) root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
         titleRow.addView(txt("Your medicines",20f,Palette.ink,true),LinearLayout.LayoutParams(0,-2,1f))
         titleRow.addView(action("+ Add medicine",true){addDialog()})
@@ -1064,33 +1042,98 @@ class MainActivity:Activity() {
 
     private fun showMedicineLibrary(){
         val all=db.all()
-        val content=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(8),dp(16),dp(8))}
-        val scroll=ScrollView(this).apply{addView(content);layoutParams=LinearLayout.LayoutParams(-1,dp(480))}
+        val content=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(8),dp(16),dp(12))}
+        val search=EditText(this).apply{hint="Search medicines";setSingleLine(true);setPadding(dp(12),dp(10),dp(12),dp(10));background=shape(Palette.white,12f,Palette.line)}
+        val filters=RadioGroup(this).apply{orientation=RadioGroup.HORIZONTAL}
+        val allFilter=RadioButton(this).apply{text="All";id=301}
+        val ayurvedicFilter=RadioButton(this).apply{text="Ayurvedic";id=302}
+        val pharmacyFilter=RadioButton(this).apply{text="Pharmacy";id=303}
+        filters.addView(allFilter);filters.addView(ayurvedicFilter);filters.addView(pharmacyFilter);filters.check(301)
+        content.addView(search,LinearLayout.LayoutParams(-1,dp(48)))
+        content.addView(filters,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        val summary=txt("",12f,Palette.muted,true)
+        content.addView(summary,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
+        val list=LinearLayout(this).apply{orientation=1}
+        content.addView(list)
+        val scroll=ScrollView(this).apply{addView(content);layoutParams=LinearLayout.LayoutParams(-1,dp(540));isFillViewport=true}
         fun refresh(){
-            content.removeAllViews()
-            if(all.isEmpty()) content.addView(txt("No medicines added yet.",14f,Palette.muted))
-            all.forEach { medicine ->
-                val card=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(12),dp(12),dp(12));background=shape(Palette.white,14f,Palette.line)}
-                card.addView(txt(medicine.name,16f,Palette.ink,true))
-                card.addView(txt((if(medicine.category=="PHARMACY") "Pharmacy" else "Ayurvedic") + when(medicine.mealTiming){"BEFORE_FOOD"->" • Before food";"AFTER_FOOD"->" • After food";else->""},12f,Palette.muted))
-                listOf("Morning","Afternoon","Evening").forEachIndexed { slot,label ->
-                    val enabled=when(slot){0->medicine.morning;1->medicine.afternoon;else->medicine.evening}
-                    if(enabled){
-                        val paused=Alarms.isPaused(this,medicine.id,slot) || Alarms.prefs(this).contains("remembered_${medicine.id}_${slot}")
-                        val status=if(db.taken(medicine.id,slot)) "Taken" else if(db.missed(medicine.id,slot)) "Missed" else if(paused) "Paused" else "Scheduled"
-                        val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(7),0,0)}
-                        row.addView(txt("$label • $status",12f,if(paused) Palette.amberInk else Palette.muted),LinearLayout.LayoutParams(0,-2,1f))
-                        if(!db.isDone(medicine.id,slot)) row.addView(action(if(paused) "Resume" else "Pause",!paused){if(paused) Alarms.resumeMedicine(this,medicine.id,slot) else Alarms.pauseMedicine(this,medicine.id,slot);refresh();render()})
-                        card.addView(row)
+            list.removeAllViews()
+            val query=search.text.toString().trim()
+            val selected=filters.checkedRadioButtonId
+            val filtered=all.filter { medicine ->
+                (selected==301 || (selected==302 && medicine.category!="PHARMACY") || (selected==303 && medicine.category=="PHARMACY")) &&
+                (query.isBlank() || medicine.name.contains(query,true) || medicine.instruction.contains(query,true))
+            }.sortedBy{it.name.lowercase(Locale.getDefault())}
+            val ayurvedicCount=all.count{it.category!="PHARMACY"}
+            val pharmacyCount=all.count{it.category=="PHARMACY"}
+            summary.text="${all.size} medicines  •  ${ayurvedicCount} Ayurvedic  •  ${pharmacyCount} Pharmacy"
+            if(filtered.isEmpty()) list.addView(txt(if(all.isEmpty()) "Your library is empty. Add a medicine to get started." else "No medicines match this search.",14f,Palette.muted).apply{setPadding(0,dp(16),0,dp(16))})
+            val groups=listOf("AYURVEDIC" to "Ayurvedic medicines","PHARMACY" to "Pharmacy medicines")
+            groups.forEach { (type,title) ->
+                val group=filtered.filter{if(type=="PHARMACY") it.category=="PHARMACY" else it.category!="PHARMACY"}
+                if(group.isNotEmpty()){
+                    list.addView(txt("$title  •  ${group.size}",12f,Palette.green,true).apply{setPadding(0,dp(14),0,dp(7))})
+                    group.forEach { medicine ->
+                        val card=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(12),dp(12),dp(12));background=shape(Palette.white,14f,Palette.line)}
+                        val heading=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+                        heading.addView(txt(medicine.name,16f,Palette.ink,true),LinearLayout.LayoutParams(0,-2,1f))
+                        heading.addView(txt(if(medicine.category=="PHARMACY") "PHARMACY" else "AYURVEDIC",10f,Palette.green,true))
+                        card.addView(heading)
+                        val meal=when(medicine.mealTiming){"BEFORE_FOOD"->" • Before food";"AFTER_FOOD"->" • After food";else->""}
+                        val times=listOf("Morning" to medicine.morning,"Afternoon" to medicine.afternoon,"Evening" to medicine.evening).filter{it.second}.joinToString("  •  "){it.first}
+                        card.addView(txt((if(times.isBlank()) "No schedule" else times)+meal,12f,Palette.muted).apply{setPadding(0,dp(4),0,dp(2))})
+                        if(medicine.category!="PHARMACY"){
+                            val intervalRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(9),0,dp(4))}
+                            val intervalText=LinearLayout(this).apply{orientation=1}
+                            intervalText.addView(txt("Time interval between Ayurvedic medicines",12f,Palette.ink,true))
+                            intervalText.addView(txt(if(Alarms.gapEnabled(this@MainActivity)) "Current interval: ${Alarms.gap(this@MainActivity)} minutes" else "Interval is off; Ayurvedic reminders can run together.",11f,Palette.muted))
+                            intervalRow.addView(intervalText,LinearLayout.LayoutParams(0,-2,1f))
+                            intervalRow.addView(Switch(this).apply{
+                                isChecked=Alarms.gapEnabled(this@MainActivity)
+                                contentDescription="Enable interval between Ayurvedic medicines"
+                                setOnCheckedChangeListener{_,enabled->
+                                    Alarms.prefs(this@MainActivity).edit().putBoolean("gap_enabled",enabled).apply()
+                                    Alarms.schedule(this@MainActivity,true);refresh();render()
+                                }
+                            })
+                            intervalRow.addView(action("${Alarms.gap(this)} min"){
+                                val picker=NumberPicker(this).apply{minValue=1;maxValue=120;value=Alarms.gap(this@MainActivity).coerceIn(1,120);wrapSelectorWheel=false}
+                                AlertDialog.Builder(this).setTitle("Ayurvedic medicine interval")
+                                    .setMessage("Minimum waiting time before the next Ayurvedic medicine reminder.")
+                                    .setView(picker).setNegativeButton("Cancel",null)
+                                    .setPositiveButton("Save"){_,_->Alarms.prefs(this@MainActivity).edit().putInt("gap",picker.value).apply();Alarms.schedule(this@MainActivity,true);refresh();render()}.show()
+                            },false)
+                            card.addView(intervalRow)
+                        }
+                        listOf("Morning","Afternoon","Evening").forEachIndexed{slot,label->
+                            val enabled=when(slot){0->medicine.morning;1->medicine.afternoon;else->medicine.evening}
+                            if(enabled){
+                                val paused=Alarms.isPaused(this@MainActivity,medicine.id,slot)||Alarms.prefs(this@MainActivity).contains("remembered_${medicine.id}_${slot}")
+                                val status=when{db.taken(medicine.id,slot)->"Taken";db.missed(medicine.id,slot)->"Missed";paused->"Paused";else->"Scheduled"}
+                                val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(7),0,0)}
+                                row.addView(txt("$label  •  $status",12f,if(paused)Palette.amberInk else Palette.muted),LinearLayout.LayoutParams(0,-2,1f))
+                                if(!db.isDone(medicine.id,slot)) row.addView(action(if(paused)"Resume" else "Pause",!paused){
+                                    if(paused)Alarms.resumeMedicine(this@MainActivity,medicine.id,slot) else Alarms.pauseMedicine(this@MainActivity,medicine.id,slot)
+                                    refresh();render()
+                                })
+                                card.addView(row)
+                            }
+                        }
+                        val actions=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+                        actions.addView(action("Edit"){addDialog(medicine)},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+                        actions.addView(action("Remove"){AlertDialog.Builder(this@MainActivity).setMessage("Remove ${medicine.name}?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->Alarms.cancelMedicine(this@MainActivity,medicine.id);db.remove(medicine.id);render()}.show()},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+                        card.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+                        list.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
                     }
                 }
-                val actions=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
-                actions.addView(action("Edit"){addDialog(medicine)},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
-                actions.addView(action("Remove"){AlertDialog.Builder(this@MainActivity).setMessage("Remove ${medicine.name}?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->Alarms.cancelMedicine(this@MainActivity,medicine.id);db.remove(medicine.id);render()}.show()},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
-                card.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
-                content.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
             }
         }
+        search.addTextChangedListener(object:android.text.TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){refresh()}
+            override fun afterTextChanged(s:android.text.Editable?){}
+        })
+        filters.setOnCheckedChangeListener{_,_->refresh()}
         refresh()
         AlertDialog.Builder(this).setTitle("My medicine library").setView(scroll).setPositiveButton("Close",null).show()
     }
@@ -1156,46 +1199,51 @@ class MainActivity:Activity() {
     }
 
     private fun showHistory() {
-        val content=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL
-            setPadding(dp(16),dp(8),dp(16),dp(8))
-        }
-        val scroll=ScrollView(this).apply {
-            addView(content)
-            layoutParams=LinearLayout.LayoutParams(-1,dp(440))
-        }
-        lateinit var refresh:()->Unit
-        refresh={
-            content.removeAllViews()
-            val entries=db.history()
-            if(entries.isEmpty()) {
-                content.addView(txt("No dose history in the last six days.",14f,Palette.muted))
-            } else entries.forEach { entry ->
-                val slot=listOf("Morning","Afternoon","Evening").getOrElse(entry.slot){"Dose"}
-                val time=if(entry.eventAt>0) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(entry.eventAt)) else "Time not recorded"
-                val label=TextView(this).apply {
-                    text=entry.day+" • "+slot+"\n"+entry.name+" • "+entry.status+" • "+time
-                    textSize=13f
-                    setTextColor(Palette.ink)
-                    setPadding(0,dp(8),dp(8),dp(8))
-                    layoutParams=LinearLayout.LayoutParams(0,-2,1f)
+        val content=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(8),dp(16),dp(12))}
+        val scroll=ScrollView(this).apply{addView(content);layoutParams=LinearLayout.LayoutParams(-1,dp(520))}
+        val filter=RadioGroup(this).apply{orientation=RadioGroup.HORIZONTAL}
+        listOf("All","Taken","Missed").forEachIndexed{i,label->filter.addView(RadioButton(this).apply{text=label;id=401+i})}
+        filter.check(401)
+        content.addView(filter)
+        val summary=LinearLayout(this).apply{orientation=0}
+        content.addView(summary)
+        val entriesBox=LinearLayout(this).apply{orientation=1}
+        content.addView(entriesBox)
+        fun refresh(){
+            entriesBox.removeAllViews();summary.removeAllViews()
+            val all=db.history()
+            val taken=all.count{it.status=="TAKEN"};val missed=all.count{it.status=="MISSED"}
+            fun metric(value:Int,label:String,color:Int){
+                val tile=LinearLayout(this).apply{orientation=1;setPadding(dp(10),dp(10),dp(10),dp(10));background=shape(Palette.white,12f,Palette.line)}
+                tile.addView(txt(value.toString(),20f,color,true));tile.addView(txt(label,10f,Palette.muted))
+                summary.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+            }
+            metric(all.size,"Recorded",Palette.ink);metric(taken,"Taken",Palette.green);metric(missed,"Missed",Palette.amberInk)
+            val chosen=when(filter.checkedRadioButtonId){402->"TAKEN";403->"MISSED";else->""}
+            val visible=all.filter{chosen.isBlank()||it.status==chosen}
+            if(visible.isEmpty()){
+                entriesBox.addView(txt("No dose history matches this filter in the last six days.",13f,Palette.muted).apply{setPadding(0,dp(16),0,dp(8))})
+                return
+            }
+            visible.groupBy{it.day}.toSortedMap(compareByDescending{it}).forEach{(day,items)->
+                val date=try{LocalDate.parse(day).format(DateTimeFormatter.ofPattern("EEE, d MMM",Locale.getDefault()))}catch(_:Exception){day}
+                entriesBox.addView(txt(date,12f,Palette.green,true).apply{setPadding(0,dp(16),0,dp(7))})
+                items.sortedByDescending{it.eventAt}.forEach{entry->
+                    val slot=listOf("Morning","Afternoon","Evening").getOrElse(entry.slot){"Dose"}
+                    val time=if(entry.eventAt>0)java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(entry.eventAt)) else "Time not recorded"
+                    val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(11),dp(10),dp(11),dp(10));background=shape(Palette.white,12f,Palette.line)}
+                    val details=LinearLayout(this).apply{orientation=1}
+                    details.addView(txt(entry.name,14f,Palette.ink,true))
+                    details.addView(txt("$slot  •  $time",11f,Palette.muted).apply{setPadding(0,dp(3),0,0)})
+                    row.addView(details,LinearLayout.LayoutParams(0,-2,1f))
+                    row.addView(txt(if(entry.status=="TAKEN")"TAKEN" else "MISSED",10f,if(entry.status=="TAKEN")Palette.green else Palette.amberInk,true))
+                    entriesBox.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
                 }
-                val row=LinearLayout(this).apply {
-                    orientation=LinearLayout.HORIZONTAL
-                    gravity=Gravity.CENTER_VERTICAL
-                    setPadding(0,dp(4),0,dp(4))
-                    addView(label)
-                }
-                content.addView(row)
-                content.addView(View(this).apply { setBackgroundColor(Palette.line) },LinearLayout.LayoutParams(-1,dp(1)))
             }
         }
+        filter.setOnCheckedChangeListener{_,_->refresh()}
         refresh()
-        AlertDialog.Builder(this)
-            .setTitle("Dose history · last 6 days")
-            .setView(scroll)
-            .setPositiveButton("Close",null)
-            .show()
+        AlertDialog.Builder(this).setTitle("Dose history · last 6 days").setView(scroll).setPositiveButton("Close",null).show()
     }
     private var selectedImageUri:String?=null
     private var medicineImagePreview:ImageView?=null
@@ -1216,24 +1264,6 @@ class MainActivity:Activity() {
         val afterFood=RadioButton(this).apply{text="After food";id=202}
         mealTiming.addView(beforeFood);mealTiming.addView(afterFood)
         mealTiming.check(when(existing?.mealTiming){"BEFORE_FOOD"->201;"AFTER_FOOD"->202;else->-1})
-        val ayurvedicGapBox=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(8),dp(12),dp(8));background=shape(Palette.mint,12f);visibility=if(category.checkedRadioButtonId==101) View.VISIBLE else View.GONE}
-        val ayurvedicGapSwitch=Switch(this).apply{text="Enable interval between Ayurvedic medicines";isChecked=Alarms.gapEnabled(this@MainActivity)}
-        val ayurvedicGapDetail=txt("",11f,Palette.muted)
-        fun updateAyurvedicGapText(){ayurvedicGapDetail.text=if(Alarms.gapEnabled(this)) "Next Ayurvedic medicine reminder will wait ${Alarms.gap(this)} minutes after the previous dose. Pharmacy reminders are unaffected." else "Ayurvedic medicine reminders will be scheduled together."}
-        updateAyurvedicGapText()
-        ayurvedicGapSwitch.setOnCheckedChangeListener { _,enabled ->
-            Alarms.prefs(this).edit().putBoolean("gap_enabled",enabled).apply()
-            for(slot in 0..2) Alarms.prefs(this).edit().remove("nextAt_$slot").remove("nextId_$slot").apply()
-            Alarms.schedule(this,true);updateAyurvedicGapText()
-        }
-        val ayurvedicGapValueText=txt("${Alarms.gap(this)} minutes",13f,Palette.ink,true)
-        val ayurvedicGapValue=action("${Alarms.gap(this)} minutes"){
-            val picker=NumberPicker(this).apply{minValue=1;maxValue=120;value=Alarms.gap(this@MainActivity);wrapSelectorWheel=false}
-            AlertDialog.Builder(this).setTitle("Minimum interval between Ayurvedic medicines").setMessage("Choose the waiting time after one Ayurvedic medicine before the next Ayurvedic reminder.").setView(picker)
-                .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).apply();Alarms.schedule(this,true);ayurvedicGapValueText.text="${picker.value} minutes";updateAyurvedicGapText()}.show()
-        }
-        ayurvedicGapBox.addView(ayurvedicGapSwitch);ayurvedicGapBox.addView(ayurvedicGapDetail);ayurvedicGapBox.addView(ayurvedicGapValueText);ayurvedicGapBox.addView(ayurvedicGapValue)
-        category.setOnCheckedChangeListener { _,checkedId -> ayurvedicGapBox.visibility=if(checkedId==101) View.VISIBLE else View.GONE }
         val note=EditText(this).apply{hint="Dose and instructions (optional)";setText(existing?.instruction.orEmpty())}
         val imagePreview=ImageView(this).apply{layoutParams=LinearLayout.LayoutParams(dp(76),dp(76));scaleType=ImageView.ScaleType.CENTER_CROP;if(!selectedImageUri.isNullOrBlank())setImageURI(android.net.Uri.parse(selectedImageUri))}
         medicineImagePreview=imagePreview
@@ -1244,7 +1274,7 @@ class MainActivity:Activity() {
         box.addView(txt("Add a clear photo of the medicine. The original image is kept without editing.",11f,Palette.muted))
         val methodValue="DIRECT"
         val a=CheckBox(this).apply{text="Morning";isChecked=existing?.morning?:true};val b=CheckBox(this).apply{text="Afternoon";isChecked=existing?.afternoon?:true};val c=CheckBox(this).apply{text="Evening";isChecked=existing?.evening?:true}
-        box.addView(name);box.addView(txt("MEDICINE TYPE",11f,Palette.muted,true));box.addView(category);box.addView(ayurvedicGapBox);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(txt("MEAL TIMING",11f,Palette.muted,true));box.addView(mealTiming);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
+        box.addView(name);box.addView(txt("MEDICINE TYPE",11f,Palette.muted,true));box.addView(category);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(txt("MEAL TIMING",11f,Palette.muted,true));box.addView(mealTiming);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
         val formScroll=ScrollView(this).apply{isFillViewport=false;addView(box,android.widget.FrameLayout.LayoutParams(-1,-2))}
         val d=AlertDialog.Builder(this).setTitle(if(existing==null)"Add medicine" else "Edit medicine").setView(formScroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         d.setOnShowListener{d.getButton(-1).setOnClickListener{
