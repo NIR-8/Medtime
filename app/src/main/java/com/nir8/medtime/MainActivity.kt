@@ -663,7 +663,7 @@ class MainActivity:Activity() {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
         render();Alarms.schedule(this)
         requestExactAlarmAccessIfNeeded()
-        VaultSync.restoreAndSync(this) { ok, _ -> if(ok) runOnUiThread { Alarms.schedule(this,true); render() } }
+        VaultSync.restoreAndSync(this) { ok, _ -> if(ok) runOnUiThread { Alarms.schedule(this); render() } }
         root.post { showVaultWelcomeIfNeeded() }
     }
 
@@ -1180,7 +1180,7 @@ class MainActivity:Activity() {
             val mealTimingValue=when(mealTiming.checkedRadioButtonId){201->"BEFORE_FOOD";202->"AFTER_FOOD";else->""}
             if(existing==null) db.add(name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri,categoryValue,mealTimingValue)
             else db.update(existing.id,name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri,categoryValue,mealTimingValue)
-            d.dismiss();medicineImagePreview=null;photoToolsContainer=null;Alarms.schedule(this,true);render()
+            d.dismiss();medicineImagePreview=null;photoToolsContainer=null;Alarms.schedule(this);render()
         }}
         d.show()
     }
