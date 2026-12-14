@@ -360,26 +360,28 @@ object Alarms {
      * persist the degraded state instead of silently pretending the alarm is exact.
      */
     private fun setReliableWakeup(c:Context,am:AlarmManager,at:Long,pi:PendingIntent) {
-        val exactAllowed = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
-        try {
-            if(exactAllowed) {
+        val exactAllowed = try {
+            Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        } catch(_:Exception) { false }
+
+        if(exactAllowed) {
+            try {
                 if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
                 else am.setExact(AlarmManager.RTC_WAKEUP,at,pi)
-                prefs(c).edit().putBoolean("exact_alarm_degraded",false).apply()
-            } else {
-                prefs(c).edit().putBoolean("exact_alarm_degraded",true).apply()
-                if(Build.VERSION.SDK_INT>=23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
-                else am.set(AlarmManager.RTC_WAKEUP,at,pi)
-            }
-        } catch(_:SecurityException) {
-            prefs(c).edit().putBoolean("exact_alarm_degraded",true).apply()
-            // Permission can be revoked between the check and the scheduling call.
-            try {
-                if(Build.VERSION.SDK_INT>=23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
-                else am.set(AlarmManager.RTC_WAKEUP,at,pi)
+                prefs(c).edit().putBoolean("exact_alarm_degraded",false)
+                    .putBoolean("alarm_schedule_failed",false).apply()
+                return
             } catch(_:Exception) {
-                prefs(c).edit().putBoolean("alarm_schedule_failed",true).apply()
+                // Exact access may be revoked between the capability check and this call.
             }
+        }
+
+        // Best-effort fallback; the UI continues to request exact-alarm access.
+        prefs(c).edit().putBoolean("exact_alarm_degraded",true).apply()
+        try {
+            if(Build.VERSION.SDK_INT>=23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+            else am.set(AlarmManager.RTC_WAKEUP,at,pi)
+            prefs(c).edit().putBoolean("alarm_schedule_failed",false).apply()
         } catch(_:Exception) {
             prefs(c).edit().putBoolean("alarm_schedule_failed",true).apply()
         }
