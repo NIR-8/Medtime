@@ -31,6 +31,7 @@ class AlarmScreenActivity:Activity() {
         val slot=intent.getIntExtra("slot",0).coerceIn(0,2)
         val name=intent.getStringExtra("name") ?: "Medicine"
         val instruction=intent.getStringExtra("instruction").orEmpty()
+        val mealTiming=intent.getStringExtra("mealTiming").orEmpty()
         val image=intent.getStringExtra("image")
         val green=Color.rgb(24,59,50)
 
@@ -72,6 +73,11 @@ class AlarmScreenActivity:Activity() {
             text=name;textSize=24f;typeface=Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE);gravity=Gravity.CENTER
             setPadding(0,dp(10),0,dp(6))
+        })
+        if(mealTiming=="BEFORE_FOOD" || mealTiming=="AFTER_FOOD") content.addView(TextView(this).apply {
+            text=if(mealTiming=="BEFORE_FOOD") "BEFORE FOOD" else "AFTER FOOD"
+            textSize=16f;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(255,220,150));gravity=Gravity.CENTER
+            setPadding(0,dp(2),0,dp(10))
         })
         content.addView(TextView(this).apply {
             text=instruction.ifBlank{"Time to take your medicine"}
