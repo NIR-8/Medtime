@@ -63,10 +63,11 @@ class AlarmScreenActivity:Activity() {
         })
         if(!image.isNullOrBlank()) {
             val photo=ImageView(this).apply {
-                scaleType=ImageView.ScaleType.FIT_CENTER
-                setBackground(GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=dp(16).toFloat()})
-                val p=dp(116).coerceAtMost((resources.displayMetrics.widthPixels*0.34f).toInt())
-                layoutParams=LinearLayout.LayoutParams(p,p)
+                scaleType=ImageView.ScaleType.CENTER_CROP
+                setBackground(GradientDrawable().apply{setColor(Color.WHITE);cornerRadius=dp(12).toFloat()})
+                val p=(resources.displayMetrics.widthPixels*0.72f).toInt()
+                clipToOutline=true
+                layoutParams=LinearLayout.LayoutParams(p,p/2)
                 try{setImageURI(Uri.parse(image))}catch(_:Exception){}
             }
             content.addView(photo)
