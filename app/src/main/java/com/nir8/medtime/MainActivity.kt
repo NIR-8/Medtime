@@ -72,7 +72,7 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 9) {
     }
     init { trimHistory() }
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine WHERE deleted=0 ORDER BY name COLLATE NOCASE, id", null).use { c ->
-        buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7),if(c.getColumnCount()>8)c.getString(8) ?: "AYURVEDIC" else "AYURVEDIC",if(c.getColumnCount()>9)c.getString(9) ?: "" else "")) }
+        buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7),if(c.getColumnCount()>8)c.getString(8) ?: "AYURVEDIC" else "AYURVEDIC",c.getString(c.getColumnIndexOrThrow("meal_timing")) ?: "")) }
     }
     fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC",mealTiming:String=""):Long {
         val values=android.content.ContentValues().apply {
