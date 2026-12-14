@@ -656,6 +656,27 @@ class MainActivity:Activity() {
         render();Alarms.schedule(this)
         requestExactAlarmAccessIfNeeded()
         VaultSync.restoreAndSync(this) { ok, _ -> if(ok) runOnUiThread { Alarms.schedule(this,true); render() } }
+        root.post { showVaultWelcomeIfNeeded() }
+    }
+
+    /** First-launch account choice. Skip is persistent; connected users bypass onboarding. */
+    private fun showVaultWelcomeIfNeeded() {
+        val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
+        val state = VaultSync.connectionStatus(this)
+        if (state == "connected" || state == "synced" || prefs.getBoolean("skipped", false)) return
+        val choices = arrayOf("Sign in to OneVault", "Create Vault ID", "Skip for now")
+        AlertDialog.Builder(this)
+            .setTitle("Stay connected with OneVault")
+            .setMessage("Use one Vault account across your NIR8 apps to sync supported data. You can skip now and connect later from OneVault sync.")
+            .setItems(choices) { _, which ->
+                when (which) {
+                    0 -> vaultDialog()
+                    1 -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://nir-8.github.io/OneVault/?create=1")))
+                    2 -> prefs.edit().putBoolean("skipped", true).apply()
+                }
+            }
+            .setCancelable(true)
+            .show()
     }
     override fun onResume(){super.onResume();if(::root.isInitialized){render();Alarms.schedule(this)}}
     private fun requestExactAlarmAccessIfNeeded(){
