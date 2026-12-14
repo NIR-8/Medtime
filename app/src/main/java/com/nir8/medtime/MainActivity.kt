@@ -933,8 +933,8 @@ class MainActivity:Activity() {
         root.addView(times)
         val gapRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(14),dp(12),dp(14),dp(12));background=shape(Palette.white,14f,Palette.line)}
         val gapText=LinearLayout(this).apply{orientation=1}
-        gapText.addView(txt("Medicine-to-medicine gap",13f,Palette.ink,true))
-        gapText.addView(txt(if(Alarms.gapEnabled(this)) "Reminders are spaced by ${Alarms.gap(this)} minutes; take medicines in any order." else "OFF • All medicines are scheduled at the session start.",11f,Palette.muted))
+        gapText.addView(txt("Ayurvedic medicine interval",13f,Palette.ink,true))
+        gapText.addView(txt(if(Alarms.gapEnabled(this)) "Wait ${Alarms.gap(this)} minutes between Ayurvedic medicines. Pharmacy medicines are not affected." else "OFF • Ayurvedic reminders are scheduled together.",11f,Palette.muted))
         gapRow.addView(gapText,LinearLayout.LayoutParams(0,-2,1f))
         val gapSwitch=Switch(this).apply {
             text=""; isChecked=Alarms.gapEnabled(this@MainActivity)
@@ -952,7 +952,7 @@ class MainActivity:Activity() {
             AlertDialog.Builder(this).setTitle("Gap between medicines").setMessage("Choose how long to wait after tapping Taken.").setView(picker)
                 .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).remove("nextAt_0").remove("nextAt_1").remove("nextAt_2").remove("nextId_0").remove("nextId_1").remove("nextId_2").apply();Alarms.schedule(this,true);render()}.show()
         },LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
-        root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+        if(medicines.any { it.category!="PHARMACY" }) root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
         titleRow.addView(txt("Your medicines",20f,Palette.ink,true),LinearLayout.LayoutParams(0,-2,1f))
         titleRow.addView(action("+ Add medicine",true){addDialog()})
@@ -1216,6 +1216,24 @@ class MainActivity:Activity() {
         val afterFood=RadioButton(this).apply{text="After food";id=202}
         mealTiming.addView(beforeFood);mealTiming.addView(afterFood)
         mealTiming.check(when(existing?.mealTiming){"BEFORE_FOOD"->201;"AFTER_FOOD"->202;else->-1})
+        val ayurvedicGapBox=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(8),dp(12),dp(8));background=shape(Palette.mint,12f);visibility=if(category.checkedRadioButtonId==101) View.VISIBLE else View.GONE}
+        val ayurvedicGapSwitch=Switch(this).apply{text="Enable interval between Ayurvedic medicines";isChecked=Alarms.gapEnabled(this@MainActivity)}
+        val ayurvedicGapDetail=txt("",11f,Palette.muted)
+        fun updateAyurvedicGapText(){ayurvedicGapDetail.text=if(Alarms.gapEnabled(this)) "Next Ayurvedic medicine reminder will wait ${Alarms.gap(this)} minutes after the previous dose. Pharmacy reminders are unaffected." else "Ayurvedic medicine reminders will be scheduled together."}
+        updateAyurvedicGapText()
+        ayurvedicGapSwitch.setOnCheckedChangeListener { _,enabled ->
+            Alarms.prefs(this).edit().putBoolean("gap_enabled",enabled).apply()
+            for(slot in 0..2) Alarms.prefs(this).edit().remove("nextAt_$slot").remove("nextId_$slot").apply()
+            Alarms.schedule(this,true);updateAyurvedicGapText()
+        }
+        val ayurvedicGapValue=action("${Alarms.gap(this)} minutes"){
+            val picker=NumberPicker(this).apply{minValue=1;maxValue=120;value=Alarms.gap(this@MainActivity);wrapSelectorWheel=false}
+            AlertDialog.Builder(this).setTitle("Minimum interval between Ayurvedic medicines").setMessage("Choose the waiting time after one Ayurvedic medicine before the next Ayurvedic reminder.").setView(picker)
+                .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).apply();Alarms.schedule(this,true);ayurvedicGapValueText.text="${picker.value} minutes";updateAyurvedicGapText()}.show()
+        }
+        val ayurvedicGapValueText=txt("${Alarms.gap(this)} minutes",13f,Palette.ink,true)
+        ayurvedicGapBox.addView(ayurvedicGapSwitch);ayurvedicGapBox.addView(ayurvedicGapDetail);ayurvedicGapBox.addView(ayurvedicGapValueText);ayurvedicGapBox.addView(ayurvedicGapValue)
+        category.setOnCheckedChangeListener { _,checkedId -> ayurvedicGapBox.visibility=if(checkedId==101) View.VISIBLE else View.GONE }
         val note=EditText(this).apply{hint="Dose and instructions (optional)";setText(existing?.instruction.orEmpty())}
         val imagePreview=ImageView(this).apply{layoutParams=LinearLayout.LayoutParams(dp(76),dp(76));scaleType=ImageView.ScaleType.CENTER_CROP;if(!selectedImageUri.isNullOrBlank())setImageURI(android.net.Uri.parse(selectedImageUri))}
         medicineImagePreview=imagePreview
@@ -1226,7 +1244,7 @@ class MainActivity:Activity() {
         box.addView(txt("Add a clear photo of the medicine. The original image is kept without editing.",11f,Palette.muted))
         val methodValue="DIRECT"
         val a=CheckBox(this).apply{text="Morning";isChecked=existing?.morning?:true};val b=CheckBox(this).apply{text="Afternoon";isChecked=existing?.afternoon?:true};val c=CheckBox(this).apply{text="Evening";isChecked=existing?.evening?:true}
-        box.addView(name);box.addView(txt("MEDICINE TYPE",11f,Palette.muted,true));box.addView(category);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(txt("MEAL TIMING",11f,Palette.muted,true));box.addView(mealTiming);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
+        box.addView(name);box.addView(txt("MEDICINE TYPE",11f,Palette.muted,true));box.addView(category);box.addView(ayurvedicGapBox);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(txt("MEAL TIMING",11f,Palette.muted,true));box.addView(mealTiming);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
         val formScroll=ScrollView(this).apply{isFillViewport=false;addView(box,android.widget.FrameLayout.LayoutParams(-1,-2))}
         val d=AlertDialog.Builder(this).setTitle(if(existing==null)"Add medicine" else "Edit medicine").setView(formScroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         d.setOnShowListener{d.getButton(-1).setOnClickListener{
