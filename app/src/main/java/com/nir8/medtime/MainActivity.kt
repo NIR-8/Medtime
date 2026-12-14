@@ -634,6 +634,8 @@ class AlarmSoundService:Service() {
                 setDataSource(this@AlarmSoundService,uri)
                 isLooping=false
                 setOnPreparedListener { mp -> try { mp.start() } catch(_:Exception) { stopSelf() } }
+                // The foreground playback notification is temporary; remove it as soon as the chime ends.
+                setOnCompletionListener { stopSelf() }
                 setOnErrorListener { mp,_,_-> mp.release();player=null;stopSelf();true }
                 prepareAsync()
             }
@@ -682,6 +684,7 @@ class MainActivity:Activity() {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
         render();Alarms.schedule(this)
         requestExactAlarmAccessIfNeeded()
+        requestFullScreenAlarmAccessIfNeeded()
         VaultSync.restoreAndSync(this) { ok, _ -> if(ok) runOnUiThread { Alarms.schedule(this); render() } }
         root.post { showVaultWelcomeIfNeeded() }
     }
