@@ -1066,7 +1066,15 @@ class MainActivity:Activity() {
             }.sortedBy{it.name.lowercase(Locale.getDefault())}
             val ayurvedicCount=all.count{it.category!="PHARMACY"}
             val pharmacyCount=all.count{it.category=="PHARMACY"}
-            summary.text="${all.size} medicines  •  ${ayurvedicCount} Ayurvedic  •  ${pharmacyCount} Pharmacy"
+            val pausedCount = all.count { medicine ->
+                val slots = (0..2).filter { slot -> when (slot) { 0 -> medicine.morning; 1 -> medicine.afternoon; else -> medicine.evening } }
+                slots.isNotEmpty() && slots.all { slot ->
+                    Alarms.isPaused(this@MainActivity, medicine.id, slot) ||
+                        Alarms.prefs(this@MainActivity).contains("remembered_${medicine.id}_${slot}")
+                }
+            }
+            val activeCount = all.size - pausedCount
+            summary.text="${all.size} medicines  •  ${ayurvedicCount} Ayurvedic  •  ${pharmacyCount} Pharmacy  •  ${activeCount} active  •  ${pausedCount} paused"
             if(filtered.isEmpty()) list.addView(txt(if(all.isEmpty()) "Your library is empty. Add a medicine to get started." else "No medicines match this search.",14f,Palette.muted).apply{setPadding(0,dp(16),0,dp(16))})
             val groups=listOf("AYURVEDIC" to "Ayurvedic medicines","PHARMACY" to "Pharmacy medicines")
             groups.forEach { (type,title) ->
@@ -1199,7 +1207,6 @@ class MainActivity:Activity() {
     }
 
     private fun showHistory() {
-        val allEntries = db.history()
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(16))
