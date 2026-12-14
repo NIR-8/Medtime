@@ -667,7 +667,7 @@ class MainActivity:Activity() {
     private fun showVaultWelcomeIfNeeded() {
         val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
         val state = VaultSync.connectionStatus(this)
-        if (state == "connected" || state == "synced" || prefs.getBoolean("skipped", false)) return
+        if (state == "connected" || state == "synced" || prefs.getInt("onboarding_version", 0) >= 2) return
         val dialog = Dialog(this)
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -708,7 +708,7 @@ class MainActivity:Activity() {
             showVaultRegistration()
         })
         action("Continue as guest", {
-            prefs.edit().putBoolean("skipped", true).apply()
+            prefs.edit().putBoolean("skipped", true).putInt("onboarding_version", 2).apply()
             dialog.dismiss()
         })
         page.addView(TextView(this).apply {
