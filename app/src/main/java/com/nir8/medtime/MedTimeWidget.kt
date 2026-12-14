@@ -28,8 +28,8 @@ class MedTimeWidget : AppWidgetProvider() {
                         val group = all.filter { medicine -> when (slot) { 0 -> medicine.morning; 1 -> medicine.afternoon; else -> medicine.evening } }
                         val taken = group.count { db.taken(it.id, slot) }
                         val missed = group.count { db.missed(it.id, slot) }
-                        val remaining = (group.size - taken - missed).coerceAtLeast(0)
-                        val completed = taken + missed
+                        val remaining = (group.size - taken).coerceAtLeast(0)
+                        val completed = taken
                         val rowId = when (slot) { 0 -> R.id.widget_morning; 1 -> R.id.widget_afternoon; else -> R.id.widget_evening }
                         val countId = when (slot) { 0 -> R.id.widget_morning_count; 1 -> R.id.widget_afternoon_count; else -> R.id.widget_evening_count }
                         val leftId = when (slot) { 0 -> R.id.widget_morning_left; 1 -> R.id.widget_afternoon_left; else -> R.id.widget_evening_left }
