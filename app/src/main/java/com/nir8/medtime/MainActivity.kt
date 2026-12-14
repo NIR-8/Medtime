@@ -705,7 +705,7 @@ class MainActivity:Activity() {
         action("Sign in with Vault ID", { dialog.dismiss(); vaultDialog() }, true)
         action("Create a new Vault ID", {
             dialog.dismiss()
-            startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://nir-8.github.io/OneVault/?create=1")))
+            showVaultRegistration()
         })
         action("Continue as guest", {
             prefs.edit().putBoolean("skipped", true).apply()
@@ -745,6 +745,29 @@ class MainActivity:Activity() {
                 .show()
         }
     }
+    private fun showVaultRegistration() {
+        val dialog = Dialog(this)
+        val shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Palette.paper) }
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(8), dp(12), dp(8)); setBackgroundColor(Palette.ink) }
+        header.addView(TextView(this).apply { text = "ONEVAULT REGISTRATION"; textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Palette.white) }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        header.addView(Button(this).apply { text = "Close"; isAllCaps = false; setOnClickListener { dialog.dismiss() } })
+        val web = android.webkit.WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.databaseEnabled = true
+            webChromeClient = android.webkit.WebChromeClient()
+            webViewClient = android.webkit.WebViewClient()
+            loadUrl("https://nir-8.github.io/OneVault/?create=1")
+        }
+        shell.addView(header)
+        shell.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        dialog.setContentView(shell)
+        dialog.setOnDismissListener { web.destroy() }
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
+    }
+
     private fun vaultDialog() {
         val box=LinearLayout(this).apply{orientation=1;setPadding(dp(20),dp(8),dp(20),0)}
         val user=EditText(this).apply{hint="Vault user ID";setSingleLine(true);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
