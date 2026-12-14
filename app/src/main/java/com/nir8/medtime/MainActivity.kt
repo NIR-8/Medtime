@@ -442,7 +442,7 @@ object Alarms {
         val notification=builder.setSmallIcon(R.drawable.ic_notification).setContentTitle("${listOf("Morning","Afternoon","Evening")[slot]} • Pharmacy tablets")
             .setContentText(names).setStyle(Notification.BigTextStyle().bigText(names))
             .setContentIntent(open).setCategory(Notification.CATEGORY_REMINDER).setPriority(Notification.PRIORITY_HIGH)
-            .setOngoing(true).setAutoCancel(false).addAction(android.R.drawable.checkbox_on_background,"All taken",taken).build()
+            .setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true).addAction(android.R.drawable.checkbox_on_background,"All taken",taken).build()
         nm.notify(pharmacyNotificationId(slot),notification)
     }
     @Synchronized fun onAlarmFired(c:Context,id:Long,slot:Int):Boolean {
