@@ -12,6 +12,7 @@ A lightweight, offline-first Android medicine reminder.
 - Configure separate start times for the three day-parts.
 - Set a 10–15 minute gap between medicines in each day-part.
 - Intake guidance: directly on the tongue, mix with water, or custom notes.
+- Per-medicine meal timing: **Before food** or **After food**, shown in medicine cards, reminders, the alarm screen and widget.
 - Session-start notifications with **Start now** and **Later** actions.
 - Sequential medicine reminders after a session starts, using the configured gap between doses.
 - Postponed sessions remain available from the persistent notification, app and home-screen widget.

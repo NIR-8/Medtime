@@ -31,6 +31,7 @@ class AlarmScreenActivity:Activity() {
         val slot=intent.getIntExtra("slot",0).coerceIn(0,2)
         val name=intent.getStringExtra("name") ?: "Medicine"
         val instruction=intent.getStringExtra("instruction").orEmpty()
+        val mealTiming=intent.getStringExtra("mealTiming").orEmpty()
         val image=intent.getStringExtra("image")
         val green=Color.rgb(24,59,50)
 
@@ -73,6 +74,11 @@ class AlarmScreenActivity:Activity() {
             setTextColor(Color.WHITE);gravity=Gravity.CENTER
             setPadding(0,dp(10),0,dp(6))
         })
+        if(mealTiming=="BEFORE_FOOD" || mealTiming=="AFTER_FOOD") content.addView(TextView(this).apply {
+            text=if(mealTiming=="BEFORE_FOOD") "BEFORE FOOD" else "AFTER FOOD"
+            textSize=16f;typeface=Typeface.DEFAULT_BOLD;setTextColor(Color.rgb(255,220,150));gravity=Gravity.CENTER
+            setPadding(0,dp(2),0,dp(10))
+        })
         content.addView(TextView(this).apply {
             text=instruction.ifBlank{"Time to take your medicine"}
             textSize=15f;setTextColor(Color.rgb(226,238,231));gravity=Gravity.CENTER
@@ -104,7 +110,7 @@ class AlarmScreenActivity:Activity() {
             setTextColor(Color.WHITE)
             backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(55,91,78))
             minHeight=dp(50)
-            setOnClickListener { pauseAlarm(id,slot,name,"Paused") }
+            setOnClickListener { pauseAlarm(id,slot,name,"Paused",mealTiming) }
         }
         actions.addView(pause,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(8)})
         val remember=Button(this).apply {
@@ -113,17 +119,17 @@ class AlarmScreenActivity:Activity() {
             setTextColor(green)
             backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(226,238,231))
             minHeight=dp(50)
-            setOnClickListener { pauseAlarm(id,slot,name,"Remember later") }
+            setOnClickListener { pauseAlarm(id,slot,name,"Remember later",mealTiming) }
         }
         actions.addView(remember,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(8)})
         screen.addView(actions,LinearLayout.LayoutParams(-1,-2))
         setContentView(screen)
     }
 
-    private fun pauseAlarm(id:Long,slot:Int,name:String,label:String) {
+    private fun pauseAlarm(id:Long,slot:Int,name:String,label:String,mealTiming:String) {
         if(id>0L) {
             sendBroadcast(Intent(this,ReminderActionReceiver::class.java)
-                .putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label",label))
+                .putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label",label).putExtra("mealTiming",mealTiming))
         }
         finish()
     }
