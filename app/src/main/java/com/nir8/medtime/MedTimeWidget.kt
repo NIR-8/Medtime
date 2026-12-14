@@ -28,10 +28,10 @@ class MedTimeWidget : AppWidgetProvider() {
                     views.setTextViewText(R.id.widget_title,"MEDTIME • DAILY PROGRESS")
                     for(slot in 0..2) {
                         val group=all.filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }
-                        val done=group.count { db.isDone(it.id,slot) }
-                        val percent=if(group.isEmpty()) 0 else done*100/group.size
+                        val taken=group.count { db.taken(it.id,slot) }
+                        val percent=if(group.isEmpty()) 0 else taken*100/group.size
                         views.setTextViewText(labelIds[slot],names[slot])
-                        views.setTextViewText(countIds[slot],"$done/${group.size}")
+                        views.setTextViewText(countIds[slot],"$taken/${group.size}")
                         views.setProgressBar(progressIds[slot],100,percent,false)
                         val open=Intent(context,MainActivity::class.java).putExtra("session_slot",slot)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -45,9 +45,13 @@ class MedTimeWidget : AppWidgetProvider() {
                     } }
                     val before=all.count { it.mealTiming=="BEFORE_FOOD" }
                     val after=all.count { it.mealTiming=="AFTER_FOOD" }
+                    val missed=all.sumOf { medicine -> (0..2).count { slot ->
+                        val enabled=when(slot){0->medicine.morning;1->medicine.afternoon;else->medicine.evening}
+                        enabled && db.missed(medicine.id,slot)
+                    } }
                     views.setTextViewText(R.id.widget_detail,
                         if(all.isEmpty()) "Add medicines to see your daily progress."
-                        else "${all.size} medicines • $pending pending • $before before food • $after after food")
+                        else "${all.size} medicines • $pending pending • $missed missed • $before before food • $after after food")
                     val open=android.app.PendingIntent.getActivity(context,710000+appWidgetId,
                         Intent(context,MainActivity::class.java),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
                     views.setOnClickPendingIntent(R.id.widget_root,open)
