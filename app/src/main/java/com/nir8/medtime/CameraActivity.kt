@@ -135,6 +135,7 @@ class CameraActivity : Activity() {
             val request=device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply{
                 addTarget(output.surface)
                 set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO)
+                if(flashAvailable) set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_TORCH)
                 set(CaptureRequest.JPEG_ORIENTATION,90)
             }.build()
             active.capture(request,object:CameraCaptureSession.CaptureCallback(){
