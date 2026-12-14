@@ -24,11 +24,12 @@ class MedTimeWidget : AppWidgetProvider() {
                     views.setTextViewText(R.id.widget_title, "TODAY")
                     var totalCompleted = 0
                     var totalScheduled = 0
+                    var totalMissed = 0
                     for (slot in 0..2) {
                         val group = all.filter { medicine -> when (slot) { 0 -> medicine.morning; 1 -> medicine.afternoon; else -> medicine.evening } }
                         val taken = group.count { db.taken(it.id, slot) }
                         val missed = group.count { db.missed(it.id, slot) }
-                        val remaining = (group.size - taken).coerceAtLeast(0)
+                        val remaining = (group.size - taken - missed).coerceAtLeast(0)
                         val completed = taken
                         val rowId = when (slot) { 0 -> R.id.widget_morning; 1 -> R.id.widget_afternoon; else -> R.id.widget_evening }
                         val countId = when (slot) { 0 -> R.id.widget_morning_count; 1 -> R.id.widget_afternoon_count; else -> R.id.widget_evening_count }
@@ -45,11 +46,12 @@ class MedTimeWidget : AppWidgetProvider() {
                         views.setOnClickPendingIntent(rowId, pi)
                         totalCompleted += completed
                         totalScheduled += group.size
+                        totalMissed += missed
                     }
                     val open = android.app.PendingIntent.getActivity(context, 710000 + appWidgetId,
                         Intent(context, MainActivity::class.java),
                         android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-                    views.setTextViewText(R.id.widget_detail, "$totalCompleted / $totalScheduled completed • Tap a session to open")
+                    views.setTextViewText(R.id.widget_detail, "$totalCompleted / $totalScheduled taken • $totalMissed missed • Tap a session to open")
                     views.setOnClickPendingIntent(R.id.widget_root, open)
                     manager.updateAppWidget(appWidgetId, views)
                 }
