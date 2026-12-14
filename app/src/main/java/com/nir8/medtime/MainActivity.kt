@@ -976,8 +976,6 @@ class MainActivity:Activity() {
             val identity=LinearLayout(this).apply{orientation=1}
             identity.addView(txt(m.name,17f,Palette.ink,true))
             identity.addView(txt(if(m.category=="PHARMACY") "Pharmacy • grouped session reminder" else "Ayurvedic • sequential reminder",11f,Palette.green).apply{setPadding(0,dp(2),0,0)})
-            val method=when(m.method){"DIRECT"->"Directly on tongue";"WATER"->"Mix with water";else->m.instruction.ifBlank{"Custom instructions"}}
-            identity.addView(txt(method,12f,Palette.muted).apply{setPadding(0,dp(3),0,0)})
             when(m.mealTiming){"BEFORE_FOOD"->identity.addView(txt("Before food",12f,Palette.amberInk,true).apply{setPadding(0,dp(4),0,0)});"AFTER_FOOD"->identity.addView(txt("After food",12f,Palette.green,true).apply{setPadding(0,dp(4),0,0)})}
             if(!m.imageUri.isNullOrBlank()) top.addView(ImageView(this).apply{setImageURI(android.net.Uri.parse(m.imageUri));scaleType=ImageView.ScaleType.CENTER_CROP;background=shape(Palette.mint,8f);clipToOutline=true},LinearLayout.LayoutParams(dp(112),dp(56)).apply{marginEnd=dp(10)})
             top.addView(identity,LinearLayout.LayoutParams(0,-2,1f))
@@ -985,7 +983,7 @@ class MainActivity:Activity() {
                 AlertDialog.Builder(this@MainActivity).setTitle(m.name).setItems(arrayOf("Edit medicine","Remove medicine")){_,choice->if(choice==0)addDialog(m) else AlertDialog.Builder(this@MainActivity).setMessage("Remove ${m.name} and its reminder history?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->Alarms.cancelMedicine(this@MainActivity,m.id);db.remove(m.id);Alarms.schedule(this@MainActivity);render()}.show()}.show()
             }})
             card.addView(top)
-            if(m.instruction.isNotBlank() && m.method!="CUSTOM")card.addView(txt(m.instruction,12f,Palette.muted).apply{setPadding(0,dp(8),0,0)})
+            if(m.instruction.isNotBlank())card.addView(txt(m.instruction,12f,Palette.muted).apply{setPadding(0,dp(8),0,0)})
             listOf("Morning","Afternoon","Evening").forEachIndexed{s,n->
                 val enabled=when(s){0->m.morning;1->m.afternoon;else->m.evening}
                 if(enabled){
@@ -1026,9 +1024,7 @@ class MainActivity:Activity() {
                 val slotName=listOf("Morning","Afternoon","Evening").getOrElse(dose.slot){"Dose"}
                 label.addView(txt("${index+1}. ${dose.name}",15f,Palette.ink,true))
                 label.addView(txt("$slotName • $time • ${if(dose.status=="TAKEN") "Taken" else "Missed"}",12f,if(dose.status=="TAKEN") Palette.green else Palette.amberInk,true).apply{setPadding(0,dp(3),0,0)})
-                val method=when(dose.method){"DIRECT"->"Directly on tongue";"WATER"->"Mixed with water";else->dose.instruction.ifBlank{"Custom instructions"}}
-                label.addView(txt(method,11f,Palette.muted).apply{setPadding(0,dp(2),0,0)})
-                if(dose.instruction.isNotBlank() && dose.method!="CUSTOM") label.addView(txt(dose.instruction,11f,Palette.muted))
+                if(dose.instruction.isNotBlank()) label.addView(txt(dose.instruction,11f,Palette.muted).apply{setPadding(0,dp(2),0,0)})
                 doneCard.addView(label,LinearLayout.LayoutParams(0,-2,1f))
                 doneCard.addView(action("Undo"){AlertDialog.Builder(this).setMessage("Move ${dose.name} • $slotName back to the current session?").setNegativeButton("Cancel",null).setPositiveButton("Undo"){_,_->db.unmark(dose.medicineId,dose.slot);Alarms.afterUndo(this,dose.medicineId);render()}.show()})
                 val medicine=medicines.firstOrNull{it.id==dose.medicineId}
