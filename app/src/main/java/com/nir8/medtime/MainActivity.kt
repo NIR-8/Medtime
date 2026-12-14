@@ -699,64 +699,158 @@ class MainActivity:Activity() {
         root.post { showVaultWelcomeIfNeeded() }
     }
 
-    /** First-launch account choice. Skip is persistent; connected users bypass onboarding. */
+    /** First launch is a full-screen OneVault sign-in, with a persistent guest option. */
     private fun showVaultWelcomeIfNeeded() {
         val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
         val state = VaultSync.connectionStatus(this)
-        if (state == "connected" || state == "synced" || prefs.getInt("onboarding_version", 0) >= 2) return
+        if (state == "connected" || state == "synced" ||
+            prefs.getBoolean("skipped", false) || prefs.getInt("onboarding_version", 0) >= 2) return
+
         val dialog = Dialog(this)
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(28), dp(32), dp(28), dp(32))
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(26), dp(28), dp(26), dp(24))
             setBackgroundColor(Palette.paper)
         }
+        val scroll = ScrollView(this).apply { isFillViewport = true; addView(page) }
         val icon = ImageView(this).apply {
-            setImageDrawable(packageManager.getApplicationIcon(packageName))
+            setImageResource(R.drawable.ic_medtime)
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        page.addView(icon, LinearLayout.LayoutParams(dp(92), dp(92)).apply { gravity = Gravity.CENTER; bottomMargin = dp(22) })
+        page.addView(icon, LinearLayout.LayoutParams(dp(76), dp(76)).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            bottomMargin = dp(16)
+        })
         page.addView(TextView(this).apply {
-            text = "MEDTIME"
-            textSize = 25f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            text = "WELCOME TO MEDTIME"
+            textSize = 24f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
             setTextColor(Palette.ink)
         })
         page.addView(TextView(this).apply {
             text = "Right Medicine. Right Time. Every Time."
-            textSize = 14f; gravity = Gravity.CENTER; setTextColor(Palette.muted)
-            setPadding(0, dp(8), 0, dp(20))
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Palette.muted)
+            setPadding(0, dp(7), 0, dp(20))
         })
-        page.addView(TextView(this).apply {
-            text = "One Vault account. Your supported NIR8 data, connected across your apps."
-            textSize = 15f; gravity = Gravity.CENTER; setTextColor(Palette.ink)
-            setPadding(0, 0, 0, dp(28))
-        })
-        fun action(label: String, onTap: () -> Unit, primary: Boolean = false) {
-            page.addView(Button(this).apply {
-                text = label; isAllCaps = false; textSize = 15f
-                if (primary) setTextColor(Palette.white)
-                setOnClickListener { onTap() }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply { bottomMargin = dp(10) })
+
+        val intro = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            background = shape(Palette.white, 18f, Palette.line)
         }
-        action("Sign in with Vault ID", { dialog.dismiss(); vaultDialog() }, true)
-        action("Create a new Vault ID", {
-            dialog.dismiss()
-            showVaultRegistration()
+        intro.addView(TextView(this).apply {
+            text = "Your routine, connected."
+            textSize = 18f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Palette.ink)
         })
-        action("Continue as guest", {
-            prefs.edit().putBoolean("skipped", true).putInt("onboarding_version", 2).apply()
-            dialog.dismiss()
+        intro.addView(TextView(this).apply {
+            text = "Sign in with your OneVault ID to securely sync your medicines and session timings across supported NIR8 apps. OneVault does not need to be installed."
+            textSize = 13f
+            setTextColor(Palette.muted)
+            setPadding(0, dp(7), 0, dp(14))
         })
+        val user = EditText(this).apply {
+            hint = "OneVault ID"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setPadding(dp(14), 0, dp(14), 0)
+            background = shape(Palette.paper, 12f, Palette.line)
+        }
+        val pass = EditText(this).apply {
+            hint = "OneVault password"
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setPadding(dp(14), 0, dp(14), 0)
+            background = shape(Palette.paper, 12f, Palette.line)
+        }
+        intro.addView(user, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(10) })
+        intro.addView(pass, LinearLayout.LayoutParams(-1, dp(52)))
+        page.addView(intro, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+
+        val signIn = Button(this).apply {
+            text = "Sign in & sync securely"
+            isAllCaps = false
+            textSize = 15f
+            setTextColor(Palette.white)
+            background = shape(Palette.green, 14f)
+        }
+        page.addView(signIn, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(9) })
+        page.addView(Button(this).apply {
+            text = "Create a new Vault ID"
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(Palette.green)
+            background = shape(Palette.mint, 14f)
+            setOnClickListener { dialog.dismiss(); showVaultRegistration() }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
         page.addView(TextView(this).apply {
-            text = "You can connect later from MedTime settings. OneVault does not need to be installed."
-            textSize = 12f; gravity = Gravity.CENTER; setTextColor(Palette.muted)
-            setPadding(0, dp(14), 0, 0)
+            text = "Continue without login"
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Palette.muted)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+            setOnClickListener {
+                prefs.edit().putBoolean("skipped", true).putInt("onboarding_version", 2).apply()
+                dialog.dismiss()
+                render()
+            }
+        }, LinearLayout.LayoutParams(-1, dp(50)))
+        page.addView(TextView(this).apply {
+            text = "Your medicines and reminders stay on this device when you continue as a guest. You can connect later at any time."
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Palette.muted)
+            setPadding(dp(8), dp(8), dp(8), 0)
         })
-        dialog.setContentView(page)
+
+        signIn.setOnClickListener {
+            val id = user.text.toString().trim()
+            val password = pass.text.toString()
+            if (id.isBlank() || password.isBlank()) {
+                Toast.makeText(this, "Enter your OneVault ID and password.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            signIn.isEnabled = false
+            signIn.text = "Connecting…"
+            VaultSync.connectAndSync(this, id, password) { ok, message ->
+                runOnUiThread {
+                    if (ok) {
+                        prefs.edit().putBoolean("skipped", false).putInt("onboarding_version", 2).apply()
+                        dialog.dismiss()
+                        Alarms.schedule(this)
+                        render()
+                    } else {
+                        signIn.isEnabled = true
+                        signIn.text = "Sign in & sync securely"
+                    }
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        dialog.setContentView(scroll)
         dialog.setCancelable(false)
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.setCanceledOnTouchOutside(false)
         dialog.show()
-        dialog.window?.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout(
+            android.view.WindowManager.LayoutParams.MATCH_PARENT,
+            android.view.WindowManager.LayoutParams.MATCH_PARENT
+        )
+        dialog.window?.setStatusBarColor(Palette.paper)
+        dialog.window?.setNavigationBarColor(Palette.paper)
+    }
+
+    /** Guest users are not interrupted again; this CTA takes them straight to OneVault registration. */
+    private fun openVaultConnection() {
+        val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
+        if (prefs.getBoolean("skipped", false)) showVaultRegistration() else vaultDialog()
     }
 
     override fun onResume(){super.onResume();if(::root.isInitialized){render();Alarms.schedule(this)}}
@@ -852,7 +946,7 @@ class MainActivity:Activity() {
             setPadding(dp(10),dp(7),dp(12),dp(7))
             background=shape(0xFF243B32.toInt(),18f)
             isClickable=true
-            setOnClickListener { vaultDialog() }
+            setOnClickListener { openVaultConnection() }
         }
         val dot=TextView(this).apply {
             text="●";textSize=12f
@@ -878,7 +972,8 @@ class MainActivity:Activity() {
         brand.addView(brandText);header.addView(brand)
         header.addView(vaultStatusBadge(),LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
         header.addView(txt(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM",Locale.getDefault())),13f,0xFFE2EEE7.toInt()).apply{setPadding(0,dp(18),0,0)})
-        header.addView(action("OneVault sync"){vaultDialog()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
+        val guestMode = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).getBoolean("skipped", false)
+        header.addView(action(if (guestMode) "Stay connected & sync your data" else "OneVault sync"){openVaultConnection()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
         val medicines=db.all()
         val doses=medicines.sumOf{listOf(it.morning,it.afternoon,it.evening).count{v->v}}
         val done=medicines.sumOf{m->(0..2).count{s->(when(s){0->m.morning;1->m.afternoon;else->m.evening}) && db.taken(m.id,s)}}
