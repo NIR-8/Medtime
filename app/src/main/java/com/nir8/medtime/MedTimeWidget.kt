@@ -11,36 +11,49 @@ class MedTimeWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = updateAll(context)
     companion object {
         private val names = listOf("Morning", "Afternoon", "Evening")
+        private val rowIds = listOf(R.id.widget_morning, R.id.widget_afternoon, R.id.widget_evening)
+        private val labelIds = listOf(R.id.widget_morning_label, R.id.widget_afternoon_label, R.id.widget_evening_label)
+        private val countIds = listOf(R.id.widget_morning_count, R.id.widget_afternoon_count, R.id.widget_evening_count)
+        private val progressIds = listOf(R.id.widget_morning_progress, R.id.widget_afternoon_progress, R.id.widget_evening_progress)
+
         fun updateAll(context: Context) {
             val manager=AppWidgetManager.getInstance(context)
             val ids=manager.getAppWidgetIds(ComponentName(context,MedTimeWidget::class.java))
             if(ids.isEmpty()) return
             val db=Store(context)
-            val all=db.all()
-            ids.forEach { appWidgetId ->
-                val views=RemoteViews(context.packageName,R.layout.widget_medtime)
-                views.setTextViewText(R.id.widget_title,"MEDTIME • DAILY OVERVIEW")
-                for(slot in 0..2) {
-                    val group=all.filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }
-                    val pending=group.filter { !db.isDone(it.id,slot) }
-                    val taken=group.count { db.taken(it.id,slot) }
-                    val before=pending.count { it.mealTiming=="BEFORE_FOOD" }
-                    val after=pending.count { it.mealTiming=="AFTER_FOOD" }
-                    val paused=pending.count { Alarms.isPaused(context,it.id,slot) || Alarms.prefs(context).contains("remembered_${it.id}_${slot}") }
-                    val summary=if(group.isEmpty()) "No medicines scheduled" else
-                        "$taken/${group.size} completed • ${pending.size} remaining\nBefore food: $before  •  After food: $after" + if(paused>0) "\nPaused: $paused" else ""
-                    val viewId=when(slot){0->R.id.widget_morning;1->R.id.widget_afternoon;else->R.id.widget_evening}
-                    views.setTextViewText(viewId,"${names[slot]}  •  ${if(group.isEmpty()) "—" else if(pending.isEmpty()) "COMPLETED" else "PENDING"}\n$summary")
-                    val open=Intent(context,MainActivity::class.java).putExtra("session_slot",slot).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    val pi=android.app.PendingIntent.getActivity(context,720000+appWidgetId*3+slot,open,android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-                    views.setOnClickPendingIntent(viewId,pi)
+            try {
+                val all=db.all()
+                ids.forEach { appWidgetId ->
+                    val views=RemoteViews(context.packageName,R.layout.widget_medtime)
+                    views.setTextViewText(R.id.widget_title,"MEDTIME • DAILY PROGRESS")
+                    for(slot in 0..2) {
+                        val group=all.filter { when(slot){0->it.morning;1->it.afternoon;else->it.evening} }
+                        val done=group.count { db.isDone(it.id,slot) }
+                        val percent=if(group.isEmpty()) 0 else done*100/group.size
+                        views.setTextViewText(labelIds[slot],names[slot])
+                        views.setTextViewText(countIds[slot],"$done/${group.size}")
+                        views.setProgressBar(progressIds[slot],100,percent,false)
+                        val open=Intent(context,MainActivity::class.java).putExtra("session_slot",slot)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                        val pi=android.app.PendingIntent.getActivity(context,720000+appWidgetId*3+slot,open,
+                            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                        views.setOnClickPendingIntent(rowIds[slot],pi)
+                    }
+                    val pending=all.sumOf { medicine -> (0..2).count { slot ->
+                        val enabled=when(slot){0->medicine.morning;1->medicine.afternoon;else->medicine.evening}
+                        enabled && !db.isDone(medicine.id,slot)
+                    } }
+                    val before=all.count { it.mealTiming=="BEFORE_FOOD" }
+                    val after=all.count { it.mealTiming=="AFTER_FOOD" }
+                    views.setTextViewText(R.id.widget_detail,
+                        if(all.isEmpty()) "Add medicines to see your daily progress."
+                        else "${all.size} medicines • $pending pending • $before before food • $after after food")
+                    val open=android.app.PendingIntent.getActivity(context,710000+appWidgetId,
+                        Intent(context,MainActivity::class.java),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+                    views.setOnClickPendingIntent(R.id.widget_root,open)
+                    manager.updateAppWidget(appWidgetId,views)
                 }
-                views.setTextViewText(R.id.widget_detail,if(all.isEmpty()) "Add medicines in MedTime to see your daily plan." else "${all.size} medicines in your library • Tap a session to view its tablets.")
-                val open=android.app.PendingIntent.getActivity(context,710000+appWidgetId,Intent(context,MainActivity::class.java),android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-                views.setOnClickPendingIntent(R.id.widget_root,open)
-                manager.updateAppWidget(appWidgetId,views)
-            }
-            db.close()
+            } finally { db.close() }
         }
     }
 }
