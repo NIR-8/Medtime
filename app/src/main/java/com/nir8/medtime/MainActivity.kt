@@ -1164,6 +1164,7 @@ class MainActivity:Activity() {
         val generic:String,
         val use:String,
         val mechanism:String,
+        val sideEffects:String,
         val caution:String,
         val sourceName:String,
         val sourceUrl:String
@@ -1175,6 +1176,7 @@ class MainActivity:Activity() {
             "Paracetamol","Paracetamol (acetaminophen)",
             "Used to relieve mild to moderate pain and reduce fever.",
             "Changes how the body senses pain and helps lower body temperature.",
+            "Unusual skin rash or allergic reactions can occur; overdose is the major serious risk.",
             "Taking too much, or combining multiple products that contain paracetamol, can cause serious liver injury. Check ingredient labels and ask a pharmacist if unsure.",
             "MedlinePlus","https://medlineplus.gov/druginfo/meds/a681004.html"
         ),
@@ -1182,6 +1184,7 @@ class MainActivity:Activity() {
             "Metformin","Metformin hydrochloride",
             "Used with diet and activity to help control blood glucose in type 2 diabetes.",
             "Reduces glucose made by the liver and absorbed from food, and improves the body's response to insulin.",
+            "Nausea, diarrhoea, abdominal discomfort and reduced appetite can occur, especially early in treatment.",
             "Kidney function and some acute illnesses matter. Rarely, metformin can cause serious lactic acidosis; suitability and monitoring belong with a clinician.",
             "MedlinePlus","https://medlineplus.gov/druginfo/meds/a696005.html"
         ),
@@ -1189,6 +1192,7 @@ class MainActivity:Activity() {
             "Pregabalin","Pregabalin",
             "May be prescribed for certain nerve-pain conditions, fibromyalgia, or as an add-on treatment for some seizures, depending on the product and local approval.",
             "Reduces some pain signalling from damaged nerves and is classified as an anticonvulsant.",
+            "Dizziness, sleepiness, tiredness and swelling can occur.",
             "May cause dizziness and sleepiness. Kidney function can affect the dose, and it should not be stopped suddenly without medical advice.",
             "MedlinePlus","https://medlineplus.gov/druginfo/meds/a605045.html"
         ),
@@ -1196,6 +1200,7 @@ class MainActivity:Activity() {
             "Cetirizine","Cetirizine hydrochloride",
             "An antihistamine used to relieve allergy symptoms such as sneezing, itching, runny nose and hives.",
             "Blocks the effects of histamine, a chemical involved in allergic symptoms.",
+            "Sleepiness or tiredness, headache and dry mouth can occur.",
             "Although often described as less sedating, some people still feel sleepy or dizzy. Check with a pharmacist if taking other medicines that cause drowsiness.",
             "NHS","https://www.nhs.uk/medicines/cetirizine/about-cetirizine/"
         ),
@@ -1203,6 +1208,7 @@ class MainActivity:Activity() {
             "Amoxicillin","Amoxicillin",
             "A prescription penicillin antibiotic used for certain bacterial infections.",
             "Prevents susceptible bacteria from building a normal protective cell wall.",
+            "Diarrhoea, nausea and rash are among the more common effects.",
             "It does not treat viral infections. A history of penicillin allergy is important; use only when prescribed and follow the prescribed course.",
             "NHS","https://www.nhs.uk/medicines/amoxicillin/"
         )
@@ -1251,6 +1257,8 @@ class MainActivity:Activity() {
         panel.addView(txt(item.use,13f,Palette.muted))
         panel.addView(txt("How it works",13f,Palette.ink,true).apply{setPadding(0,dp(12),0,dp(3))})
         panel.addView(txt(item.mechanism,13f,Palette.muted))
+        panel.addView(txt("Possible side effects",13f,Palette.ink,true).apply{setPadding(0,dp(12),0,dp(3))})
+        panel.addView(txt(item.sideEffects,12f,Palette.muted))
         panel.addView(txt("Important notes",13f,Palette.ink,true).apply{setPadding(0,dp(12),0,dp(3))})
         panel.addView(txt(item.caution,12f,Palette.muted))
         panel.addView(txt("Educational reference only. This guide does not identify the right medicine for a person, set doses, or determine whether medicines can be combined. Confirm the exact ingredient, strength and formulation with the package or a healthcare professional.",11f,Palette.amberInk).apply{setPadding(0,dp(14),0,dp(8))})
