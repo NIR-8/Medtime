@@ -244,6 +244,23 @@ object Alarms {
     fun time(c:Context,s:Int)=LocalTime.parse(prefs(c).getString("time$s",defaults[s])!!)
     fun gap(c:Context)=prefs(c).getInt("gap",10).coerceIn(1,120)
     fun gapEnabled(c:Context)=prefs(c).getBoolean("gap_enabled",true)
+    fun isPaused(c:Context,id:Long,slot:Int)=prefs(c).contains("paused_${id}_${slot}")
+    fun pauseMedicine(c:Context,id:Long,slot:Int,remember:Boolean=false) {
+        if(slot !in 0..2) return
+        val edit=prefs(c).edit()
+        if(remember) edit.putBoolean("remembered_${id}_${slot}",true) else edit.putBoolean("paused_${id}_${slot}",true)
+        edit.apply()
+        val db=Store(c)
+        if(sessionStarted(c,slot)) scheduleSequence(c,slot,false,db)
+        db.close(); MedTimeWidget.updateAll(c)
+    }
+    fun resumeMedicine(c:Context,id:Long,slot:Int) {
+        if(slot !in 0..2) return
+        prefs(c).edit().remove("paused_${id}_${slot}").remove("remembered_${id}_${slot}").apply()
+        val db=Store(c)
+        if(sessionStarted(c,slot)) scheduleSequence(c,slot,false,db)
+        db.close(); MedTimeWidget.updateAll(c)
+    }
     private fun enabled(m:Medicine,s:Int)=when(s){0->m.morning;1->m.afternoon;else->m.evening}
     fun enabledForSession(m:Medicine,s:Int)=enabled(m,s)
     fun refreshAfterPharmacyTaken(c:Context,slot:Int) {
@@ -410,7 +427,7 @@ object Alarms {
         val all=db.all()
         val group=all.filter { enabled(it,slot) && it.category!="PHARMACY" }
         group.forEach { cancelMedicineAlarm(c,it.id,slot) }
-        val pending=group.filter { !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
+        val pending=group.filter { !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") && !isPaused(c,it.id,slot) }
         val edit=prefs(c).edit()
         group.forEach { edit.remove("due_${it.id}_$slot") }
         if(pending.isEmpty()) {
@@ -452,7 +469,7 @@ object Alarms {
         val medicine=all.firstOrNull { it.id==id && enabled(it,slot) }
         val pending=all.filter { enabled(it,slot) && it.category!="PHARMACY" && !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
         val isNext=pending.firstOrNull()?.id==id
-        val deferred=prefs(c).contains("remembered_${id}_${slot}")
+        val deferred=prefs(c).contains("remembered_${id}_${slot}") || isPaused(c,id,slot)
         val done=medicine==null || db.isDone(id,slot) || deferred
         db.close()
         if(medicine!=null && !done && isNext) prefs(c).edit().putLong("lastFired_${id}_$slot",System.currentTimeMillis()).apply()
@@ -462,7 +479,7 @@ object Alarms {
         if(slot !in 0..2) return
         val db=Store(c)
         if(!db.isDone(id,slot)) db.mark(id,slot)
-        prefs(c).edit().remove("remembered_${id}_${slot}").apply()
+        prefs(c).edit().remove("remembered_${id}_${slot}").remove("paused_${id}_${slot}").apply()
         if(sessionStarted(c,slot)) scheduleSequence(c,slot,false,db)
         db.close()
         MedTimeWidget.updateAll(c)
@@ -567,10 +584,7 @@ class ReminderActionReceiver:BroadcastReceiver() {
         val name=i.getStringExtra("name") ?: "Medicine"
         val label=i.getStringExtra("label") ?: "Paused"
         val mealLabel=when(i.getStringExtra("mealTiming")){"BEFORE_FOOD"->"Before food";"AFTER_FOOD"->"After food";else->""}
-        if(label=="Remember later") {
-            Alarms.prefs(c).edit().putString("remembered_${id}_${slot}",name).apply()
-            MedTimeWidget.updateAll(c)
-        }
+        Alarms.pauseMedicine(c,id,slot,label=="Remember later")
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val open=PendingIntent.getActivity(c,800000+(id*10+slot).toInt(),Intent(c,MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -938,6 +952,7 @@ class MainActivity:Activity() {
         titleRow.addView(txt("Your medicines",20f,Palette.ink,true),LinearLayout.LayoutParams(0,-2,1f))
         titleRow.addView(action("+ Add medicine",true){addDialog()})
         root.addView(titleRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(24);bottomMargin=dp(4)})
+        root.addView(action("My medicine library  ·  View all ${medicines.size} medicines"){showMedicineLibrary()},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         if(medicines.isEmpty()){
             val empty=LinearLayout(this).apply{orientation=1;gravity=Gravity.CENTER;setPadding(dp(22),dp(28),dp(22),dp(28));background=shape(Palette.white,20f,Palette.line)}
             empty.addView(txt("＋",32f,Palette.green,true));empty.addView(txt("Start with your first medicine",16f,Palette.ink,true).apply{setPadding(0,dp(8),0,dp(5))})
@@ -1040,6 +1055,39 @@ class MainActivity:Activity() {
         root.addView(privacy,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(22)})
         MedTimeWidget.updateAll(this)
         root.addView(txt("MedTime helps you follow the schedule you enter. Always follow the instructions given by your healthcare professional.",11f,Palette.muted).apply{setPadding(dp(3),dp(12),dp(3),0)})
+    }
+
+    private fun showMedicineLibrary(){
+        val all=db.all()
+        val content=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(8),dp(16),dp(8))}
+        val scroll=ScrollView(this).apply{addView(content);layoutParams=LinearLayout.LayoutParams(-1,dp(480))}
+        fun refresh(){
+            content.removeAllViews()
+            if(all.isEmpty()) content.addView(txt("No medicines added yet.",14f,Palette.muted))
+            all.forEach { medicine ->
+                val card=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(12),dp(12),dp(12));background=shape(Palette.white,14f,Palette.line)}
+                card.addView(txt(medicine.name,16f,Palette.ink,true))
+                card.addView(txt((if(medicine.category=="PHARMACY") "Pharmacy" else "Ayurvedic") + when(medicine.mealTiming){"BEFORE_FOOD"->" • Before food";"AFTER_FOOD"->" • After food";else->""},12f,Palette.muted))
+                listOf("Morning","Afternoon","Evening").forEachIndexed { slot,label ->
+                    val enabled=when(slot){0->medicine.morning;1->medicine.afternoon;else->medicine.evening}
+                    if(enabled){
+                        val paused=Alarms.isPaused(this,medicine.id,slot) || Alarms.prefs(this).contains("remembered_${medicine.id}_${slot}")
+                        val status=if(db.taken(medicine.id,slot)) "Taken" else if(db.missed(medicine.id,slot)) "Missed" else if(paused) "Paused" else "Scheduled"
+                        val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(7),0,0)}
+                        row.addView(txt("$label • $status",12f,if(paused) Palette.amberInk else Palette.muted),LinearLayout.LayoutParams(0,-2,1f))
+                        if(!db.isDone(medicine.id,slot)) row.addView(action(if(paused) "Resume" else "Pause",!paused){if(paused) Alarms.resumeMedicine(this,medicine.id,slot) else Alarms.pauseMedicine(this,medicine.id,slot);refresh();render()})
+                        card.addView(row)
+                    }
+                }
+                val actions=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+                actions.addView(action("Edit"){addDialog(medicine)},LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+                actions.addView(action("Remove"){AlertDialog.Builder(this@MainActivity).setMessage("Remove ${medicine.name}?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->Alarms.cancelMedicine(this@MainActivity,medicine.id);db.remove(medicine.id);render()}.show()},LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(6)})
+                card.addView(actions,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(10)})
+                content.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+            }
+        }
+        refresh()
+        AlertDialog.Builder(this).setTitle("My medicine library").setView(scroll).setPositiveButton("Close",null).show()
     }
 
     private fun checkForUpdates(){
