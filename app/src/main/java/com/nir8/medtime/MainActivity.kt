@@ -905,6 +905,7 @@ class MainActivity:Activity() {
             identity.addView(txt(if(m.category=="PHARMACY") "Pharmacy • grouped session reminder" else "Ayurvedic • sequential reminder",11f,Palette.green).apply{setPadding(0,dp(2),0,0)})
             val method=when(m.method){"DIRECT"->"Directly on tongue";"WATER"->"Mix with water";else->m.instruction.ifBlank{"Custom instructions"}}
             identity.addView(txt(method,12f,Palette.muted).apply{setPadding(0,dp(3),0,0)})
+            when(m.mealTiming){"BEFORE_FOOD"->identity.addView(txt("Before food",12f,Palette.amberInk,true).apply{setPadding(0,dp(4),0,0)});"AFTER_FOOD"->identity.addView(txt("After food",12f,Palette.green,true).apply{setPadding(0,dp(4),0,0)})}
             if(!m.imageUri.isNullOrBlank()) top.addView(ImageView(this).apply{setImageURI(android.net.Uri.parse(m.imageUri));scaleType=ImageView.ScaleType.CENTER_CROP},LinearLayout.LayoutParams(dp(52),dp(52)).apply{marginEnd=dp(10)})
             top.addView(identity,LinearLayout.LayoutParams(0,-2,1f))
             top.addView(TextView(this).apply{text="⋮";textSize=24f;gravity=Gravity.CENTER;setTextColor(Palette.muted);setPadding(dp(8),0,dp(8),0);setOnClickListener{
