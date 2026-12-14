@@ -85,7 +85,8 @@ class CameraActivity : Activity() {
             flashAvailable=chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)==true
             val displayDegrees=when(windowManager.defaultDisplay.rotation){Surface.ROTATION_90->90;Surface.ROTATION_180->180;Surface.ROTATION_270->270;else->0}
             val sensorDegrees=chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
-            jpegRotation=(sensorDegrees-displayDegrees+360)%360
+            jpegRotation=if(chars.get(CameraCharacteristics.LENS_FACING)==CameraCharacteristics.LENS_FACING_FRONT)
+                (sensorDegrees+displayDegrees)%360 else (sensorDegrees-displayDegrees+360)%360
             reader=ImageReader.newInstance(1280,960,android.graphics.ImageFormat.JPEG,2).also{imageReader->
                 imageReader.setOnImageAvailableListener({source->
                     val image=source.acquireNextImage() ?: return@setOnImageAvailableListener
