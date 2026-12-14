@@ -1096,13 +1096,13 @@ class MainActivity:Activity() {
                                     Alarms.schedule(this@MainActivity,true);refresh();render()
                                 }
                             })
-                            intervalRow.addView(action("${Alarms.gap(this)} min"){
+                            intervalRow.addView(action("${Alarms.gap(this)} min",false){
                                 val picker=NumberPicker(this).apply{minValue=1;maxValue=120;value=Alarms.gap(this@MainActivity).coerceIn(1,120);wrapSelectorWheel=false}
                                 AlertDialog.Builder(this).setTitle("Ayurvedic medicine interval")
                                     .setMessage("Minimum waiting time before the next Ayurvedic medicine reminder.")
                                     .setView(picker).setNegativeButton("Cancel",null)
                                     .setPositiveButton("Save"){_,_->Alarms.prefs(this@MainActivity).edit().putInt("gap",picker.value).apply();Alarms.schedule(this@MainActivity,true);refresh();render()}.show()
-                            },false)
+                            })
                             card.addView(intervalRow)
                         }
                         listOf("Morning","Afternoon","Evening").forEachIndexed{slot,label->
