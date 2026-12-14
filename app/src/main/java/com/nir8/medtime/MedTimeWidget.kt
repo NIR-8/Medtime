@@ -72,7 +72,7 @@ class MedTimeWidget : AppWidgetProvider() {
                                     .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                             }
                         (if(prefs.contains("remembered_${m.id}_${slot}")) "↪ REMIND LATER: " else "• ") + "${m.name}" + when(m.mealTiming){"BEFORE_FOOD"->" • Before food";"AFTER_FOOD"->" • After food";else->""} + if(m.category=="PHARMACY") " • together" else if(stamp>0L) "  "+formatter.format(LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(stamp),ZoneId.systemDefault())) else ""
-                    }.joinToString("\n").let { if(it.length>220) it.take(217)+"…" else it }
+                    }.joinToString("\n")
                 })
                 views.setTextViewText(R.id.widget_detail,when {
                     all.isEmpty()->"Tap to open your schedule"

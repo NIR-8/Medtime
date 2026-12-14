@@ -13,6 +13,10 @@ import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.Typeface
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.provider.MediaStore
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -438,7 +442,7 @@ object Alarms {
         val notification=builder.setSmallIcon(R.drawable.ic_notification).setContentTitle("${listOf("Morning","Afternoon","Evening")[slot]} • Pharmacy tablets")
             .setContentText(names).setStyle(Notification.BigTextStyle().bigText(names))
             .setContentIntent(open).setCategory(Notification.CATEGORY_REMINDER).setPriority(Notification.PRIORITY_HIGH)
-            .setOngoing(true).setAutoCancel(false).addAction(android.R.drawable.checkbox_on_background,"All taken",taken).build()
+            .setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true).addAction(android.R.drawable.checkbox_on_background,"All taken",taken).build()
         nm.notify(pharmacyNotificationId(slot),notification)
     }
     @Synchronized fun onAlarmFired(c:Context,id:Long,slot:Int):Boolean {
@@ -659,7 +663,7 @@ class MainActivity:Activity() {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
         render();Alarms.schedule(this)
         requestExactAlarmAccessIfNeeded()
-        VaultSync.restoreAndSync(this) { ok, _ -> if(ok) runOnUiThread { Alarms.schedule(this,true); render() } }
+        VaultSync.restoreAndSync(this) { ok, _ -> if(ok) runOnUiThread { Alarms.schedule(this); render() } }
         root.post { showVaultWelcomeIfNeeded() }
     }
 
@@ -1140,6 +1144,7 @@ class MainActivity:Activity() {
     private var selectedImageUri:String?=null
     private var medicineImagePreview:ImageView?=null
     private var photoToolsContainer:LinearLayout?=null
+    private var pendingCaptureBitmap:Bitmap?=null
     private fun refreshPhotoTools(){photoToolsContainer?.visibility=if(selectedImageUri.isNullOrBlank()) View.GONE else View.VISIBLE}
     private fun addDialog(existing:Medicine?=null){
         selectedImageUri=existing?.imageUri
@@ -1153,36 +1158,42 @@ class MainActivity:Activity() {
         val mealTiming=RadioGroup(this).apply{orientation=1}
         val beforeFood=RadioButton(this).apply{text="Before food";id=201}
         val afterFood=RadioButton(this).apply{text="After food";id=202}
-        val mealUnspecified=RadioButton(this).apply{text="Not specified";id=203}
-        mealTiming.addView(beforeFood);mealTiming.addView(afterFood);mealTiming.addView(mealUnspecified)
-        mealTiming.check(when(existing?.mealTiming){"BEFORE_FOOD"->201;"AFTER_FOOD"->202;else->203})
+        mealTiming.addView(beforeFood);mealTiming.addView(afterFood)
+        mealTiming.check(when(existing?.mealTiming){"BEFORE_FOOD"->201;"AFTER_FOOD"->202;else->-1})
         val note=EditText(this).apply{hint="Dose and instructions (optional)";setText(existing?.instruction.orEmpty())}
         val imagePreview=ImageView(this).apply{layoutParams=LinearLayout.LayoutParams(dp(76),dp(76));scaleType=ImageView.ScaleType.CENTER_CROP;if(!selectedImageUri.isNullOrBlank())setImageURI(android.net.Uri.parse(selectedImageUri))}
         medicineImagePreview=imagePreview
-        val choosePhoto=action("Choose medicine photo"){val pick=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="image/*";addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)};startActivityForResult(pick,41)}
+        val choosePhoto=action("Take photo with camera"){val camera=Intent(MediaStore.ACTION_IMAGE_CAPTURE);if(camera.resolveActivity(packageManager)!=null)startActivityForResult(camera,41)else Toast.makeText(this,"No camera app is available.",Toast.LENGTH_SHORT).show()}
         val photoTools=LinearLayout(this).apply{orientation=1;visibility=if(selectedImageUri.isNullOrBlank()) View.GONE else View.VISIBLE}
         photoToolsContainer=photoTools
         photoTools.addView(action("Remove photo"){selectedImageUri=null;imagePreview.setImageDrawable(null);refreshPhotoTools();Toast.makeText(this,"Photo removed from this medicine.",Toast.LENGTH_SHORT).show()})
         box.addView(txt("Add a clear photo of the medicine. The original image is kept without editing.",11f,Palette.muted))
-        val method=RadioGroup(this).apply{orientation=1}
-        val direct=RadioButton(this).apply{text="Take directly on tongue";id=1}
-        val water=RadioButton(this).apply{text="Mix with water";id=2}
-        val custom=RadioButton(this).apply{text="Custom instructions";id=3}
-        method.addView(direct);method.addView(water);method.addView(custom);method.check(when(existing?.method){"WATER"->2;"CUSTOM"->3;else->1})
+        val methodValue="DIRECT"
         val a=CheckBox(this).apply{text="Morning";isChecked=existing?.morning?:true};val b=CheckBox(this).apply{text="Afternoon";isChecked=existing?.afternoon?:true};val c=CheckBox(this).apply{text="Evening";isChecked=existing?.evening?:true}
-        box.addView(name);box.addView(txt("MEDICINE TYPE",11f,Palette.muted,true));box.addView(category);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(method);box.addView(txt("MEAL TIMING",11f,Palette.muted,true));box.addView(mealTiming);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
-        val d=AlertDialog.Builder(this).setTitle(if(existing==null)"Add medicine" else "Edit medicine").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+        box.addView(name);box.addView(txt("MEDICINE TYPE",11f,Palette.muted,true));box.addView(category);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(txt("MEAL TIMING",11f,Palette.muted,true));box.addView(mealTiming);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
+        val formScroll=ScrollView(this).apply{isFillViewport=false;addView(box,android.widget.FrameLayout.LayoutParams(-1,-2))}
+        val d=AlertDialog.Builder(this).setTitle(if(existing==null)"Add medicine" else "Edit medicine").setView(formScroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         d.setOnShowListener{d.getButton(-1).setOnClickListener{
             if(name.text.toString().isBlank()){name.error="Enter a name";return@setOnClickListener}
             if(!a.isChecked&&!b.isChecked&&!c.isChecked){Toast.makeText(this,"Choose at least one time",Toast.LENGTH_SHORT).show();return@setOnClickListener}
-            val methodValue=when(method.checkedRadioButtonId){2->"WATER";3->"CUSTOM";else->"DIRECT"}
             val categoryValue=if(category.checkedRadioButtonId==102) "PHARMACY" else "AYURVEDIC"
             val mealTimingValue=when(mealTiming.checkedRadioButtonId){201->"BEFORE_FOOD";202->"AFTER_FOOD";else->""}
             if(existing==null) db.add(name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri,categoryValue,mealTimingValue)
             else db.update(existing.id,name.text.toString().trim(),note.text.toString().trim(),methodValue,a.isChecked,b.isChecked,c.isChecked,selectedImageUri,categoryValue,mealTimingValue)
-            d.dismiss();medicineImagePreview=null;photoToolsContainer=null;Alarms.schedule(this,true);render()
+            d.dismiss();medicineImagePreview=null;photoToolsContainer=null;Alarms.schedule(this);render()
         }}
         d.show()
+    }
+    private fun saveCapturedBitmap(bitmap:Bitmap) {
+        try {
+            val dir=File(filesDir,"medicine_photos").apply{mkdirs()}
+            val file=File(dir,"medicine_camera_${System.currentTimeMillis()}.jpg")
+            file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.JPEG,92,it)}
+            selectedImageUri=android.net.Uri.fromFile(file).toString()
+            medicineImagePreview?.setImageURI(android.net.Uri.parse(selectedImageUri))
+            refreshPhotoTools()
+            Toast.makeText(this,"Camera photo added.",Toast.LENGTH_SHORT).show()
+        } catch(e:Exception) { Toast.makeText(this,"Could not save camera photo: ${e.message}",Toast.LENGTH_LONG).show() }
     }
     private fun saveSelectedPhoto(uri:android.net.Uri) {
         try {
@@ -1263,13 +1274,12 @@ class MainActivity:Activity() {
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
         if(resultCode!=RESULT_OK)return
-        val uri=data?.data?:return
         when(requestCode){
-            41->{try{contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}catch(_:Exception){};saveSelectedPhoto(uri)}
-            42->try{writeBackup(uri)}catch(e:Exception){Toast.makeText(this,"Backup failed: ${e.message}",Toast.LENGTH_LONG).show()}
-            43->AlertDialog.Builder(this).setTitle("Restore MedTime backup?")
+            41->{val bitmap=data?.extras?.get("data") as? Bitmap ?: return;saveCapturedBitmap(bitmap)}
+            42->{val uri=data?.data?:return;try{writeBackup(uri)}catch(e:Exception){Toast.makeText(this,"Backup failed: ${e.message}",Toast.LENGTH_LONG).show()}}
+            43->{val uri=data?.data?:return;AlertDialog.Builder(this).setTitle("Restore MedTime backup?")
                 .setMessage("This replaces the medicines currently in this app with the medicines in the selected backup.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Restore"){_,_->try{restoreBackup(uri)}catch(e:Exception){Toast.makeText(this,"Restore failed: ${e.message}",Toast.LENGTH_LONG).show()}}.show()
+                .setNegativeButton("Cancel",null).setPositiveButton("Restore"){_,_->try{restoreBackup(uri)}catch(e:Exception){Toast.makeText(this,"Restore failed: ${e.message}",Toast.LENGTH_LONG).show()}}.show()}
         }
     }
     override fun onDestroy(){medicineImagePreview=null;db.close();super.onDestroy()}
