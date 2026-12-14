@@ -933,6 +933,7 @@ class MainActivity:Activity() {
         root.addView(gapRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
         titleRow.addView(txt("Your medicines",20f,Palette.ink,true),LinearLayout.LayoutParams(0,-2,1f))
+        titleRow.addView(action("Tablet library"){tabletLibraryDialog()})
         titleRow.addView(action("+ Add medicine",true){addDialog()})
         root.addView(titleRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(24);bottomMargin=dp(4)})
         if(medicines.isEmpty()){
@@ -1146,15 +1147,57 @@ class MainActivity:Activity() {
     private var photoToolsContainer:LinearLayout?=null
     private var pendingCaptureBitmap:Bitmap?=null
     private fun refreshPhotoTools(){photoToolsContainer?.visibility=if(selectedImageUri.isNullOrBlank()) View.GONE else View.VISIBLE}
-    private fun addDialog(existing:Medicine?=null){
+    private data class TabletInfo(val name:String,val generic:String,val use:String,val mechanism:String,val caution:String)
+    private val tabletLibrary = listOf(
+        TabletInfo("Paracetamol","Acetaminophen","Used for relief of pain and fever.","Acts mainly in the central nervous system to reduce pain signalling and fever.","Excess doses can cause severe liver injury. Check combination products and follow the package or prescriber's directions."),
+        TabletInfo("Metformin","Metformin hydrochloride","Used with diet and activity to help manage type 2 diabetes.","Reduces glucose production by the liver and improves the body's response to insulin.","Not suitable for everyone, particularly in some kidney or acute illness situations. A clinician should review suitability."),
+        TabletInfo("Pregabalin","Pregabalin","May be prescribed for certain nerve-pain conditions, seizures, and other approved indications depending on the country.","Binds to the alpha-2-delta subunit of voltage-gated calcium channels, reducing release of some excitatory neurotransmitters.","May cause dizziness and sleepiness. Do not stop suddenly without medical advice; dose adjustment may be needed in kidney impairment."),
+        TabletInfo("Cetirizine","Cetirizine hydrochloride","Used to relieve allergy symptoms such as sneezing, itching and runny nose.","Blocks peripheral histamine H1 receptors.","Can cause drowsiness in some people. Check suitability and dose with the label or clinician."),
+        TabletInfo("Amoxicillin","Amoxicillin","An antibiotic used for certain bacterial infections when prescribed.","A penicillin antibiotic that interferes with bacterial cell-wall synthesis.","Does not treat viral infections. Allergy to penicillins and antibiotic stewardship are important; use only as prescribed.")
+    )
+    private fun tabletLibraryDialog(){
+        val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(16),0,dp(16),0)}
+        val search=EditText(this).apply{hint="Search tablet or generic name"}
+        val list=LinearLayout(this).apply{orientation=1}
+        val scroll=ScrollView(this).apply{addView(list)}
+        fun populate(query:String){
+            list.removeAllViews()
+            tabletLibrary.filter{it.name.contains(query,true)||it.generic.contains(query,true)}.forEach{item->
+                list.addView(action(item.name+"  ·  "+item.generic){tabletInfoDialog(item)})
+            }
+            if(list.childCount==0)list.addView(txt("No matching entry in this starter library.",13f,Palette.muted))
+        }
+        search.addTextChangedListener(object:android.text.TextWatcher{
+            override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){populate(s?.toString().orEmpty())}
+            override fun afterTextChanged(s:android.text.Editable?){}
+        })
+        panel.addView(search);panel.addView(scroll,LinearLayout.LayoutParams(-1,dp(300)))
+        populate("")
+        AlertDialog.Builder(this).setTitle("Tablet library").setView(panel).setNegativeButton("Close",null).show()
+    }
+    private fun tabletInfoDialog(item:TabletInfo){
+        val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(18),0,dp(18),0)}
+        panel.addView(txt(item.generic.uppercase(Locale.ROOT),10f,Palette.green,true))
+        panel.addView(txt("Common uses",13f,Palette.ink,true).apply{setPadding(0,dp(12),0,dp(3))})
+        panel.addView(txt(item.use,13f,Palette.muted))
+        panel.addView(txt("How it works",13f,Palette.ink,true).apply{setPadding(0,dp(12),0,dp(3))})
+        panel.addView(txt(item.mechanism,13f,Palette.muted))
+        panel.addView(txt("Important notes",13f,Palette.ink,true).apply{setPadding(0,dp(12),0,dp(3))})
+        panel.addView(txt(item.caution,12f,Palette.muted))
+        AlertDialog.Builder(this).setTitle(item.name).setView(panel).setNegativeButton("Back",null)
+            .setPositiveButton("Add to MedTime"){_,_->addDialog(prefillName=item.name)}.show()
+    }
+
+    private fun addDialog(existing:Medicine?=null, prefillName:String?=null){
         selectedImageUri=existing?.imageUri
         val box=LinearLayout(this).apply{orientation=1;setPadding(dp(18),0,dp(18),0)}
-        val name=EditText(this).apply{hint="Medicine name";setText(existing?.name.orEmpty())}
+        val name=EditText(this).apply{hint="Medicine name";setText(existing?.name ?: prefillName.orEmpty())}
         val category=RadioGroup(this).apply{orientation=1}
         val ayurvedic=RadioButton(this).apply{text="Ayurvedic medicine";id=101}
         val pharmacy=RadioButton(this).apply{text="Pharmacy tablet";id=102}
         category.addView(ayurvedic);category.addView(pharmacy)
-        category.check(if(existing?.category=="PHARMACY")102 else 101)
+        category.check(if(existing?.category=="PHARMACY" || prefillName!=null)102 else 101)
         val mealTiming=RadioGroup(this).apply{orientation=1}
         val beforeFood=RadioButton(this).apply{text="Before food";id=201}
         val afterFood=RadioButton(this).apply{text="After food";id=202}
