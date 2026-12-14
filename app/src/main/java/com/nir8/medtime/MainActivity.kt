@@ -1199,51 +1199,120 @@ class MainActivity:Activity() {
     }
 
     private fun showHistory() {
-        val content=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(8),dp(16),dp(12))}
-        val scroll=ScrollView(this).apply{addView(content);layoutParams=LinearLayout.LayoutParams(-1,dp(520))}
-        val filter=RadioGroup(this).apply{orientation=RadioGroup.HORIZONTAL}
-        listOf("All","Taken","Missed").forEachIndexed{i,label->filter.addView(RadioButton(this).apply{text=label;id=401+i})}
-        filter.check(401)
-        content.addView(filter)
-        val summary=LinearLayout(this).apply{orientation=0}
-        content.addView(summary)
-        val entriesBox=LinearLayout(this).apply{orientation=1}
-        content.addView(entriesBox)
-        fun refresh(){
-            entriesBox.removeAllViews();summary.removeAllViews()
-            val all=db.history()
-            val taken=all.count{it.status=="TAKEN"};val missed=all.count{it.status=="MISSED"}
-            fun metric(value:Int,label:String,color:Int){
-                val tile=LinearLayout(this).apply{orientation=1;setPadding(dp(10),dp(10),dp(10),dp(10));background=shape(Palette.white,12f,Palette.line)}
-                tile.addView(txt(value.toString(),20f,color,true));tile.addView(txt(label,10f,Palette.muted))
-                summary.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(6)})
+        val allEntries = db.history()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+        }
+        val search = EditText(this).apply {
+            hint = "Search medicine history"
+            setSingleLine(true)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = shape(Palette.white, 12f, Palette.line)
+        }
+        val filter = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        listOf("All", "Taken", "Missed").forEachIndexed { index, label ->
+            filter.addView(RadioButton(this).apply { text = label; id = 601 + index })
+        }
+        filter.check(601)
+        val summary = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val entriesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(search, LinearLayout.LayoutParams(-1, dp(48)))
+        content.addView(filter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(entriesBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+        fun refresh() {
+            summary.removeAllViews()
+            entriesBox.removeAllViews()
+            val records = db.history()
+            val taken = records.count { it.status == "TAKEN" }
+            val missed = records.count { it.status == "MISSED" }
+            fun metric(value: Int, label: String) {
+                val tile = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
+                    background = shape(Palette.white, 12f, Palette.line)
+                }
+                tile.addView(txt(value.toString(), 19f, Palette.ink, true))
+                tile.addView(txt(label, 10f, Palette.muted))
+                summary.addView(tile, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
             }
-            metric(all.size,"Recorded",Palette.ink);metric(taken,"Taken",Palette.green);metric(missed,"Missed",Palette.amberInk)
-            val chosen=when(filter.checkedRadioButtonId){402->"TAKEN";403->"MISSED";else->""}
-            val visible=all.filter{chosen.isBlank()||it.status==chosen}
-            if(visible.isEmpty()){
-                entriesBox.addView(txt("No dose history matches this filter in the last six days.",13f,Palette.muted).apply{setPadding(0,dp(16),0,dp(8))})
+            metric(records.size, "Recorded")
+            metric(taken, "Taken")
+            metric(missed, "Missed")
+            val status = when (filter.checkedRadioButtonId) {
+                602 -> "TAKEN"
+                603 -> "MISSED"
+                else -> ""
+            }
+            val query = search.text.toString().trim()
+            val visible = records.filter {
+                (status.isBlank() || it.status == status) &&
+                    (query.isBlank() || it.name.contains(query, ignoreCase = true))
+            }
+            if (visible.isEmpty()) {
+                entriesBox.addView(txt(
+                    if (records.isEmpty()) "No doses have been recorded in the last six days."
+                    else "No history entries match this search or filter.",
+                    13f, Palette.muted
+                ).apply { setPadding(0, dp(18), 0, dp(8)) })
                 return
             }
-            visible.groupBy{it.day}.toSortedMap(compareByDescending{it}).forEach{(day,items)->
-                val date=try{LocalDate.parse(day).format(DateTimeFormatter.ofPattern("EEE, d MMM",Locale.getDefault()))}catch(_:Exception){day}
-                entriesBox.addView(txt(date,12f,Palette.green,true).apply{setPadding(0,dp(16),0,dp(7))})
-                items.sortedByDescending{it.eventAt}.forEach{entry->
-                    val slot=listOf("Morning","Afternoon","Evening").getOrElse(entry.slot){"Dose"}
-                    val time=if(entry.eventAt>0)java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(entry.eventAt)) else "Time not recorded"
-                    val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(11),dp(10),dp(11),dp(10));background=shape(Palette.white,12f,Palette.line)}
-                    val details=LinearLayout(this).apply{orientation=1}
-                    details.addView(txt(entry.name,14f,Palette.ink,true))
-                    details.addView(txt("$slot  •  $time",11f,Palette.muted).apply{setPadding(0,dp(3),0,0)})
-                    row.addView(details,LinearLayout.LayoutParams(0,-2,1f))
-                    row.addView(txt(if(entry.status=="TAKEN")"TAKEN" else "MISSED",10f,if(entry.status=="TAKEN")Palette.green else Palette.amberInk,true))
-                    entriesBox.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+            visible.groupBy { it.day }.toSortedMap(compareByDescending { it }).forEach { (day, items) ->
+                val dateLabel = try {
+                    LocalDate.parse(day).format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault()))
+                } catch (_: Exception) { day }
+                entriesBox.addView(txt(dateLabel, 12f, Palette.green, true).apply {
+                    setPadding(0, dp(14), 0, dp(7))
+                })
+                items.sortedByDescending { it.eventAt }.forEach { entry ->
+                    val session = listOf("Morning", "Afternoon", "Evening").getOrElse(entry.slot) { "Dose" }
+                    val eventTime = if (entry.eventAt > 0L)
+                        java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(entry.eventAt))
+                    else "Time not recorded"
+                    val row = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(12), dp(11), dp(12), dp(11))
+                        background = shape(Palette.white, 12f, Palette.line)
+                    }
+                    val details = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    details.addView(txt(entry.name, 14f, Palette.ink, true))
+                    details.addView(txt(session + "  •  " + eventTime, 11f, Palette.muted).apply {
+                        setPadding(0, dp(3), 0, 0)
+                    })
+                    row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                    val isTaken = entry.status == "TAKEN"
+                    row.addView(txt(if (isTaken) "TAKEN" else "MISSED", 10f,
+                        if (isTaken) Palette.green else Palette.amberInk, true))
+                    entriesBox.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                        bottomMargin = dp(6)
+                    })
                 }
             }
         }
-        filter.setOnCheckedChangeListener{_,_->refresh()}
+        filter.setOnCheckedChangeListener { _, _ -> refresh() }
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { refresh() }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
         refresh()
-        AlertDialog.Builder(this).setTitle("Dose history · last 6 days").setView(scroll).setPositiveButton("Close",null).show()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Dose history · last 6 days")
+            .setView(ScrollView(this).apply {
+                isFillViewport = true
+                addView(content)
+            })
+            .setPositiveButton("Close", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.window?.setLayout(
+                android.view.WindowManager.LayoutParams.MATCH_PARENT,
+                android.view.WindowManager.LayoutParams.MATCH_PARENT
+            )
+        }
+        dialog.show()
     }
     private var selectedImageUri:String?=null
     private var medicineImagePreview:ImageView?=null
