@@ -29,6 +29,8 @@ class AlarmScreenActivity:Activity() {
         window.navigationBarColor=Color.rgb(24,59,50)
         val id=intent.getLongExtra("id",-1L)
         val slot=intent.getIntExtra("slot",0).coerceIn(0,2)
+        // Once the full-screen alarm is visible, clear its shade/status-bar entry.
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt())
         val name=intent.getStringExtra("name") ?: "Medicine"
         val instruction=intent.getStringExtra("instruction").orEmpty()
         val mealTiming=intent.getStringExtra("mealTiming").orEmpty()

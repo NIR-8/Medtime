@@ -1,0 +1,174 @@
+package com.nir8.medtime
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.media.ImageReader
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Gravity
+import android.view.Surface
+import android.view.TextureView
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Arrays
+
+/** In-app medicine photo capture: torch remains enabled while preview is active. */
+class CameraActivity : Activity() {
+    private lateinit var preview: TextureView
+    private var camera: CameraDevice?=null
+    private var session: CameraCaptureSession?=null
+    private var reader: ImageReader?=null
+    private var thread: HandlerThread?=null
+    private var handler: Handler?=null
+    private var cameraId: String?=null
+    private var flashAvailable=false
+    private var capturing=false
+
+    override fun onCreate(state:Bundle?){
+        super.onCreate(state)
+        window.statusBarColor=Color.BLACK
+        window.navigationBarColor=Color.BLACK
+        val root=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
+        preview=TextureView(this)
+        root.addView(preview,FrameLayout.LayoutParams(-1,-1))
+        root.addView(AlignmentGuide(this),FrameLayout.LayoutParams(-1,-1))
+        val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(20,18,20,24);setBackgroundColor(0xAA000000.toInt())}
+        controls.addView(TextView(this).apply{text="Keep the medicine strip inside the guide";textSize=14f;setTextColor(Color.WHITE);gravity=Gravity.CENTER})
+        controls.addView(Button(this).apply{text="CAPTURE PHOTO";isAllCaps=false;setOnClickListener{capture()}},LinearLayout.LayoutParams(-1,56).apply{topMargin=14})
+        controls.addView(Button(this).apply{text="Cancel";isAllCaps=false;setOnClickListener{setResult(RESULT_CANCELED);finish()}},LinearLayout.LayoutParams(-1,48).apply{topMargin=6})
+        root.addView(controls,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
+        setContentView(root)
+        preview.surfaceTextureListener=object:TextureView.SurfaceTextureListener{
+            override fun onSurfaceTextureAvailable(surface:SurfaceTexture,width:Int,height:Int){openCamera()}
+            override fun onSurfaceTextureSizeChanged(surface:SurfaceTexture,width:Int,height:Int){}
+            override fun onSurfaceTextureDestroyed(surface:SurfaceTexture):Boolean=true
+            override fun onSurfaceTextureUpdated(surface:SurfaceTexture){}
+        }
+    }
+
+    override fun onResume(){super.onResume();startThread();if(::preview.isInitialized && preview.isAvailable) openCamera()}
+    override fun onPause(){closeCamera();stopThread();super.onPause()}
+    private fun startThread(){if(thread==null){thread=HandlerThread("MedTimeCamera").also{it.start()};handler=Handler(thread!!.looper)}}
+    private fun stopThread(){thread?.quitSafely();try{thread?.join()}catch(_:InterruptedException){};thread=null;handler=null}
+
+    private fun openCamera(){
+        if(isFinishing || camera!=null || !preview.isAvailable) return
+        if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.CAMERA),71);return}
+        try{
+            val manager=getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            cameraId=manager.cameraIdList.firstOrNull{id->manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING)==CameraCharacteristics.LENS_FACING_BACK} ?: manager.cameraIdList.firstOrNull()
+            val id=cameraId ?: throw IllegalStateException("No camera is available")
+            val chars=manager.getCameraCharacteristics(id)
+            flashAvailable=chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)==true
+            reader=ImageReader.newInstance(1280,960,android.graphics.ImageFormat.JPEG,2).also{imageReader->
+                imageReader.setOnImageAvailableListener({source->
+                    val image=source.acquireNextImage() ?: return@setOnImageAvailableListener
+                    try{
+                        val buffer=image.planes[0].buffer
+                        val bytes=ByteArray(buffer.remaining());buffer.get(bytes)
+                        val folder=File(filesDir,"medicine_photos").apply{mkdirs()}
+                        val file=File(folder,"medicine_camera_${System.currentTimeMillis()}.jpg")
+                        FileOutputStream(file).use{it.write(bytes)}
+                        runOnUiThread{setResult(RESULT_OK,Intent().putExtra("image_uri",android.net.Uri.fromFile(file).toString()));finish()}
+                    }catch(e:Exception){runOnUiThread{capturing=false;Toast.makeText(this,"Could not save photo: ${e.message}",Toast.LENGTH_LONG).show()}}
+                    finally{image.close()}
+                },handler)
+            }
+            manager.openCamera(id,object:CameraDevice.StateCallback(){
+                override fun onOpened(device:CameraDevice){camera=device;createPreviewSession()}
+                override fun onDisconnected(device:CameraDevice){device.close();camera=null}
+                override fun onError(device:CameraDevice,error:Int){device.close();camera=null;runOnUiThread{Toast.makeText(this@CameraActivity,"Camera could not start.",Toast.LENGTH_LONG).show();finish()}}
+            },handler)
+        }catch(e:Exception){Toast.makeText(this,"Camera unavailable: ${e.message}",Toast.LENGTH_LONG).show();finish()}
+    }
+
+    private fun createPreviewSession(){
+        val device=camera ?: return
+        val texture=preview.surfaceTexture ?: return
+        val output=reader ?: return
+        texture.setDefaultBufferSize(1280,960)
+        val surface=Surface(texture)
+        try{
+            device.createCaptureSession(Arrays.asList(surface,output.surface),object:CameraCaptureSession.StateCallback(){
+                override fun onConfigured(value:CameraCaptureSession){
+                    session=value
+                    try{
+                        val request=device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply{
+                            addTarget(surface)
+                            set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO)
+                            if(flashAvailable) set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_TORCH)
+                        }.build()
+                        value.setRepeatingRequest(request,null,handler)
+                    }catch(e:Exception){Toast.makeText(this@CameraActivity,"Could not start camera preview.",Toast.LENGTH_SHORT).show()}
+                }
+                override fun onConfigureFailed(value:CameraCaptureSession){Toast.makeText(this@CameraActivity,"Camera preview setup failed.",Toast.LENGTH_SHORT).show()}
+            },handler)
+        }catch(e:Exception){Toast.makeText(this,"Camera preview failed: ${e.message}",Toast.LENGTH_LONG).show()}
+    }
+
+    private fun capture(){
+        if(capturing) return
+        val device=camera ?: return
+        val active=session ?: return
+        val output=reader ?: return
+        try{
+            capturing=true
+            val request=device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply{
+                addTarget(output.surface)
+                set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO)
+                if(flashAvailable) set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_TORCH)
+                set(CaptureRequest.JPEG_ORIENTATION,90)
+            }.build()
+            active.capture(request,object:CameraCaptureSession.CaptureCallback(){
+                override fun onCaptureFailed(s:CameraCaptureSession,r:CaptureRequest,f:android.hardware.camera2.CaptureFailure){capturing=false;runOnUiThread{Toast.makeText(this@CameraActivity,"Photo capture failed. Try again.",Toast.LENGTH_SHORT).show()}}
+            },handler)
+        }catch(e:Exception){capturing=false;Toast.makeText(this,"Could not capture photo: ${e.message}",Toast.LENGTH_LONG).show()}
+    }
+
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==71 && grantResults.firstOrNull()==PackageManager.PERMISSION_GRANTED) openCamera()
+        else if(requestCode==71){Toast.makeText(this,"Camera permission is needed to take a medicine photo.",Toast.LENGTH_LONG).show();finish()}
+    }
+
+    private fun closeCamera(){
+        try{session?.close()}catch(_:Exception){};session=null
+        try{camera?.close()}catch(_:Exception){};camera=null
+        try{reader?.close()}catch(_:Exception){};reader=null
+    }
+
+    private class AlignmentGuide(context:Context):android.view.View(context){
+        private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun onDraw(canvas:Canvas){
+            super.onDraw(canvas)
+            val left=width*0.09f;val right=width*0.91f;val top=height*0.31f;val bottom=height*0.68f
+            paint.color=0xDFFFFFFF.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=dp(2).toFloat()
+            canvas.drawRoundRect(RectF(left,top,right,bottom),dp(18).toFloat(),dp(18).toFloat(),paint)
+            paint.color=0x99FFFFFF.toInt();paint.strokeWidth=dp(1).toFloat()
+            canvas.drawLine((left+right)/2,top,(left+right)/2,bottom,paint)
+            canvas.drawLine(left,(top+bottom)/2,right,(top+bottom)/2,paint)
+            paint.style=Paint.Style.FILL;paint.textSize=dp(12).toFloat();paint.textAlign=Paint.Align.CENTER
+            canvas.drawText("ALIGN MEDICINE STRIP",width/2f,top-dp(12),paint)
+        }
+        private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
+    }
+}
