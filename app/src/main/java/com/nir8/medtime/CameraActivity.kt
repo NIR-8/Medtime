@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
@@ -41,6 +44,7 @@ class CameraActivity : Activity() {
     private var handler: Handler?=null
     private var cameraId: String?=null
     private var flashAvailable=false
+    private var jpegRotation=90
     private var capturing=false
 
     override fun onCreate(state:Bundle?){
@@ -52,7 +56,7 @@ class CameraActivity : Activity() {
         root.addView(preview,FrameLayout.LayoutParams(-1,-1))
         root.addView(AlignmentGuide(this),FrameLayout.LayoutParams(-1,-1))
         val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(20,18,20,24);setBackgroundColor(0xAA000000.toInt())}
-        controls.addView(TextView(this).apply{text="Keep the medicine strip inside the guide";textSize=14f;setTextColor(Color.WHITE);gravity=Gravity.CENTER})
+        controls.addView(TextView(this).apply{text="Keep the full medicine strip inside the horizontal frame";textSize=14f;setTextColor(Color.WHITE);gravity=Gravity.CENTER})
         controls.addView(Button(this).apply{text="CAPTURE PHOTO";isAllCaps=false;setOnClickListener{capture()}},LinearLayout.LayoutParams(-1,56).apply{topMargin=14})
         controls.addView(Button(this).apply{text="Cancel";isAllCaps=false;setOnClickListener{setResult(RESULT_CANCELED);finish()}},LinearLayout.LayoutParams(-1,48).apply{topMargin=6})
         root.addView(controls,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
@@ -79,15 +83,33 @@ class CameraActivity : Activity() {
             val id=cameraId ?: throw IllegalStateException("No camera is available")
             val chars=manager.getCameraCharacteristics(id)
             flashAvailable=chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE)==true
+            val displayDegrees=when(windowManager.defaultDisplay.rotation){Surface.ROTATION_90->90;Surface.ROTATION_180->180;Surface.ROTATION_270->270;else->0}
+            val sensorDegrees=chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+            jpegRotation=if(chars.get(CameraCharacteristics.LENS_FACING)==CameraCharacteristics.LENS_FACING_FRONT)
+                (sensorDegrees+displayDegrees)%360 else (sensorDegrees-displayDegrees+360)%360
             reader=ImageReader.newInstance(1280,960,android.graphics.ImageFormat.JPEG,2).also{imageReader->
                 imageReader.setOnImageAvailableListener({source->
                     val image=source.acquireNextImage() ?: return@setOnImageAvailableListener
                     try{
                         val buffer=image.planes[0].buffer
                         val bytes=ByteArray(buffer.remaining());buffer.get(bytes)
+                        val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+                            ?: throw IllegalStateException("Captured image could not be decoded")
+                        val upright=Bitmap.createBitmap(decoded,0,0,decoded.width,decoded.height,Matrix().apply{postRotate(jpegRotation.toFloat())},true)
+                        if(upright!==decoded) decoded.recycle()
+                        val targetRatio=2.0f
+                        val crop=if(upright.width.toFloat()/upright.height>targetRatio) {
+                            val cropWidth=(upright.height*targetRatio).toInt().coerceIn(1,upright.width)
+                            Bitmap.createBitmap(upright,(upright.width-cropWidth)/2,0,cropWidth,upright.height)
+                        } else {
+                            val cropHeight=(upright.width/targetRatio).toInt().coerceIn(1,upright.height)
+                            Bitmap.createBitmap(upright,0,(upright.height-cropHeight)/2,upright.width,cropHeight)
+                        }
+                        if(crop!==upright) upright.recycle()
                         val folder=File(filesDir,"medicine_photos").apply{mkdirs()}
                         val file=File(folder,"medicine_camera_${System.currentTimeMillis()}.jpg")
-                        FileOutputStream(file).use{it.write(bytes)}
+                        FileOutputStream(file).use{crop.compress(Bitmap.CompressFormat.JPEG,92,it)}
+                        crop.recycle()
                         runOnUiThread{setResult(RESULT_OK,Intent().putExtra("image_uri",android.net.Uri.fromFile(file).toString()));finish()}
                     }catch(e:Exception){runOnUiThread{capturing=false;Toast.makeText(this,"Could not save photo: ${e.message}",Toast.LENGTH_LONG).show()}}
                     finally{image.close()}
@@ -136,7 +158,7 @@ class CameraActivity : Activity() {
                 addTarget(output.surface)
                 set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO)
                 if(flashAvailable) set(CaptureRequest.FLASH_MODE,CaptureRequest.FLASH_MODE_TORCH)
-                set(CaptureRequest.JPEG_ORIENTATION,90)
+                set(CaptureRequest.JPEG_ORIENTATION,jpegRotation)
             }.build()
             active.capture(request,object:CameraCaptureSession.CaptureCallback(){
                 override fun onCaptureFailed(s:CameraCaptureSession,r:CaptureRequest,f:android.hardware.camera2.CaptureFailure){capturing=false;runOnUiThread{Toast.makeText(this@CameraActivity,"Photo capture failed. Try again.",Toast.LENGTH_SHORT).show()}}
@@ -160,14 +182,17 @@ class CameraActivity : Activity() {
         private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(canvas:Canvas){
             super.onDraw(canvas)
-            val left=width*0.09f;val right=width*0.91f;val top=height*0.31f;val bottom=height*0.68f
+            val frameWidth=width*0.86f
+            val frameHeight=frameWidth/2f
+            val left=(width-frameWidth)/2f;val right=left+frameWidth
+            val top=(height-frameHeight)/2f;val bottom=top+frameHeight
             paint.color=0xDFFFFFFF.toInt();paint.style=Paint.Style.STROKE;paint.strokeWidth=dp(2).toFloat()
-            canvas.drawRoundRect(RectF(left,top,right,bottom),dp(18).toFloat(),dp(18).toFloat(),paint)
+            canvas.drawRoundRect(RectF(left,top,right,bottom),dp(14).toFloat(),dp(14).toFloat(),paint)
             paint.color=0x99FFFFFF.toInt();paint.strokeWidth=dp(1).toFloat()
             canvas.drawLine((left+right)/2,top,(left+right)/2,bottom,paint)
             canvas.drawLine(left,(top+bottom)/2,right,(top+bottom)/2,paint)
             paint.style=Paint.Style.FILL;paint.textSize=dp(12).toFloat();paint.textAlign=Paint.Align.CENTER
-            canvas.drawText("ALIGN MEDICINE STRIP",width/2f,top-dp(12),paint)
+            canvas.drawText("HORIZONTAL MEDICINE STRIP",width/2f,top-dp(12),paint)
         }
         private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
     }

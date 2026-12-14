@@ -17,8 +17,8 @@ android {
         applicationId = "com.nir8.medtime"
         minSdk = 23
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.7.3"
+        versionCode = 25
+        versionName = "1.7.4"
     }
     buildTypes {
         getByName("debug") {
