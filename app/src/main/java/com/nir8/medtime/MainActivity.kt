@@ -1077,7 +1077,7 @@ class MainActivity:Activity() {
             val ayurvedicCount=all.count{it.category!="PHARMACY"}
             val pharmacyCount=all.count{it.category=="PHARMACY"}
             summary.text="${all.size} medicines  •  ${ayurvedicCount} Ayurvedic  •  ${pharmacyCount} Pharmacy"
-            if(selected!=303 && ayurvedicCount>0) {
+            if(selected!=303 && filtered.any{it.category!="PHARMACY"}) {
                 val intervalCard=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(11),dp(12),dp(11));background=shape(Palette.mint,14f)}
                 val intervalHeader=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
                 val intervalCopy=LinearLayout(this).apply{orientation=1}
