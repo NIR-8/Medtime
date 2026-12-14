@@ -450,9 +450,20 @@ object Alarms {
         val isNext=pending.firstOrNull()?.id==id
         val deferred=prefs(c).contains("remembered_${id}_${slot}")
         val done=medicine==null || db.isDone(id,slot) || deferred
+        val now=System.currentTimeMillis()
+        val due=prefs(c).getLong("due_${id}_$slot",0L)
+        val lastFired=prefs(c).getLong("lastFired_${id}_$slot",0L)
+        // Ignore stale/duplicate PendingIntents. A notification may only appear
+        // when its persisted due time has arrived and it has not already fired.
+        if(medicine!=null && !done && isNext && due>now) {
+            scheduleAt(c,medicine,slot,due)
+            db.close()
+            return false
+        }
+        val validDue=due>0L && now>=due && lastFired<due
         db.close()
-        if(medicine!=null && !done && isNext) prefs(c).edit().putLong("lastFired_${id}_$slot",System.currentTimeMillis()).apply()
-        return medicine!=null && !done && isNext
+        if(medicine!=null && !done && isNext && validDue) prefs(c).edit().putLong("lastFired_${id}_$slot",now).apply()
+        return medicine!=null && !done && isNext && validDue
     }
     fun afterTaken(c:Context,id:Long,slot:Int) {
         if(slot !in 0..2) return
