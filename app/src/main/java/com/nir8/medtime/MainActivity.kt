@@ -478,7 +478,10 @@ object Alarms {
     }
     fun afterUndo(c:Context,id:Long) {
         val db=Store(c)
-        for(slot in 0..2) if(sessionStarted(c,slot)) scheduleSequence(c,slot,true,db)
+        // Undo restores the dose to the pending queue; it must not restart the
+        // queue with firstNow=true, which would fire the restored dose immediately.
+        // Re-anchor it to the most recent recorded dose and honour the configured gap.
+        for(slot in 0..2) if(sessionStarted(c,slot)) scheduleSequence(c,slot,false,db)
         db.close()
         MedTimeWidget.updateAll(c)
     }
