@@ -1226,12 +1226,12 @@ class MainActivity:Activity() {
             for(slot in 0..2) Alarms.prefs(this).edit().remove("nextAt_$slot").remove("nextId_$slot").apply()
             Alarms.schedule(this,true);updateAyurvedicGapText()
         }
+        val ayurvedicGapValueText=txt("${Alarms.gap(this)} minutes",13f,Palette.ink,true)
         val ayurvedicGapValue=action("${Alarms.gap(this)} minutes"){
             val picker=NumberPicker(this).apply{minValue=1;maxValue=120;value=Alarms.gap(this@MainActivity);wrapSelectorWheel=false}
             AlertDialog.Builder(this).setTitle("Minimum interval between Ayurvedic medicines").setMessage("Choose the waiting time after one Ayurvedic medicine before the next Ayurvedic reminder.").setView(picker)
                 .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->Alarms.prefs(this).edit().putInt("gap",picker.value).apply();Alarms.schedule(this,true);ayurvedicGapValueText.text="${picker.value} minutes";updateAyurvedicGapText()}.show()
         }
-        val ayurvedicGapValueText=txt("${Alarms.gap(this)} minutes",13f,Palette.ink,true)
         ayurvedicGapBox.addView(ayurvedicGapSwitch);ayurvedicGapBox.addView(ayurvedicGapDetail);ayurvedicGapBox.addView(ayurvedicGapValueText);ayurvedicGapBox.addView(ayurvedicGapValue)
         category.setOnCheckedChangeListener { _,checkedId -> ayurvedicGapBox.visibility=if(checkedId==101) View.VISIBLE else View.GONE }
         val note=EditText(this).apply{hint="Dose and instructions (optional)";setText(existing?.instruction.orEmpty())}
