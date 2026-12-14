@@ -1216,7 +1216,7 @@ class MainActivity:Activity() {
         val note=EditText(this).apply{hint="Dose and instructions (optional)";setText(existing?.instruction.orEmpty())}
         val imagePreview=ImageView(this).apply{layoutParams=LinearLayout.LayoutParams(dp(76),dp(76));scaleType=ImageView.ScaleType.CENTER_CROP;if(!selectedImageUri.isNullOrBlank())setImageURI(android.net.Uri.parse(selectedImageUri))}
         medicineImagePreview=imagePreview
-        val choosePhoto=action("Take photo with camera"){val camera=Intent(MediaStore.ACTION_IMAGE_CAPTURE);if(camera.resolveActivity(packageManager)!=null)startActivityForResult(camera,41)else Toast.makeText(this,"No camera app is available.",Toast.LENGTH_SHORT).show()}
+        val choosePhoto=action("Take photo with camera"){startActivityForResult(Intent(this,CameraActivity::class.java),44)}
         val photoTools=LinearLayout(this).apply{orientation=1;visibility=if(selectedImageUri.isNullOrBlank()) View.GONE else View.VISIBLE}
         photoToolsContainer=photoTools
         photoTools.addView(action("Remove photo"){selectedImageUri=null;imagePreview.setImageDrawable(null);refreshPhotoTools();Toast.makeText(this,"Photo removed from this medicine.",Toast.LENGTH_SHORT).show()})
@@ -1329,6 +1329,7 @@ class MainActivity:Activity() {
         if(resultCode!=RESULT_OK)return
         when(requestCode){
             41->{val bitmap=data?.extras?.get("data") as? Bitmap ?: return;saveCapturedBitmap(bitmap)}
+            44->{val image=data?.getStringExtra("image_uri") ?: return;saveSelectedPhoto(android.net.Uri.parse(image))}
             42->{val uri=data?.data?:return;try{writeBackup(uri)}catch(e:Exception){Toast.makeText(this,"Backup failed: ${e.message}",Toast.LENGTH_LONG).show()}}
             43->{val uri=data?.data?:return;AlertDialog.Builder(this).setTitle("Restore MedTime backup?")
                 .setMessage("This replaces the medicines currently in this app with the medicines in the selected backup.")
