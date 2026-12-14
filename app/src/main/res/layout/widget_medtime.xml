@@ -5,7 +5,7 @@
     <TextView android:id="@+id/widget_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="MEDTIME • DAILY PROGRESS" android:textColor="#BBD5C7" android:textSize="11sp" android:textStyle="bold" />
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:paddingTop="9dp" android:paddingBottom="5dp">
         <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="SESSION" android:textColor="#BBD5C7" android:textSize="9sp" android:textStyle="bold" />
-        <TextView android:layout_width="54dp" android:layout_height="wrap_content" android:gravity="center" android:text="DONE" android:textColor="#BBD5C7" android:textSize="9sp" android:textStyle="bold" />
+        <TextView android:layout_width="54dp" android:layout_height="wrap_content" android:gravity="center" android:text="TAKEN" android:textColor="#BBD5C7" android:textSize="9sp" android:textStyle="bold" />
         <TextView android:layout_width="74dp" android:layout_height="wrap_content" android:gravity="center" android:text="PROGRESS" android:textColor="#BBD5C7" android:textSize="9sp" android:textStyle="bold" />
     </LinearLayout>
     <LinearLayout android:id="@+id/widget_morning" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="9dp" android:background="#315A4C">
