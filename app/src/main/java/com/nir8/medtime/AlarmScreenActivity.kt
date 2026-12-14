@@ -110,7 +110,7 @@ class AlarmScreenActivity:Activity() {
             setTextColor(Color.WHITE)
             backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(55,91,78))
             minHeight=dp(50)
-            setOnClickListener { pauseAlarm(id,slot,name,"Paused") }
+            setOnClickListener { pauseAlarm(id,slot,name,"Paused",mealTiming) }
         }
         actions.addView(pause,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(8)})
         val remember=Button(this).apply {
@@ -119,17 +119,17 @@ class AlarmScreenActivity:Activity() {
             setTextColor(green)
             backgroundTintList=android.content.res.ColorStateList.valueOf(Color.rgb(226,238,231))
             minHeight=dp(50)
-            setOnClickListener { pauseAlarm(id,slot,name,"Remember later") }
+            setOnClickListener { pauseAlarm(id,slot,name,"Remember later",mealTiming) }
         }
         actions.addView(remember,LinearLayout.LayoutParams(-1,dp(50)).apply{topMargin=dp(8)})
         screen.addView(actions,LinearLayout.LayoutParams(-1,-2))
         setContentView(screen)
     }
 
-    private fun pauseAlarm(id:Long,slot:Int,name:String,label:String) {
+    private fun pauseAlarm(id:Long,slot:Int,name:String,label:String,mealTiming:String) {
         if(id>0L) {
             sendBroadcast(Intent(this,ReminderActionReceiver::class.java)
-                .putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label",label))
+                .putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label",label).putExtra("mealTiming",mealTiming))
         }
         finish()
     }
