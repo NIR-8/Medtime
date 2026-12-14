@@ -539,7 +539,7 @@ class ReminderReceiver: BroadcastReceiver() {
             Intent(c,MainActivity::class.java),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val takenIntent=Intent(c,TakenReceiver::class.java).setAction("com.nir8.medtime.ACTION_TAKEN").setData(android.net.Uri.parse("medtime://taken/$id/$slot")).putExtra("id",id).putExtra("slot",slot)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),takenIntent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val pause=PendingIntent.getBroadcast(c,910000+(id*10+slot).toInt(),Intent(c,ReminderActionReceiver::class.java).putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label","Paused"),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val pause=PendingIntent.getBroadcast(c,910000+(id*10+slot).toInt(),Intent(c,ReminderActionReceiver::class.java).putExtra("id",id).putExtra("slot",slot).putExtra("name",name).putExtra("label","Paused").putExtra("mealTiming",medicine?.mealTiming ?: ""),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val b=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_alarm_v3") else Notification.Builder(c)
         nm.notify((id*10+slot).toInt(),b.setSmallIcon(R.drawable.ic_notification).setContentTitle("$name • ${listOf("Morning","Afternoon","Evening")[slot]}")
             .setContentText(instruction.ifBlank{"Time for your medicine"} + if(mealLabel.isBlank()) "" else " • $mealLabel").setContentIntent(fullScreen)
@@ -559,6 +559,7 @@ class ReminderActionReceiver:BroadcastReceiver() {
         AlarmAudio.stopIfNoActive(c)
         val name=i.getStringExtra("name") ?: "Medicine"
         val label=i.getStringExtra("label") ?: "Paused"
+        val mealLabel=when(i.getStringExtra("mealTiming")){"BEFORE_FOOD"->"Before food";"AFTER_FOOD"->"After food";else->""}
         if(label=="Remember later") {
             Alarms.prefs(c).edit().putString("remembered_${id}_${slot}",name).apply()
             MedTimeWidget.updateAll(c)
@@ -573,7 +574,7 @@ class ReminderActionReceiver:BroadcastReceiver() {
         MedTimeWidget.updateAll(c)
         nm.notify((id*10+slot).toInt(),builder.setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("$name • reminder")
-            .setContentText(if(label=="Remember later") "Saved for later. Tap to open MedTime when convenient." else "Paused. This reminder will stay here until you mark it taken.")
+            .setContentText((if(label=="Remember later") "Saved for later. Tap to open MedTime when convenient." else "Paused. This reminder will stay here until you mark it taken.") + if(mealLabel.isBlank()) "" else " • $mealLabel")
             .setContentIntent(open).setCategory(Notification.CATEGORY_REMINDER)
             .setPriority(Notification.PRIORITY_DEFAULT).setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true).setAutoCancel(false)
