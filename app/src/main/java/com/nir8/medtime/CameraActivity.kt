@@ -46,6 +46,7 @@ class CameraActivity : Activity() {
     private var flashAvailable=false
     private var jpegRotation=90
     private var capturing=false
+    @Volatile private var resumed=false
 
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
@@ -69,8 +70,32 @@ class CameraActivity : Activity() {
         }
     }
 
-    override fun onResume(){super.onResume();startThread();if(::preview.isInitialized && preview.isAvailable) openCamera()}
-    override fun onPause(){closeCamera();stopThread();super.onPause()}
+    override fun onResume(){
+        super.onResume()
+        resumed=true
+        startThread()
+        if(::preview.isInitialized && preview.isAvailable) openCamera()
+    }
+    override fun onPause(){
+        resumed=false
+        forceTorchOff()
+        closeCamera()
+        stopThread()
+        super.onPause()
+    }
+    override fun onDestroy(){
+        resumed=false
+        forceTorchOff()
+        closeCamera()
+        super.onDestroy()
+    }
+    private fun forceTorchOff(){
+        val id=cameraId ?: return
+        try {
+            val manager=getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            if(flashAvailable) manager.setTorchMode(id,false)
+        } catch(_:Exception) {}
+    }
     private fun startThread(){if(thread==null){thread=HandlerThread("MedTimeCamera").also{it.start()};handler=Handler(thread!!.looper)}}
     private fun stopThread(){thread?.quitSafely();try{thread?.join()}catch(_:InterruptedException){};thread=null;handler=null}
 
@@ -116,9 +141,26 @@ class CameraActivity : Activity() {
                 },handler)
             }
             manager.openCamera(id,object:CameraDevice.StateCallback(){
-                override fun onOpened(device:CameraDevice){camera=device;createPreviewSession()}
-                override fun onDisconnected(device:CameraDevice){device.close();camera=null}
-                override fun onError(device:CameraDevice,error:Int){device.close();camera=null;runOnUiThread{Toast.makeText(this@CameraActivity,"Camera could not start.",Toast.LENGTH_LONG).show();finish()}}
+                override fun onOpened(device:CameraDevice){
+                    if(!resumed || isFinishing){
+                        try{device.close()}catch(_:Exception){}
+                        forceTorchOff()
+                        return
+                    }
+                    camera=device
+                    createPreviewSession()
+                }
+                override fun onDisconnected(device:CameraDevice){
+                    try{device.close()}catch(_:Exception){}
+                    if(camera===device) camera=null
+                    forceTorchOff()
+                }
+                override fun onError(device:CameraDevice,error:Int){
+                    try{device.close()}catch(_:Exception){}
+                    if(camera===device) camera=null
+                    forceTorchOff()
+                    runOnUiThread{Toast.makeText(this@CameraActivity,"Camera could not start.",Toast.LENGTH_LONG).show();finish()}
+                }
             },handler)
         }catch(e:Exception){Toast.makeText(this,"Camera unavailable: ${e.message}",Toast.LENGTH_LONG).show();finish()}
     }
@@ -132,6 +174,11 @@ class CameraActivity : Activity() {
         try{
             device.createCaptureSession(Arrays.asList(surface,output.surface),object:CameraCaptureSession.StateCallback(){
                 override fun onConfigured(value:CameraCaptureSession){
+                    if(!resumed || isFinishing){
+                        try{value.close()}catch(_:Exception){}
+                        forceTorchOff()
+                        return
+                    }
                     session=value
                     try{
                         val request=device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply{
@@ -173,9 +220,15 @@ class CameraActivity : Activity() {
     }
 
     private fun closeCamera(){
-        try{session?.close()}catch(_:Exception){};session=null
-        try{camera?.close()}catch(_:Exception){};camera=null
-        try{reader?.close()}catch(_:Exception){};reader=null
+        try{session?.stopRepeating()}catch(_:Exception){}
+        try{session?.abortCaptures()}catch(_:Exception){}
+        try{session?.close()}catch(_:Exception){}
+        session=null
+        try{camera?.close()}catch(_:Exception){}
+        camera=null
+        try{reader?.close()}catch(_:Exception){}
+        reader=null
+        capturing=false
     }
 
     private class AlignmentGuide(context:Context):android.view.View(context){
