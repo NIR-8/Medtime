@@ -354,6 +354,38 @@ object Alarms {
         db.close()
         MedTimeWidget.updateAll(c)
     }
+    /**
+     * Schedule as an exact wake-up whenever Android grants the special access.
+     * If access is missing/revoked, retain a best-effort inexact wake-up and
+     * persist the degraded state instead of silently pretending the alarm is exact.
+     */
+    private fun setReliableWakeup(c:Context,am:AlarmManager,at:Long,pi:PendingIntent) {
+        val exactAllowed = try {
+            Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        } catch(_:Exception) { false }
+
+        if(exactAllowed) {
+            try {
+                if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+                else am.setExact(AlarmManager.RTC_WAKEUP,at,pi)
+                prefs(c).edit().putBoolean("exact_alarm_degraded",false)
+                    .putBoolean("alarm_schedule_failed",false).apply()
+                return
+            } catch(_:Exception) {
+                // Exact access may be revoked between the capability check and this call.
+            }
+        }
+
+        // Best-effort fallback; the UI continues to request exact-alarm access.
+        prefs(c).edit().putBoolean("exact_alarm_degraded",true).apply()
+        try {
+            if(Build.VERSION.SDK_INT>=23) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
+            else am.set(AlarmManager.RTC_WAKEUP,at,pi)
+            prefs(c).edit().putBoolean("alarm_schedule_failed",false).apply()
+        } catch(_:Exception) {
+            prefs(c).edit().putBoolean("alarm_schedule_failed",true).apply()
+        }
+    }
     private fun scheduleNextSessionStart(c:Context,slot:Int,now:LocalDateTime) {
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent=Intent(c,SessionStartReceiver::class.java).putExtra("slot",slot)
@@ -361,9 +393,7 @@ object Alarms {
         val todayStart=LocalDateTime.of(now.toLocalDate(),time(c,slot))
         val target=if(!sessionStarted(c,slot) && !sessionDeferred(c,slot) && todayStart.isAfter(now)) todayStart else LocalDateTime.of(now.toLocalDate().plusDays(1),time(c,slot))
         val at=target.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
-        else if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
-        else am.setExact(AlarmManager.RTC_WAKEUP,at,pi)
+        setReliableWakeup(c,am,at,pi)
     }
     fun showSessionNotification(c:Context,slot:Int,deferred:Boolean) {
         if(Build.VERSION.SDK_INT>=26) {
@@ -410,9 +440,7 @@ object Alarms {
         val pi=PendingIntent.getBroadcast(c,requestCode(m.id,s),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         prefs(c).edit().putLong("due_${m.id}_$s",at).apply()
-        if(Build.VERSION.SDK_INT>=31 && !am.canScheduleExactAlarms()) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
-        else if(Build.VERSION.SDK_INT>=23) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,at,pi)
-        else am.setExact(AlarmManager.RTC_WAKEUP,at,pi)
+        setReliableWakeup(c,am,at,pi)
     }
     private fun ensureSequence(c:Context,slot:Int,db:Store) {
         val all=db.all()
@@ -656,7 +684,14 @@ class AlarmSoundService:Service() {
 }
 
 class TakenReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ val id=i.getLongExtra("id",-1);val slot=i.getIntExtra("slot",0);Alarms.afterTaken(c,id,slot);(c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((id*10+slot).toInt());AlarmAudio.stopIfNoActive(c) } }
-class BootReceiver:BroadcastReceiver(){ override fun onReceive(c:Context,i:Intent){ if(i.action==Intent.ACTION_BOOT_COMPLETED) Alarms.restoreAfterBoot(c) else Alarms.schedule(c) } }
+class BootReceiver:BroadcastReceiver(){
+    override fun onReceive(c:Context,i:Intent) {
+        when(i.action) {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> Alarms.restoreAfterBoot(c)
+            else -> Alarms.schedule(c)
+        }
+    }
+}
 class SessionStartReceiver:BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val slot=i.getIntExtra("slot",-1)
