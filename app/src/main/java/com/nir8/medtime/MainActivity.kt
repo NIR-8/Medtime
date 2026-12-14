@@ -768,46 +768,39 @@ class MainActivity:Activity() {
         dialog.window?.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
     }
 
+    /** Full-screen OneVault sign-in. Preserves the existing secure sync implementation. */
     private fun vaultDialog() {
-        val box=LinearLayout(this).apply{orientation=1;setPadding(dp(20),dp(8),dp(20),0)}
-        val user=EditText(this).apply{hint="Vault user ID";setSingleLine(true);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS}
-        val pass=EditText(this).apply{hint="Vault password";setSingleLine(true);inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD}
-        box.addView(user);box.addView(pass)
-        box.addView(Button(this).apply {
-            text = "Create Vault ID"
-            isAllCaps = false
-            setOnClickListener {
-                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://nir-8.github.io/OneVault/?create=1")))
-            }
-        })
-        val dialog=AlertDialog.Builder(this).setTitle("Connect OneVault")
-            .setMessage("Use your Vault user ID and password. Your medicine list and session timings will sync securely.")
-            .setView(box).setNegativeButton("Cancel",null)
-            .setPositiveButton("Connect & sync",null)
-            .setNeutralButton("Sign out"){_,_->VaultSync.signOut(this);Toast.makeText(this,"OneVault disconnected on this device.",Toast.LENGTH_SHORT).show()}
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val id=user.text.toString().trim()
-                val password=pass.text.toString()
-                if(id.isBlank() || password.isBlank()) {
-                    Toast.makeText(this,"Enter your Vault user ID and password.",Toast.LENGTH_SHORT).show()
-                    return@setOnClickListener
-                }
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).text="Connecting…"
-                VaultSync.connectAndSync(this,id,password) { ok,message ->
-                    runOnUiThread {
-                        dialog.dismiss()
-                        Toast.makeText(this,message,Toast.LENGTH_LONG).show()
-                        if(ok) Alarms.schedule(this)
-                        render()
-                    }
-                }
+        val dialog = Dialog(this)
+        val page = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(24), dp(24), dp(24)); setBackgroundColor(Palette.paper) }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(TextView(this).apply { text = "Connect OneVault"; textSize = 25f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Palette.ink) }, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(Button(this).apply { text = "Close"; isAllCaps = false; setOnClickListener { dialog.dismiss() } })
+        page.addView(top)
+        page.addView(TextView(this).apply { text = "One Vault. One Password. All Your Logins."; textSize = 14f; setTextColor(Palette.muted); setPadding(0, dp(10), 0, dp(8)) })
+        page.addView(TextView(this).apply { text = "Sign in with your existing Vault ID to securely sync your medicine list and session timings across supported NIR8 apps."; textSize = 15f; setTextColor(Palette.ink); setPadding(0, 0, 0, dp(24)) })
+        val user = EditText(this).apply { hint = "Vault user ID"; setSingleLine(true); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS }
+        val pass = EditText(this).apply { hint = "Vault password"; setSingleLine(true); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        page.addView(user, LinearLayout.LayoutParams(-1, dp(56)).apply { bottomMargin = dp(12) })
+        page.addView(pass, LinearLayout.LayoutParams(-1, dp(56)).apply { bottomMargin = dp(18) })
+        val connect = Button(this).apply { text = "Connect & sync"; isAllCaps = false }
+        page.addView(connect, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(10) })
+        page.addView(Button(this).apply { text = "Create a new Vault ID"; isAllCaps = false; setOnClickListener { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://nir-8.github.io/OneVault/?create=1"))) } }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(10) })
+        page.addView(Button(this).apply { text = "Sign out of this device"; isAllCaps = false; setOnClickListener { VaultSync.signOut(this@MainActivity); Toast.makeText(this@MainActivity, "OneVault disconnected on this device.", Toast.LENGTH_SHORT).show(); dialog.dismiss(); render() } }, LinearLayout.LayoutParams(-1, dp(50)))
+        page.addView(TextView(this).apply { text = "Your medicines and reminders remain available on this device if you continue without connecting."; textSize = 12f; setTextColor(Palette.muted); setPadding(0, dp(22), 0, 0) })
+        connect.setOnClickListener {
+            val id = user.text.toString().trim()
+            val password = pass.text.toString()
+            if (id.isBlank() || password.isBlank()) { Toast.makeText(this, "Enter your Vault user ID and password.", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+            connect.isEnabled = false; connect.text = "Connecting…"
+            VaultSync.connectAndSync(this, id, password) { ok, message ->
+                runOnUiThread { dialog.dismiss(); Toast.makeText(this, message, Toast.LENGTH_LONG).show(); if (ok) Alarms.schedule(this); render() }
             }
         }
-        dialog.show()
+        dialog.setContentView(page); dialog.setCancelable(true); dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
     }
+
     private fun vaultStatusBadge():View {
         val state=VaultSync.connectionStatus(this)
         val label=when(state) {
