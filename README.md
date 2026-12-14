@@ -18,7 +18,7 @@ A lightweight Android medicine reminder with local-first storage and optional On
 - Pause or resume individual scheduled medicines.
 - Start a session immediately or postpone it, then follow sequential Ayurvedic reminders.
 - View daily completion progress in the compact home-screen widget.
-- Back up and restore medicine schedules, photos and recent dose records.
+- Back up and restore medicine schedules, photos and each session’s Taken/Missed markers.
 - Optionally connect OneVault to synchronize supported medicine and history data across supported NIR8 apps.
 
 ## Reminders and Android permissions
