@@ -416,7 +416,7 @@ object Alarms {
     }
     private fun ensureSequence(c:Context,slot:Int,db:Store) {
         val all=db.all()
-        val first=all.firstOrNull { enabled(it,slot) && it.category!="PHARMACY" && !db.isDone(it.id,slot) }
+        val first=all.firstOrNull { enabled(it,slot) && it.category!="PHARMACY" && !db.isDone(it.id,slot) && !isPaused(c,it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
         if(first==null) { scheduleSequence(c,slot,false,db); return }
         val due=prefs(c).getLong("due_${first.id}_$slot",0L)
         val fired=prefs(c).getLong("lastFired_${first.id}_$slot",0L)
@@ -467,7 +467,7 @@ object Alarms {
         val db=Store(c)
         val all=db.all()
         val medicine=all.firstOrNull { it.id==id && enabled(it,slot) }
-        val pending=all.filter { enabled(it,slot) && it.category!="PHARMACY" && !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
+        val pending=all.filter { enabled(it,slot) && it.category!="PHARMACY" && !db.isDone(it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") && !isPaused(c,it.id,slot) }
         val isNext=pending.firstOrNull()?.id==id
         val deferred=prefs(c).contains("remembered_${id}_${slot}") || isPaused(c,id,slot)
         val done=medicine==null || db.isDone(id,slot) || deferred
@@ -586,6 +586,8 @@ class ReminderActionReceiver:BroadcastReceiver() {
         val mealLabel=when(i.getStringExtra("mealTiming")){"BEFORE_FOOD"->"Before food";"AFTER_FOOD"->"After food";else->""}
         Alarms.pauseMedicine(c,id,slot,label=="Remember later")
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel((id*10+slot).toInt())
+        return
         val open=PendingIntent.getActivity(c,800000+(id*10+slot).toInt(),Intent(c,MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val mark=PendingIntent.getBroadcast(c,(id*10+slot).toInt(),
@@ -961,7 +963,7 @@ class MainActivity:Activity() {
         }
         // The dashboard is session-focused: a dose is completed for this session
         // as soon as its current session slot is recorded, even if later sessions remain.
-        val displaySlot=Alarms.currentOrNextSlot(this)
+        val displaySlot=intent.getIntExtra("session_slot",Alarms.currentOrNextSlot(this)).coerceIn(0,2)
         val sessionName=listOf("Morning","Afternoon","Evening").getOrElse(displaySlot){"Current"}
         val pendingMedicines=medicines.filter { m ->
             val scheduled=when(displaySlot){0->m.morning;1->m.afternoon;else->m.evening}
