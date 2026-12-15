@@ -116,7 +116,8 @@ Status meanings:
 - [x] v1.8.3 GitHub release is published with an APK asset.
 - [x] v1.8.4 signed APK build and GitHub release completed successfully (workflow run #49496527365).
 - [ ] Install v1.8.4 on the user's Android device and complete the physical-device regression checklist.
-- [ ] Add automated tests for scheduling, Taken/Undo, Pharmacy group actions, pause/resume, backup/restore and data migrations. No automated test suite was found in the inspected repository tree.
+- [x] Add pure Kotlin regression tests for first-dose timing, 30-minute sequential gaps, Undo not firing immediately, disabled gaps, interval bounds and empty queues; CI now runs `:app:testDebugUnitTest` before assembling the APK (v1.8.5 branch).
+- [ ] Extend automated tests to Android alarm delivery, Pharmacy group actions, pause/resume, backup/restore and database migrations.
 - [ ] Run a complete source review for resource leaks, stale alarms, race conditions, data migration issues and notification PendingIntent collisions.
 - [ ] Run full Android build and available checks after every code change.
 - [ ] Install and test the final APK on a physical Android device.
