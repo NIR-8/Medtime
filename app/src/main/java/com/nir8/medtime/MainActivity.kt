@@ -563,9 +563,28 @@ object Alarms {
         setReliableWakeup(c,am,at,pi)
     }
     fun showSessionNotification(c:Context,slot:Int,deferred:Boolean) {
+        // Use a new channel ID so devices that already created the old DEFAULT
+        // channel can receive the upgraded HIGH-importance behavior.
+        val sessionChannelId = "medtime_session_v2"
         if(Build.VERSION.SDK_INT>=26) {
             val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.createNotificationChannel(NotificationChannel("medtime_session","Medicine session reminders",NotificationManager.IMPORTANCE_DEFAULT))
+            val channel=NotificationChannel(
+                sessionChannelId,
+                "Medicine session alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description="Time-sensitive prompts to start your scheduled medicine session"
+                enableVibration(true)
+                vibrationPattern=longArrayOf(0,350,180,350)
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+            }
+            nm.createNotificationChannel(channel)
         }
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val startIntent=Intent(c,SessionActionReceiver::class.java).setAction("com.nir8.medtime.START_SESSION").putExtra("slot",slot)
@@ -573,7 +592,7 @@ object Alarms {
         val laterIntent=Intent(c,SessionActionReceiver::class.java).setAction("com.nir8.medtime.LATER_SESSION").putExtra("slot",slot)
         val later=PendingIntent.getBroadcast(c,54000+slot,laterIntent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val open=PendingIntent.getActivity(c,55000+slot,Intent(c,MainActivity::class.java).putExtra("session_slot",slot).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_session") else Notification.Builder(c)
+        val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,sessionChannelId) else Notification.Builder(c)
         val notification=builder.setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(if(deferred) "${names[slot]} session is waiting" else "${names[slot]} session is ready")
             .setContentText(if(deferred) "Your session is postponed. Start whenever you're ready." else "Start your medicine session when you're ready.")
