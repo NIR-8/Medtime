@@ -487,13 +487,13 @@ object Alarms {
         val sessionName=listOf("Morning","Afternoon","Evening")[slot]
         listOf("BEFORE_FOOD","AFTER_FOOD","").forEach { mealTiming ->
             val group=pharmacy.filter { it.mealTiming==mealTiming }
-                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+                .sortedBy { it.name.lowercase(Locale.getDefault()) }
             val notificationId=pharmacyNotificationId(slot,mealTiming)
             if(group.isEmpty()) {
                 nm.cancel(notificationId)
             } else {
                 val mealLabel=when(mealTiming){"BEFORE_FOOD"->"Before food";"AFTER_FOOD"->"After food";else->"Meal timing not set"}
-                val names=group.joinToString("\\n") { "• " + it.name }
+                val names=group.joinToString("\n") { "• " + it.name }
                 val taken=PendingIntent.getBroadcast(c,pharmacyActionRequestCode(slot,mealTiming),
                     Intent(c,PharmacyTakenReceiver::class.java).putExtra("slot",slot).putExtra("mealTiming",mealTiming),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
