@@ -381,6 +381,7 @@ object Alarms {
     fun gap(c:Context)=prefs(c).getInt("gap",10).coerceIn(1,120)
     fun gapEnabled(c:Context)=prefs(c).getBoolean("gap_enabled",true)
     fun isPaused(c:Context,id:Long,slot:Int)=prefs(c).contains("paused_${id}_${slot}")
+    fun isRemembered(c:Context,id:Long,slot:Int)=prefs(c).contains("remembered_${id}_${slot}")
     fun pauseMedicine(c:Context,id:Long,slot:Int,remember:Boolean=false) {
         if(slot !in 0..2) return
         val edit=prefs(c).edit()
@@ -748,7 +749,8 @@ class PharmacyTakenReceiver:BroadcastReceiver() {
         val db=Store(context)
         db.all().filter {
             Alarms.enabledForSession(it,slot) && it.category=="PHARMACY" &&
-                it.mealTiming==mealTiming && !db.isDone(it.id,slot)
+                it.mealTiming==mealTiming && !db.isDone(it.id,slot) &&
+            !Alarms.isPaused(context,it.id,slot) && !Alarms.isRemembered(context,it.id,slot)
         }.forEach { db.mark(it.id,slot) }
         db.close()
         Alarms.refreshAfterPharmacyTaken(context,slot)
@@ -910,7 +912,17 @@ class MainActivity:Activity() {
     private fun action(t:String,primary:Boolean=false,onClick:()->Unit)=TextView(this).apply{text=t;textSize=14f;typeface=Typeface.DEFAULT_BOLD;gravity=Gravity.CENTER;setTextColor(if(primary)Palette.white else Palette.green);background=shape(if(primary)Palette.green else Palette.mint,14f);setPadding(dp(16),dp(12),dp(16),dp(12));setOnClickListener{onClick()}}
     private fun section(t:String)=txt(t.uppercase(Locale.getDefault()),11f,Palette.muted,true).apply{letterSpacing=.12f;setPadding(0,dp(22),0,dp(10))}
     override fun onCreate(b:Bundle?){
-        super.onCreate(b);db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
+        super.onCreate(b)
+        // Widgets and reminder notifications can target MainActivity directly.
+        // Enforce the mandatory OneVault login here as well as at the launcher gate.
+        if(!VaultSync.hasAccount(this)) {
+            startActivity(Intent(this,LoginGateActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            finish()
+            return
+        }
+        db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
         // The first-run OneVault page must be the launch screen, never an overlay
@@ -937,7 +949,7 @@ class MainActivity:Activity() {
     private fun showVaultWelcomeIfNeeded(): Boolean {
         val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
         val state = VaultSync.connectionStatus(this)
-        if (state == "connected" || state == "synced" ||
+        if (VaultSync.hasAccount(this) || state == "connected" || state == "synced" ||
             prefs.getBoolean("skipped", false) || prefs.getInt("onboarding_version", 0) >= 2) return false
 
         val dialog = Dialog(this)

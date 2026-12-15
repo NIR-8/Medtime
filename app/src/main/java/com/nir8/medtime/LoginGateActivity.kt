@@ -46,7 +46,7 @@ class LoginGateActivity : Activity() {
 
     private fun renderGate() {
         val status = VaultSync.connectionStatus(this)
-        val connected = status == "connected" || status == "synced"
+        val connected = VaultSync.hasAccount(this)
         val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
 
         val page = LinearLayout(this).apply {
@@ -91,13 +91,13 @@ class LoginGateActivity : Activity() {
 
         if (connected) {
             card.addView(TextView(this).apply {
-                text = "Your OneVault is connected"
+                text = if(status=="error") "Your OneVault account is connected" else "Your OneVault is connected"
                 textSize = 19f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(ink)
             })
             card.addView(TextView(this).apply {
-                text = "Your account is ready. Continue to your medicine schedule."
+                text = if(status=="error") "Your sign-in is valid. Cloud sync needs attention, but your local medicine schedule is available." else "Your account is ready. Continue to your medicine schedule."
                 textSize = 13f
                 setTextColor(muted)
                 setPadding(0, dp(8), 0, dp(16))
@@ -123,13 +123,13 @@ class LoginGateActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, dp(50)))
         } else {
             card.addView(TextView(this).apply {
-                text = "Sign in to sync your medicines"
+                text = "Sign in to continue to MedTime"
                 textSize = 18f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(ink)
             })
             card.addView(TextView(this).apply {
-                text = "Use your OneVault ID to securely sync supported medicine and schedule data across NIR8 apps. You can also continue as a guest."
+                text = "Use your OneVault ID to securely access MedTime and sync supported medicine and schedule data across NIR8 apps."
                 textSize = 13f
                 setTextColor(muted)
                 setPadding(0, dp(7), 0, dp(14))
@@ -190,22 +190,10 @@ class LoginGateActivity : Activity() {
                 setOnClickListener { showRegistration() }
             }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
 
-            page.addView(TextView(this).apply {
-                text = "Continue without login"
-                textSize = 14f
-                typeface = Typeface.DEFAULT_BOLD
-                gravity = Gravity.CENTER
-                setTextColor(muted)
-                setPadding(dp(12), dp(14), dp(12), dp(14))
-                setOnClickListener {
-                    prefs.edit().putBoolean("skipped", true).putInt("onboarding_version", 2).apply()
-                    enterDashboard()
-                }
-            }, LinearLayout.LayoutParams(-1, dp(50)))
         }
 
         page.addView(TextView(this).apply {
-            text = "Your medicine schedule remains available on this device. Cloud sync is optional."
+            text = "A OneVault sign-in is required to open MedTime. Your medicine schedule is also stored securely on this device."
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(muted)

@@ -13,7 +13,7 @@ Status meanings:
 
 - [x] Full-screen OneVault sign-in / guest entry UI exists (PR #30).
 - [x] First-launch ordering was corrected so the welcome screen precedes dashboard rendering (PR #34).
-- [x] **Mandatory first screen on every app-icon launch, including returning guests and connected accounts.** Dedicated `LoginGateActivity` is now the launcher; guest continuation and connected-account continuation are preserved (PR #40; Android CI build passed; physical-device verification pending).
+- [x] **Mandatory OneVault login on every app-icon launch.** Dedicated `LoginGateActivity` is the launcher; returning users must authenticate or continue with their already-connected OneVault account. The guest bypass has been removed to honour the user's explicit mandatory-login decision (v1.8.4 branch; CI/device verification pending).
 - [x] Approved capsule-and-clock launcher artwork merged (PR #36).
 - [ ] Verify launcher icon, login screen, splash/entry screen and other app surfaces use the same approved artwork on an installed device.
 - [ ] Compare the full-screen login layout against the One Call Pilot login-screen reference and refine the visual hierarchy while retaining approved MedTime branding.
@@ -55,6 +55,7 @@ Status meanings:
 - [ ] Verify notification delivery, sound, full-screen display, lock-screen behaviour and group actions on the user's device.
 - [ ] Verify notification actions affect only the intended medicine/group and preserve the schedule.
 - [x] Pharmacy Pause / Remind Me Later entries are now excluded from grouped Pharmacy notifications in PR #40 (Android CI build passed; physical-device verification pending).
+- [x] Pharmacy group-level Taken action now also skips paused and postponed medicines, matching the displayed notification group (v1.8.4 branch; CI/device verification pending).
 - [ ] The request to eliminate every status-bar/shade notification cannot be guaranteed on Android: full-screen alarm delivery relies on a notification, and Android may show the notification fallback if full-screen-intent access is denied. Current code cancels the entry after the full-screen activity opens.
 - [ ] Test Android 13+ notification permission, Android 14+ full-screen-intent permission, exact-alarm access and vendor battery restrictions.
 
