@@ -78,12 +78,12 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 9) {
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine WHERE deleted=0 ORDER BY name COLLATE NOCASE, id", null).use { c ->
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7),if(c.getColumnCount()>8)c.getString(8) ?: "AYURVEDIC" else "AYURVEDIC",c.getString(c.getColumnIndexOrThrow("meal_timing")) ?: "")) }
     }
-    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC",mealTiming:String=""):Long {
+    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC",mealTiming:String="",syncId:String?=null):Long {
         val values=android.content.ContentValues().apply {
             put("name",n); put("instruction",i); put("method",m)
             put("morning",if(a)1 else 0); put("afternoon",if(b)1 else 0); put("evening",if(d)1 else 0)
             put("image_uri",image); put("category",if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC"); put("meal_timing",if(mealTiming in listOf("BEFORE_FOOD","AFTER_FOOD")) mealTiming else "")
-            put("sync_id",java.util.UUID.randomUUID().toString()); put("updated_at",System.currentTimeMillis()); put("deleted",0)
+            put("sync_id",syncId?.takeIf{it.isNotBlank()} ?: java.util.UUID.randomUUID().toString()); put("updated_at",System.currentTimeMillis()); put("deleted",0)
         }
         return writableDatabase.insert("medicine",null,values)
     }
@@ -1930,7 +1930,7 @@ class MainActivity:Activity() {
             val image=stagedImages[i]?.let{android.net.Uri.fromFile(it).toString()}
             val restoredId=db.add(item.getString("name"),item.optString("instruction",""),item.optString("method","DIRECT"),
                 item.optBoolean("morning"),item.optBoolean("afternoon"),item.optBoolean("evening"),image,
-                item.optString("category","AYURVEDIC"),item.optString("mealTiming",""))
+                item.optString("category","AYURVEDIC"),item.optString("mealTiming",""),item.optString("syncId","").takeIf{it.isNotBlank()})
             val syncId=item.optString("syncId","")
             if(syncId.isNotBlank()) restoredIds[syncId]=restoredId
             if(item.optBoolean("morningTaken"))db.mark(restoredId,0)
