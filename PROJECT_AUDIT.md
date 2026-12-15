@@ -16,6 +16,7 @@ Status meanings:
 - [x] **Mandatory first screen on every app-icon launch, including returning guests and connected accounts.** Dedicated `LoginGateActivity` is now the launcher; guest continuation and connected-account continuation are preserved (PR #40; CI/device verification pending).
 - [x] Approved capsule-and-clock launcher artwork merged (PR #36).
 - [ ] Verify launcher icon, login screen, splash/entry screen and other app surfaces use the same approved artwork on an installed device.
+- [ ] Compare the full-screen login layout against the One Call Pilot login-screen reference and refine the visual hierarchy while retaining approved MedTime branding.
 - [ ] Review UI consistency across all MedTime screens.
 
 ## B. Medicine types, entry form and library
