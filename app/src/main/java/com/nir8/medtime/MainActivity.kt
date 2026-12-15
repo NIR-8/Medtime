@@ -1403,7 +1403,7 @@ class MainActivity:Activity() {
     private fun anatomyExplorerDialog(){
         val dialog=Dialog(this)
         val shell=LinearLayout(this).apply{orientation=1;setBackgroundColor(Palette.paper)}
-        val header=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(8),dp(12),dp(8));setBackgroundColor(Palette.ink)}
+        val header=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(8),dp(12),dp(8));background=android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR,intArrayOf(0xFF7C3AED.toInt(),0xFF0891B2.toInt(),0xFFDB2777.toInt())).apply{cornerRadius=dp(0).toFloat()}}
         header.addView(txt("3D ANATOMY EXPLORER",14f,Palette.white,true),LinearLayout.LayoutParams(0,dp(48),1f))
         header.addView(Button(this).apply{text="Close";isAllCaps=false;setOnClickListener{dialog.dismiss()}})
         val web=android.webkit.WebView(this).apply{
@@ -1413,7 +1413,7 @@ class MainActivity:Activity() {
             settings.allowContentAccess=false
             webChromeClient=android.webkit.WebChromeClient()
             webViewClient=android.webkit.WebViewClient()
-            loadUrl("https://nir8.pages.dev/anatomy.html")
+            loadUrl("https://nir8.pages.dev/anatomy.html?v=20261215-vibrant")
         }
         shell.addView(header)
         shell.addView(web,LinearLayout.LayoutParams(-1,0,1f))
