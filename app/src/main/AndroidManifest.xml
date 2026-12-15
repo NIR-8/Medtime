@@ -12,11 +12,15 @@
     <application android:allowBackup="false" android:label="MedTime"
         android:icon="@drawable/ic_medtime" android:roundIcon="@drawable/ic_medtime"
         android:theme="@android:style/Theme.Material.Light.NoActionBar" android:supportsRtl="true">
+        <activity android:name=".LoginGateActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity android:name=".CameraActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".AlarmScreenActivity" android:exported="false" android:showWhenLocked="true" android:turnScreenOn="true" android:excludeFromRecents="true" />
-        <activity android:name=".MainActivity" android:exported="true">
-            <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
-        </activity>
+        <activity android:name=".MainActivity" android:exported="false" />
         <service android:name=".AlarmSoundService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <receiver android:name=".ReminderReceiver" android:exported="false" />
         <receiver android:name=".PharmacyTakenReceiver" android:exported="false" />
