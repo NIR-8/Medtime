@@ -84,7 +84,7 @@ object VaultSync {
                 saveRefresh(app,refreshToken)
                 syncNow(app)
                 setConnectionStatus(app,"synced")
-                done(true,"OneVault connected. Medicine list and session timings synced.")
+                done(true,"OneVault connected. Medicines, photos, dose history and session timings synced.")
             } catch(e:Exception) { setConnectionStatus(app,"error",e.message ?: "Vault sync failed."); done(false,e.message ?: "Vault sync failed.") }
         }
     }
@@ -99,7 +99,7 @@ object VaultSync {
                 refresh()
                 syncNow(app)
                 setConnectionStatus(app,"synced")
-                done(true,"Medicine list synced with OneVault.")
+                done(true,"Medicines, photos, dose history and session timings synced with OneVault.")
             } catch(e:Exception) { setConnectionStatus(app,"error",e.message ?: "Vault sync paused."); done(false,e.message ?: "Vault sync paused.") }
         }
     }
@@ -151,6 +151,7 @@ object VaultSync {
             request(docUrl(path)+"?updateMask.fieldPaths=payload","PATCH",body,token())
         }
         syncHistory(c,store)
+        syncPhotos(c,store)
         saveRefresh(c,refreshToken)
         store.close()
         syncSettings(c)
@@ -256,6 +257,44 @@ object VaultSync {
             if(docId.isNotBlank() && !keep.contains(historyId(item))) {
                 request(docUrl(collection("history")+"/"+enc(docId)),"DELETE",null,token())
             }
+        }
+    }
+
+    private fun syncPhotos(c:Context,store:Store) {
+        val remote=readRemoteCollection("photos")
+        val remoteById=HashMap<String,JSONObject>()
+        for(i in 0 until remote.length()) {
+            val item=remote.optJSONObject(i) ?: continue
+            val id=item.optString("medicineSyncId","")
+            if(id.isNotBlank()) {
+                val old=remoteById[id]
+                if(old==null || item.optLong("updatedAt",0L)>=old.optLong("updatedAt",0L)) remoteById[id]=item
+            }
+        }
+        val local=store.exportPhotosForVault()
+        val merged=JSONArray()
+        for(i in 0 until local.length()) {
+            val item=local.getJSONObject(i)
+            val id=item.optString("medicineSyncId","")
+            val cloud=remoteById[id]
+            val localUpdated=item.optLong("updatedAt",0L)
+            val cloudUpdated=cloud?.optLong("updatedAt",0L) ?: -1L
+            val cloudHasPhoto=cloud!=null && !cloud.optBoolean("imageDeleted") && cloud.has("imageBase64")
+            val useCloud=cloud!=null && (cloudUpdated>localUpdated ||
+                (cloudUpdated==localUpdated && item.optBoolean("imageDeleted") && cloudHasPhoto))
+            merged.put(if(useCloud) cloud else item)
+        }
+        store.mergePhotosFromVault(merged)
+        val finalItems=store.exportPhotosForVault()
+        for(i in 0 until finalItems.length()) {
+            val item=finalItems.getJSONObject(i)
+            val id=item.optString("medicineSyncId","")
+            if(id.isBlank()) continue
+            val path=collection("photos")+"/"+enc(id)
+            val body=JSONObject().put("fields",JSONObject().put(
+                "payload",JSONObject().put("stringValue",item.toString())
+            ))
+            request(docUrl(path)+"?updateMask.fieldPaths=payload","PATCH",body,token())
         }
     }
 
