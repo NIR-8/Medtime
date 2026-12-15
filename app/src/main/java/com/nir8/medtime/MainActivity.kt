@@ -910,6 +910,7 @@ class MainActivity:Activity() {
     private lateinit var root:LinearLayout
     private var redirectingToLogin=false
     private fun dp(n:Int)= (n*resources.displayMetrics.density).toInt()
+    // Shared by onCreate and onResume so every dashboard entry uses one policy.
     private fun requireLogin():Boolean {
         if(VaultSync.hasAccount(this)) return false
         if(!redirectingToLogin) {
