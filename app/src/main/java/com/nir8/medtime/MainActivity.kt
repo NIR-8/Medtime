@@ -937,20 +937,6 @@ class MainActivity:Activity() {
         enterDashboard()
     }
 
-    override fun onResume() {
-        super.onResume()
-        // An existing MainActivity may remain alive underneath the login gate.
-        // Recheck on every return so signing out cannot be bypassed with Back,
-        // a widget tap or a notification targeting the already-running activity.
-        if(!redirectingToLogin && !VaultSync.hasAccount(this)) {
-            redirectingToLogin=true
-            startActivity(Intent(this,LoginGateActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-            finish()
-        }
-    }
-
     private fun enterDashboard(){
         render()
         Alarms.schedule(this)
@@ -1118,7 +1104,19 @@ class MainActivity:Activity() {
         if (prefs.getBoolean("skipped", false)) showVaultRegistration() else vaultDialog()
     }
 
-    override fun onResume(){super.onResume();if(::root.isInitialized){render();Alarms.schedule(this)}}
+    override fun onResume(){
+        super.onResume()
+        // Existing activities can survive sign-out; enforce the gate on every resume.
+        if(!redirectingToLogin && !VaultSync.hasAccount(this)) {
+            redirectingToLogin=true
+            startActivity(Intent(this,LoginGateActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            finish()
+            return
+        }
+        if(::root.isInitialized){render();Alarms.schedule(this)}
+    }
     private fun requestExactAlarmAccessIfNeeded(){
         if(Build.VERSION.SDK_INT>=31){
             val am=getSystemService(Context.ALARM_SERVICE) as AlarmManager
