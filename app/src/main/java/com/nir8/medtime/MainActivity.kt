@@ -747,20 +747,33 @@ class MainActivity:Activity() {
     override fun onCreate(b:Bundle?){
         super.onCreate(b);db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
-        render();Alarms.schedule(this)
+
+        // The first-run OneVault page must be the launch screen, never an overlay
+        // displayed after the dashboard. Permission prompts and background sync
+        // are deferred until the user enters the app.
+        if(showVaultWelcomeIfNeeded()) return
+
+        enterDashboard()
+    }
+
+    private fun enterDashboard(){
+        render()
+        Alarms.schedule(this)
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
         requestExactAlarmAccessIfNeeded()
         requestFullScreenAlarmAccessIfNeeded()
-        VaultSync.restoreAndSync(this) { ok, _ -> if(ok) runOnUiThread { Alarms.schedule(this); render() } }
-        root.post { showVaultWelcomeIfNeeded() }
+        VaultSync.restoreAndSync(this) { ok, _ ->
+            if(ok) runOnUiThread { Alarms.schedule(this); render() }
+        }
     }
 
     /** First launch is a full-screen OneVault sign-in, with a persistent guest option. */
-    private fun showVaultWelcomeIfNeeded() {
+    private fun showVaultWelcomeIfNeeded(): Boolean {
         val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
         val state = VaultSync.connectionStatus(this)
         if (state == "connected" || state == "synced" ||
-            prefs.getBoolean("skipped", false) || prefs.getInt("onboarding_version", 0) >= 2) return
+            prefs.getBoolean("skipped", false) || prefs.getInt("onboarding_version", 0) >= 2) return false
 
         val dialog = Dialog(this)
         val page = LinearLayout(this).apply {
@@ -901,6 +914,7 @@ class MainActivity:Activity() {
         )
         dialog.window?.setStatusBarColor(Palette.paper)
         dialog.window?.setNavigationBarColor(Palette.paper)
+        return true
     }
 
     /** Guest users are not interrupted again; this CTA takes them straight to OneVault registration. */
@@ -948,7 +962,12 @@ class MainActivity:Activity() {
         shell.addView(header)
         shell.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         dialog.setContentView(shell)
-        dialog.setOnDismissListener { web.destroy() }
+        dialog.setOnDismissListener {
+            web.destroy()
+            // Registration can be opened from the first-launch page before the
+            // dashboard exists. Return to the usable guest dashboard when closed.
+            if(!::root.isInitialized) enterDashboard()
+        }
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.window?.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
