@@ -477,7 +477,7 @@ object Alarms {
         MedTimeWidget.updateAll(c)
     }
     private fun showPharmacyReminder(c:Context,slot:Int,db:Store) {
-        val pharmacy=db.all().filter { enabled(it,slot) && it.category=="PHARMACY" && !db.isDone(it.id,slot) }
+        val pharmacy=db.all().filter { enabled(it,slot) && it.category=="PHARMACY" && !db.isDone(it.id,slot) && !isPaused(c,it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         // Remove the previous combined notification and rebuild three independent
         // meal groups. Each group has its own ID and its own completion action.
