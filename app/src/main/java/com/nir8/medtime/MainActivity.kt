@@ -908,7 +908,20 @@ class SessionActionReceiver:BroadcastReceiver() {
 class MainActivity:Activity() {
     private lateinit var db:Store
     private lateinit var root:LinearLayout
+    private var redirectingToLogin=false
     private fun dp(n:Int)= (n*resources.displayMetrics.density).toInt()
+    // Shared by onCreate and onResume so every dashboard entry uses one policy.
+    private fun requireLogin():Boolean {
+        if(VaultSync.hasAccount(this)) return false
+        if(!redirectingToLogin) {
+            redirectingToLogin=true
+            startActivity(Intent(this,LoginGateActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
+        finish()
+        return true
+    }
     private fun shape(color:Int,radius:Float=18f,stroke:Int?=null)=GradientDrawable().apply{setColor(color);cornerRadius=dp(radius.toInt()).toFloat();if(stroke!=null)setStroke(dp(1),stroke)}
     private fun txt(t:String,size:Float=14f,color:Int=Palette.ink,bold:Boolean=false)=TextView(this).apply{text=t;textSize=size;setTextColor(color);if(bold)typeface=Typeface.DEFAULT_BOLD}
     private fun action(t:String,primary:Boolean=false,onClick:()->Unit)=TextView(this).apply{text=t;textSize=14f;typeface=Typeface.DEFAULT_BOLD;gravity=Gravity.CENTER;setTextColor(if(primary)Palette.white else Palette.green);background=shape(if(primary)Palette.green else Palette.mint,14f);setPadding(dp(16),dp(12),dp(16),dp(12));setOnClickListener{onClick()}}
@@ -917,13 +930,7 @@ class MainActivity:Activity() {
         super.onCreate(b)
         // Widgets and reminder notifications can target MainActivity directly.
         // Enforce the mandatory OneVault login here as well as at the launcher gate.
-        if(!VaultSync.hasAccount(this)) {
-            startActivity(Intent(this,LoginGateActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-            })
-            finish()
-            return
-        }
+        if(requireLogin()) return
         db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
@@ -1102,7 +1109,12 @@ class MainActivity:Activity() {
         if (prefs.getBoolean("skipped", false)) showVaultRegistration() else vaultDialog()
     }
 
-    override fun onResume(){super.onResume();if(::root.isInitialized){render();Alarms.schedule(this)}}
+    override fun onResume(){
+        super.onResume()
+        // Existing activities can survive sign-out; enforce the gate on every resume.
+        if(requireLogin()) return
+        if(::root.isInitialized){render();Alarms.schedule(this)}
+    }
     private fun requestExactAlarmAccessIfNeeded(){
         if(Build.VERSION.SDK_INT>=31){
             val am=getSystemService(Context.ALARM_SERVICE) as AlarmManager
