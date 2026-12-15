@@ -632,11 +632,13 @@ object Alarms {
             return
         }
         val now=System.currentTimeMillis()
-        val step=if(gapEnabled(c)) gap(c)*60_000L else 0L
         // Anchor the next reminder to the latest recorded dose, not the original session clock.
         val lastRecordedAt=if(firstNow) 0L else db.latestEventAt(slot)
-        val firstAt=if(firstNow) now+1000L else maxOf(now,lastRecordedAt)+step
-        pending.forEachIndexed { index,m -> edit.putLong("due_${m.id}_$slot",firstAt+index*step) }
+        val dueTimes=ScheduleMath.sequentialDueTimes(
+            now,lastRecordedAt,pending.size,gap(c),gapEnabled(c),firstNow
+        )
+        pending.forEachIndexed { index,m -> edit.putLong("due_${m.id}_$slot",dueTimes[index]) }
+        val firstAt=dueTimes.first()
         edit.putLong("nextAt_$slot",firstAt).putLong("nextId_$slot",pending.first().id).apply()
         scheduleAt(c,pending.first(),slot,firstAt)
         showPharmacyReminder(c,slot,db)
