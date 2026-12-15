@@ -46,7 +46,7 @@ class LoginGateActivity : Activity() {
 
     private fun renderGate() {
         val status = VaultSync.connectionStatus(this)
-        val connected = status == "connected" || status == "synced"
+        val connected = VaultSync.hasAccount(this)
         val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
 
         val page = LinearLayout(this).apply {
@@ -91,13 +91,13 @@ class LoginGateActivity : Activity() {
 
         if (connected) {
             card.addView(TextView(this).apply {
-                text = "Your OneVault is connected"
+                text = if(status=="error") "Your OneVault account is connected" else "Your OneVault is connected"
                 textSize = 19f
                 typeface = Typeface.DEFAULT_BOLD
                 setTextColor(ink)
             })
             card.addView(TextView(this).apply {
-                text = "Your account is ready. Continue to your medicine schedule."
+                text = if(status=="error") "Your sign-in is valid. Cloud sync needs attention, but your local medicine schedule is available." else "Your account is ready. Continue to your medicine schedule."
                 textSize = 13f
                 setTextColor(muted)
                 setPadding(0, dp(8), 0, dp(16))
