@@ -13,7 +13,7 @@ Status meanings:
 
 - [x] Full-screen OneVault sign-in / guest entry UI exists (PR #30).
 - [x] First-launch ordering was corrected so the welcome screen precedes dashboard rendering (PR #34).
-- [ ] **Mandatory first screen on every launch, including existing guests and connected accounts.** The old MainActivity gate bypasses users with a saved guest choice or connected account. This conflicts with the user's latest instruction. A dedicated launcher gate is being added in this branch.
+- [x] **Mandatory first screen on every app-icon launch, including returning guests and connected accounts.** Dedicated `LoginGateActivity` is now the launcher; guest continuation and connected-account continuation are preserved (PR #40; CI/device verification pending).
 - [x] Approved capsule-and-clock launcher artwork merged (PR #36).
 - [ ] Verify launcher icon, login screen, splash/entry screen and other app surfaces use the same approved artwork on an installed device.
 - [ ] Review UI consistency across all MedTime screens.
@@ -52,6 +52,7 @@ Status meanings:
 - [x] Full-screen alarm cancels its corresponding shade notification after the activity opens.
 - [ ] Verify notification delivery, sound, full-screen display, lock-screen behaviour and group actions on the user's device.
 - [ ] Verify notification actions affect only the intended medicine/group and preserve the schedule.
+- [x] Pharmacy Pause / Remind Me Later entries are now excluded from grouped Pharmacy notifications in this branch (PR #40; CI/device verification pending).
 - [ ] The request to eliminate every status-bar/shade notification cannot be guaranteed on Android: full-screen alarm delivery relies on a notification, and Android may show the notification fallback if full-screen-intent access is denied. Current code cancels the entry after the full-screen activity opens.
 - [ ] Test Android 13+ notification permission, Android 14+ full-screen-intent permission, exact-alarm access and vendor battery restrictions.
 
@@ -72,6 +73,7 @@ Status meanings:
 - [ ] Test a real backup/restore round trip with several medicines and photographs.
 - [ ] Current manual backup stores only current-day Taken/Missed booleans, not the complete six-day searchable history. Decide whether full history is required in backup.
 - [ ] Current OneVault medicine export omits image URI/image bytes; medicine photographs are not included in cloud medicine sync. Manual JSON backup is the only evidenced photo-backup path.
+- [x] Backup restore now clears old medicine/session alarms, notification IDs, due timestamps and pause/defer flags before replacing the medicine database (PR #40; CI/device verification pending).
 - [ ] Test restore failure handling, malformed files, large photos, duplicate files, and alarm state after restore.
 
 ## G. Pause, Resume and widget
