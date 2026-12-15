@@ -747,20 +747,33 @@ class MainActivity:Activity() {
     override fun onCreate(b:Bundle?){
         super.onCreate(b);db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
-        render();Alarms.schedule(this)
+
+        // The first-run OneVault page must be the launch screen, never an overlay
+        // displayed after the dashboard. Permission prompts and background sync
+        // are deferred until the user enters the app.
+        if(showVaultWelcomeIfNeeded()) return
+
+        enterDashboard()
+    }
+
+    private fun enterDashboard(){
+        render()
+        Alarms.schedule(this)
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
         requestExactAlarmAccessIfNeeded()
         requestFullScreenAlarmAccessIfNeeded()
-        VaultSync.restoreAndSync(this) { ok, _ -> if(ok) runOnUiThread { Alarms.schedule(this); render() } }
-        root.post { showVaultWelcomeIfNeeded() }
+        VaultSync.restoreAndSync(this) { ok, _ ->
+            if(ok) runOnUiThread { Alarms.schedule(this); render() }
+        }
     }
 
     /** First launch is a full-screen OneVault sign-in, with a persistent guest option. */
-    private fun showVaultWelcomeIfNeeded() {
+    private fun showVaultWelcomeIfNeeded(): Boolean {
         val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
         val state = VaultSync.connectionStatus(this)
         if (state == "connected" || state == "synced" ||
-            prefs.getBoolean("skipped", false) || prefs.getInt("onboarding_version", 0) >= 2) return
+            prefs.getBoolean("skipped", false) || prefs.getInt("onboarding_version", 0) >= 2) return false
 
         val dialog = Dialog(this)
         val page = LinearLayout(this).apply {
@@ -901,6 +914,7 @@ class MainActivity:Activity() {
         )
         dialog.window?.setStatusBarColor(Palette.paper)
         dialog.window?.setNavigationBarColor(Palette.paper)
+        return true
     }
 
     /** Guest users are not interrupted again; this CTA takes them straight to OneVault registration. */
@@ -948,7 +962,12 @@ class MainActivity:Activity() {
         shell.addView(header)
         shell.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         dialog.setContentView(shell)
-        dialog.setOnDismissListener { web.destroy() }
+        dialog.setOnDismissListener {
+            web.destroy()
+            // Registration can be opened from the first-launch page before the
+            // dashboard exists. Return to the usable guest dashboard when closed.
+            if(!::root.isInitialized) enterDashboard()
+        }
         dialog.show()
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.window?.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
@@ -1119,6 +1138,9 @@ class MainActivity:Activity() {
         val completedDoses=db.completedToday().filter { it.slot==displaySlot }
         root.addView(section("To take • $sessionName session"))
         pendingMedicines.forEachIndexed{medicineNumber,m->
+            if(m.category!="PHARMACY" && (medicineNumber==0 || pendingMedicines.getOrNull(medicineNumber-1)?.category=="PHARMACY")) {
+                root.addView(txt("AYURVEDIC • SEQUENTIAL REMINDERS",11f,Palette.green,true).apply{setPadding(dp(4),dp(12),dp(4),dp(2))})
+            }
             if(m.category=="PHARMACY") {
                 val previous=pendingMedicines.getOrNull(medicineNumber-1)
                 if(previous?.category!="PHARMACY" || previous.mealTiming!=m.mealTiming) {
@@ -1621,11 +1643,20 @@ class MainActivity:Activity() {
         val pharmacy=RadioButton(this).apply{text="Pharmacy tablet";id=102}
         category.addView(ayurvedic);category.addView(pharmacy)
         category.check(if(existing?.category=="PHARMACY" || prefillName!=null)102 else 101)
+        val mealTimingLabel=txt("MEAL TIMING",11f,Palette.muted,true)
         val mealTiming=RadioGroup(this).apply{orientation=1}
         val beforeFood=RadioButton(this).apply{text="Before food";id=201}
         val afterFood=RadioButton(this).apply{text="After food";id=202}
         mealTiming.addView(beforeFood);mealTiming.addView(afterFood)
         mealTiming.check(when(existing?.mealTiming){"BEFORE_FOOD"->201;"AFTER_FOOD"->202;else->-1})
+        fun updateMealTimingVisibility(){
+            val pharmacySelected=category.checkedRadioButtonId==102
+            mealTimingLabel.visibility=if(pharmacySelected) View.VISIBLE else View.GONE
+            mealTiming.visibility=if(pharmacySelected) View.VISIBLE else View.GONE
+            if(!pharmacySelected) mealTiming.clearCheck()
+        }
+        category.setOnCheckedChangeListener{_,_->updateMealTimingVisibility()}
+        updateMealTimingVisibility()
         val note=EditText(this).apply{hint="Dose and instructions (optional)";setText(existing?.instruction.orEmpty())}
         val imagePreview=ImageView(this).apply{layoutParams=LinearLayout.LayoutParams(dp(152),dp(76));scaleType=ImageView.ScaleType.CENTER_CROP;background=shape(Palette.mint,10f);clipToOutline=true;if(!selectedImageUri.isNullOrBlank())setImageURI(android.net.Uri.parse(selectedImageUri))}
         medicineImagePreview=imagePreview
@@ -1636,7 +1667,7 @@ class MainActivity:Activity() {
         box.addView(txt("Capture the full medicine strip inside the horizontal frame. The photo is cropped to match that frame.",11f,Palette.muted))
         val methodValue="DIRECT"
         val a=CheckBox(this).apply{text="Morning";isChecked=existing?.morning?:true};val b=CheckBox(this).apply{text="Afternoon";isChecked=existing?.afternoon?:true};val c=CheckBox(this).apply{text="Evening";isChecked=existing?.evening?:true}
-        box.addView(name);box.addView(txt("MEDICINE TYPE",11f,Palette.muted,true));box.addView(category);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(txt("MEAL TIMING",11f,Palette.muted,true));box.addView(mealTiming);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
+        box.addView(name);box.addView(txt("MEDICINE TYPE",11f,Palette.muted,true));box.addView(category);box.addView(imagePreview);box.addView(choosePhoto);box.addView(photoTools);box.addView(mealTimingLabel);box.addView(mealTiming);box.addView(note);box.addView(txt("REMIND ME",11f,Palette.muted,true));box.addView(a);box.addView(b);box.addView(c)
         val formScroll=ScrollView(this).apply{isFillViewport=false;addView(box,android.widget.FrameLayout.LayoutParams(-1,-2))}
         val d=AlertDialog.Builder(this).setTitle(if(existing==null)"Add medicine" else "Edit medicine").setView(formScroll).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
         d.setOnShowListener{d.getButton(-1).setOnClickListener{
