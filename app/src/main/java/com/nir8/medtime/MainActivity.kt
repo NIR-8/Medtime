@@ -381,6 +381,7 @@ object Alarms {
     fun gap(c:Context)=prefs(c).getInt("gap",10).coerceIn(1,120)
     fun gapEnabled(c:Context)=prefs(c).getBoolean("gap_enabled",true)
     fun isPaused(c:Context,id:Long,slot:Int)=prefs(c).contains("paused_${id}_${slot}")
+    fun isRemembered(c:Context,id:Long,slot:Int)=prefs(c).contains("remembered_${id}_${slot}")
     fun pauseMedicine(c:Context,id:Long,slot:Int,remember:Boolean=false) {
         if(slot !in 0..2) return
         val edit=prefs(c).edit()
@@ -748,7 +749,8 @@ class PharmacyTakenReceiver:BroadcastReceiver() {
         val db=Store(context)
         db.all().filter {
             Alarms.enabledForSession(it,slot) && it.category=="PHARMACY" &&
-                it.mealTiming==mealTiming && !db.isDone(it.id,slot)
+                it.mealTiming==mealTiming && !db.isDone(it.id,slot) &&
+            !Alarms.isPaused(context,it.id,slot) && !Alarms.isRemembered(context,it.id,slot)
         }.forEach { db.mark(it.id,slot) }
         db.close()
         Alarms.refreshAfterPharmacyTaken(context,slot)
