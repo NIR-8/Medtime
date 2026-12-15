@@ -77,7 +77,8 @@ Status meanings:
 - [x] Restore validates schedule times, interval, medicine names and embedded photo data before clearing the existing medicine database (PR #42).
 - [ ] Test a real backup/restore round trip with several medicines, photos and history entries on device.
 - [x] OneVault photo sync code now compresses photos to at most 480 KB, stores them in a separate per-medicine collection and restores them on another installation using stable medicine sync IDs (PR #42).
-- [ ] Publish the owner-only MedTime Firestore rules from NIR8 PR #25 to Firebase project `onekey-5067d`; until then, OneVault medicine/history/settings/photo sync is blocked by the existing deny-by-default rules.
+- [x] Owner-only MedTime Firestore rules merged into NIR8 (PR #25); the rules now restrict MedTime documents to the authenticated account UID and enforce a 700,000-character payload limit.
+- [ ] Publish the merged `firestore.rules` to Firebase project `onekey-5067d`; GitHub merge does not deploy Firebase rules, so OneVault medicine/history/settings/photo sync remains blocked until this deployment.
 - [ ] Test cloud photo upload/download across two installations after Firestore rules are published.
 - [x] Backup restore now clears old medicine/session alarms, notification IDs, due timestamps and pause/defer flags before replacing the medicine database (PR #40; CI/device verification pending).
 - [ ] Test restore failure handling, malformed files, large photos, duplicate files, and alarm state after restore.
