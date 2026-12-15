@@ -1636,13 +1636,21 @@ class MainActivity:Activity() {
         }
         filter.check(601)
         val summary = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chartBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            setPadding(dp(8),dp(10),dp(8),dp(6))
+            background = shape(Palette.white,14f,Palette.line)
+        }
         val entriesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(search, LinearLayout.LayoutParams(-1, dp(48)))
         content.addView(filter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(chartBox, LinearLayout.LayoutParams(-1, dp(112)).apply { topMargin = dp(8) })
         content.addView(entriesBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         fun refresh() {
             summary.removeAllViews()
+            chartBox.removeAllViews()
             entriesBox.removeAllViews()
             val records = db.history()
             val taken = records.count { it.status == "TAKEN" }
@@ -1660,6 +1668,41 @@ class MainActivity:Activity() {
             metric(records.size, "Recorded")
             metric(taken, "Taken")
             metric(missed, "Missed")
+            val days=(5 downTo 0).map { LocalDate.now().minusDays(it.toLong()).toString() }
+            val dayCounts=days.map { day ->
+                records.filter { it.day==day }.let { dayItems ->
+                    dayItems.count { it.status=="TAKEN" } to dayItems.count { it.status=="MISSED" }
+                }
+            }
+            val maxDaily=dayCounts.maxOfOrNull { it.first+it.second }?.coerceAtLeast(1) ?: 1
+            days.forEachIndexed { index, day ->
+                val (takenCount,missedCount)=dayCounts[index]
+                val column=LinearLayout(this).apply {
+                    orientation=LinearLayout.VERTICAL
+                    gravity=Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                }
+                val count=txt((takenCount+missedCount).toString(),10f,Palette.ink,true).apply {
+                    gravity=Gravity.CENTER
+                }
+                column.addView(count,LinearLayout.LayoutParams(-1,dp(16)))
+                val bar=LinearLayout(this).apply {
+                    orientation=LinearLayout.VERTICAL
+                    gravity=Gravity.BOTTOM
+                    background=shape(Palette.paper,5f)
+                }
+                val barHeight=dp(58)
+                val takenHeight=if(takenCount==0) 0 else (barHeight*takenCount/maxDaily).coerceAtLeast(dp(3))
+                val missedHeight=if(missedCount==0) 0 else (barHeight*missedCount/maxDaily).coerceAtLeast(dp(3))
+                if(missedHeight>0) bar.addView(View(this).apply{setBackgroundColor(Palette.amberInk)},
+                    LinearLayout.LayoutParams(-1,missedHeight))
+                if(takenHeight>0) bar.addView(View(this).apply{setBackgroundColor(Palette.green)},
+                    LinearLayout.LayoutParams(-1,takenHeight))
+                column.addView(bar,LinearLayout.LayoutParams(dp(18),barHeight))
+                val label=try{LocalDate.parse(day).format(DateTimeFormatter.ofPattern("E",Locale.getDefault()))}catch(_:Exception){"—"}
+                column.addView(txt(label,9f,Palette.muted).apply{gravity=Gravity.CENTER},
+                    LinearLayout.LayoutParams(-1,dp(16)))
+                chartBox.addView(column,LinearLayout.LayoutParams(0,-1,1f))
+            }
             val status = when (filter.checkedRadioButtonId) {
                 602 -> "TAKEN"
                 603 -> "MISSED"
