@@ -949,7 +949,7 @@ class MainActivity:Activity() {
     private fun showVaultWelcomeIfNeeded(): Boolean {
         val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
         val state = VaultSync.connectionStatus(this)
-        if (state == "connected" || state == "synced" ||
+        if (VaultSync.hasAccount(this) || state == "connected" || state == "synced" ||
             prefs.getBoolean("skipped", false) || prefs.getInt("onboarding_version", 0) >= 2) return false
 
         val dialog = Dialog(this)
