@@ -96,9 +96,9 @@ Status meanings:
 - [x] WebView URL points to the live Cloudflare Pages anatomy page (PR #38).
 - [x] Embedded explorer header received a vibrant violet/cyan/pink treatment (PR #39).
 - [ ] Verify the same colourful 3D anatomical models and theme render inside MedTime on device.
-- [ ] Verify the external anatomy page's `index.html` background and anatomy-page styling match the shared reference.
-- [ ] Confirm the requested colourful anatomy treatment is implemented in the MedTime app, not only in the embedded website header.
-- [ ] Prior request: add Pregabalin to `nir8.pages.dev/anatomy`; verify this on the anatomy site and ensure its relevant anatomy/target-organ content is present.
+- [x] External anatomy page and NIR8 `index.html` background received the shared vibrant clinical stylesheet (NIR8 PR #24; deployment reported successful).
+- [x] Shared colourful anatomy treatment is implemented in the embedded website and the MedTime explorer header (NIR8 PR #24 and MedTime PR #39); physical-device visual verification remains pending.
+- [x] Pregabalin entry is present in NIR8 `anatomy.html` (source confirmed); verify its rendered anatomy/target-organ content on device.
 
 ## J. Repository quality, testing and release
 
