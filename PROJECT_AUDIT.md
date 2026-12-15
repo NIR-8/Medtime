@@ -53,7 +53,7 @@ Status meanings:
 - [x] Full-screen alarm cancels its corresponding shade notification after the activity opens.
 - [ ] Verify notification delivery, sound, full-screen display, lock-screen behaviour and group actions on the user's device.
 - [ ] Verify notification actions affect only the intended medicine/group and preserve the schedule.
-- [x] Pharmacy Pause / Remind Me Later entries are now excluded from grouped Pharmacy notifications in this branch (PR #40; CI/device verification pending).
+- [x] Pharmacy Pause / Remind Me Later entries are now excluded from grouped Pharmacy notifications in PR #40 (Android CI build passed; physical-device verification pending).
 - [ ] The request to eliminate every status-bar/shade notification cannot be guaranteed on Android: full-screen alarm delivery relies on a notification, and Android may show the notification fallback if full-screen-intent access is denied. Current code cancels the entry after the full-screen activity opens.
 - [ ] Test Android 13+ notification permission, Android 14+ full-screen-intent permission, exact-alarm access and vendor battery restrictions.
 
