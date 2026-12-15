@@ -23,10 +23,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Gravity
+import android.view.View
 import android.view.Surface
 import android.view.TextureView
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -116,6 +118,7 @@ class CameraActivity : Activity() {
             if(flashAvailable) manager.setTorchMode(id,false)
         } catch(_:Exception) {}
     }
+    private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
     private fun startThread(){if(thread==null){thread=HandlerThread("MedTimeCamera").also{it.start()};handler=Handler(thread!!.looper)}}
     private fun stopThread(){thread?.quitSafely();try{thread?.join()}catch(_:InterruptedException){};thread=null;handler=null}
 
