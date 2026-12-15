@@ -33,6 +33,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import android.util.Base64
 import java.io.File
+import java.io.ByteArrayOutputStream
 
 private object Palette {
     const val ink = 0xFF183B32.toInt()
@@ -49,6 +50,7 @@ data class Medicine(val id: Long, val name: String, val instruction: String, val
 data class DoseRecord(val medicineId:Long, val name:String, val instruction:String, val method:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
 data class HistoryRecord(val medicineId:Long, val name:String, val slot:Int, val day:String, val eventAt:Long, val status:String)
 class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 9) {
+    private val appContext=c.applicationContext
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE medicine(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT,instruction TEXT,method TEXT,morning INTEGER,afternoon INTEGER,evening INTEGER,image_uri TEXT,category TEXT NOT NULL DEFAULT 'AYURVEDIC',sync_id TEXT NOT NULL,updated_at INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,meal_timing TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE taken(medicine_id INTEGER,slot INTEGER,day TEXT,taken_at INTEGER NOT NULL DEFAULT 0,pinned INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(medicine_id,slot,day))")
@@ -78,12 +80,12 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 9) {
     fun all(): List<Medicine> = readableDatabase.rawQuery("SELECT * FROM medicine WHERE deleted=0 ORDER BY name COLLATE NOCASE, id", null).use { c ->
         buildList { while(c.moveToNext()) add(Medicine(c.getLong(0),c.getString(1),c.getString(2),c.getString(3),c.getInt(4)==1,c.getInt(5)==1,c.getInt(6)==1,c.getString(7),if(c.getColumnCount()>8)c.getString(8) ?: "AYURVEDIC" else "AYURVEDIC",c.getString(c.getColumnIndexOrThrow("meal_timing")) ?: "")) }
     }
-    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC",mealTiming:String=""):Long {
+    fun add(n:String,i:String,m:String,a:Boolean,b:Boolean,d:Boolean,image:String?,category:String="AYURVEDIC",mealTiming:String="",syncId:String?=null):Long {
         val values=android.content.ContentValues().apply {
             put("name",n); put("instruction",i); put("method",m)
             put("morning",if(a)1 else 0); put("afternoon",if(b)1 else 0); put("evening",if(d)1 else 0)
             put("image_uri",image); put("category",if(category=="PHARMACY") "PHARMACY" else "AYURVEDIC"); put("meal_timing",if(mealTiming in listOf("BEFORE_FOOD","AFTER_FOOD")) mealTiming else "")
-            put("sync_id",java.util.UUID.randomUUID().toString()); put("updated_at",System.currentTimeMillis()); put("deleted",0)
+            put("sync_id",syncId?.takeIf{it.isNotBlank()} ?: java.util.UUID.randomUUID().toString()); put("updated_at",System.currentTimeMillis()); put("deleted",0)
         }
         return writableDatabase.insert("medicine",null,values)
     }
@@ -137,6 +139,56 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 9) {
         writableDatabase.delete("taken","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
         writableDatabase.delete("missed","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",LocalDate.now().toString()))
     }
+    fun syncIdForMedicine(id:Long):String = readableDatabase.rawQuery(
+        "SELECT sync_id FROM medicine WHERE id=?",arrayOf("$id")
+    ).use { if(it.moveToFirst()) it.getString(0) ?: "" else "" }
+
+    fun exportHistoryForBackup():JSONArray = readableDatabase.rawQuery(
+        "SELECT COALESCE(m.sync_id,''),e.slot,e.day,e.event_at,e.status,COALESCE(m.name,'Deleted medicine') FROM (" +
+        "SELECT medicine_id,slot,day,taken_at AS event_at,'TAKEN' AS status FROM taken UNION ALL " +
+        "SELECT medicine_id,slot,day,marked_at AS event_at,'MISSED' AS status FROM missed) e " +
+        "LEFT JOIN medicine m ON m.id=e.medicine_id ORDER BY e.event_at DESC",null
+    ).use { c ->
+        JSONArray().apply {
+            while(c.moveToNext()) put(JSONObject()
+                .put("medicineSyncId",c.getString(0))
+                .put("slot",c.getInt(1))
+                .put("day",c.getString(2))
+                .put("eventAt",c.getLong(3))
+                .put("status",c.getString(4))
+                .put("medicineName",c.getString(5)))
+        }
+    }
+
+    fun restoreHistoryFromBackup(items:JSONArray, medicineIds:Map<String,Long>) {
+        val database=writableDatabase
+        val cutoff=System.currentTimeMillis()-6L*24L*60L*60L*1000L
+        database.beginTransaction()
+        try {
+            for(i in 0 until items.length()) {
+                val item=items.optJSONObject(i) ?: continue
+                val syncId=item.optString("medicineSyncId","")
+                val medicineId=medicineIds[syncId] ?: continue
+                val slot=item.optInt("slot",-1)
+                val day=item.optString("day","")
+                val eventAt=item.optLong("eventAt",0L)
+                val status=item.optString("status","")
+                if(slot !in 0..2 || eventAt<cutoff || eventAt<=0L || status !in listOf("TAKEN","MISSED")) continue
+                try { LocalDate.parse(day) } catch(_:Exception) { continue }
+                val table=if(status=="TAKEN") "taken" else "missed"
+                val opposite=if(status=="TAKEN") "missed" else "taken"
+                val timeColumn=if(status=="TAKEN") "taken_at" else "marked_at"
+                val values=android.content.ContentValues().apply {
+                    put("medicine_id",medicineId);put("slot",slot);put("day",day);put(timeColumn,eventAt)
+                }
+                database.delete(opposite,"medicine_id=? AND slot=? AND day=?",arrayOf("$medicineId","$slot",day))
+                database.insertWithOnConflict(table,null,values,SQLiteDatabase.CONFLICT_REPLACE)
+            }
+            database.setTransactionSuccessful()
+        } finally { database.endTransaction() }
+        trimHistory()
+    }
+
     fun history(): List<HistoryRecord> {
         trimHistory()
         return readableDatabase.rawQuery(
@@ -164,6 +216,90 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 9) {
                 .put("syncId",c.getString(7) ?: "").put("updatedAt",c.getLong(8)).put("deleted",c.getInt(9)==1).put("mealTiming",c.getString(10) ?: ""))
         }
     }
+    fun exportPhotosForVault():JSONArray = readableDatabase.rawQuery(
+        "SELECT sync_id,image_uri,updated_at,deleted FROM medicine ORDER BY id",null
+    ).use { c ->
+        JSONArray().apply {
+            while(c.moveToNext()) {
+                val syncId=c.getString(0) ?: ""
+                if(syncId.isBlank()) continue
+                val imageUri=c.getString(1)
+                val updatedAt=c.getLong(2)
+                val medicineDeleted=c.getInt(3)==1
+                val item=JSONObject().put("medicineSyncId",syncId)
+                    .put("updatedAt",updatedAt)
+                    .put("medicineDeleted",medicineDeleted)
+                    .put("imageDeleted",imageUri.isNullOrBlank() || medicineDeleted)
+                if(!imageUri.isNullOrBlank() && !medicineDeleted) {
+                    val parsed=Uri.parse(imageUri)
+                    val bytes=if(parsed.scheme=="file") File(parsed.path ?: "").readBytes()
+                        else appContext.contentResolver.openInputStream(parsed)?.use{it.readBytes()}
+                            ?: throw IllegalStateException("Medicine photo is unavailable for cloud backup")
+                    val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                    BitmapFactory.decodeByteArray(bytes,0,bytes.size,bounds)
+                    var sample=1
+                    while(maxOf(bounds.outWidth,bounds.outHeight)/sample>1600) sample*=2
+                    val options=BitmapFactory.Options().apply{inSampleSize=sample}
+                    val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+                        ?: throw IllegalStateException("Medicine photo could not be decoded for cloud backup")
+                    val maxDimension=maxOf(decoded.width,decoded.height)
+                    val scale=minOf(1f,900f/maxDimension.toFloat())
+                    val compressed=if(scale<1f) Bitmap.createScaledBitmap(decoded,
+                        (decoded.width*scale).toInt().coerceAtLeast(1),
+                        (decoded.height*scale).toInt().coerceAtLeast(1),true) else decoded
+                    val output=ByteArrayOutputStream()
+                    var quality=82
+                    do {
+                        output.reset()
+                        compressed.compress(Bitmap.CompressFormat.JPEG,quality,output)
+                        quality-=8
+                    } while(output.size()>480_000 && quality>=42)
+                    if(compressed!==decoded) compressed.recycle()
+                    decoded.recycle()
+                    require(output.size()<=480_000) { "Medicine photo is too large to sync securely" }
+                    item.put("imageBase64",Base64.encodeToString(output.toByteArray(),Base64.NO_WRAP))
+                }
+                put(item)
+            }
+        }
+    }
+
+    fun mergePhotosFromVault(items:JSONArray) {
+        val directory=File(appContext.filesDir,"medicine_photos").apply{mkdirs()}
+        val database=writableDatabase
+        database.beginTransaction()
+        try {
+            for(i in 0 until items.length()) {
+                val item=items.optJSONObject(i) ?: continue
+                val syncId=item.optString("medicineSyncId","")
+                if(syncId.isBlank()) continue
+                val remoteUpdated=item.optLong("updatedAt",0L)
+                val local=database.rawQuery("SELECT id,updated_at FROM medicine WHERE sync_id=?",arrayOf(syncId)).use { c ->
+                    if(c.moveToFirst()) c.getLong(0) to c.getLong(1) else null
+                } ?: continue
+                if(remoteUpdated<local.second) continue
+                val deleted=item.optBoolean("imageDeleted") || item.optBoolean("medicineDeleted")
+                val imageUri=if(deleted) null else {
+                    val encoded=item.optString("imageBase64","")
+                    if(encoded.isBlank()) continue
+                    val bytes=Base64.decode(encoded,Base64.DEFAULT)
+                    val bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+                        ?: throw IllegalStateException("OneVault returned a damaged medicine photo")
+                    bitmap.recycle()
+                    val file=File(directory,"vault_${syncId}.jpg")
+                    file.writeBytes(bytes)
+                    Uri.fromFile(file).toString()
+                }
+                val values=android.content.ContentValues().apply {
+                    put("image_uri",imageUri)
+                    put("updated_at",maxOf(local.second,remoteUpdated))
+                }
+                database.update("medicine",values,"id=?",arrayOf("${local.first}"))
+            }
+            database.setTransactionSuccessful()
+        } finally { database.endTransaction() }
+    }
+
     fun mergeFromVault(items: JSONArray) {
         val db=writableDatabase
         db.beginTransaction()
@@ -1586,13 +1722,21 @@ class MainActivity:Activity() {
         }
         filter.check(601)
         val summary = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val chartBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            setPadding(dp(8),dp(10),dp(8),dp(6))
+            background = shape(Palette.white,14f,Palette.line)
+        }
         val entriesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(search, LinearLayout.LayoutParams(-1, dp(48)))
         content.addView(filter, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         content.addView(summary, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(chartBox, LinearLayout.LayoutParams(-1, dp(112)).apply { topMargin = dp(8) })
         content.addView(entriesBox, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         fun refresh() {
             summary.removeAllViews()
+            chartBox.removeAllViews()
             entriesBox.removeAllViews()
             val records = db.history()
             val taken = records.count { it.status == "TAKEN" }
@@ -1610,6 +1754,41 @@ class MainActivity:Activity() {
             metric(records.size, "Recorded")
             metric(taken, "Taken")
             metric(missed, "Missed")
+            val days=(5 downTo 0).map { LocalDate.now().minusDays(it.toLong()).toString() }
+            val dayCounts=days.map { day ->
+                records.filter { it.day==day }.let { dayItems ->
+                    dayItems.count { it.status=="TAKEN" } to dayItems.count { it.status=="MISSED" }
+                }
+            }
+            val maxDaily=dayCounts.maxOfOrNull { it.first+it.second }?.coerceAtLeast(1) ?: 1
+            days.forEachIndexed { index, day ->
+                val (takenCount,missedCount)=dayCounts[index]
+                val column=LinearLayout(this).apply {
+                    orientation=LinearLayout.VERTICAL
+                    gravity=Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                }
+                val count=txt((takenCount+missedCount).toString(),10f,Palette.ink,true).apply {
+                    gravity=Gravity.CENTER
+                }
+                column.addView(count,LinearLayout.LayoutParams(-1,dp(16)))
+                val bar=LinearLayout(this).apply {
+                    orientation=LinearLayout.VERTICAL
+                    gravity=Gravity.BOTTOM
+                    background=shape(Palette.paper,5f)
+                }
+                val barHeight=dp(58)
+                val takenHeight=if(takenCount==0) 0 else (barHeight*takenCount/maxDaily).coerceAtLeast(dp(3))
+                val missedHeight=if(missedCount==0) 0 else (barHeight*missedCount/maxDaily).coerceAtLeast(dp(3))
+                if(missedHeight>0) bar.addView(View(this).apply{setBackgroundColor(Palette.amberInk)},
+                    LinearLayout.LayoutParams(-1,missedHeight))
+                if(takenHeight>0) bar.addView(View(this).apply{setBackgroundColor(Palette.green)},
+                    LinearLayout.LayoutParams(-1,takenHeight))
+                column.addView(bar,LinearLayout.LayoutParams(dp(18),barHeight))
+                val label=try{LocalDate.parse(day).format(DateTimeFormatter.ofPattern("E",Locale.getDefault()))}catch(_:Exception){"—"}
+                column.addView(txt(label,9f,Palette.muted).apply{gravity=Gravity.CENTER},
+                    LinearLayout.LayoutParams(-1,dp(16)))
+                chartBox.addView(column,LinearLayout.LayoutParams(0,-1,1f))
+            }
             val status = when (filter.checkedRadioButtonId) {
                 602 -> "TAKEN"
                 603 -> "MISSED"
@@ -1770,59 +1949,89 @@ class MainActivity:Activity() {
         val data=JSONObject()
         val meds=JSONArray()
         db.all().forEach { m ->
-            val item=JSONObject().put("name",m.name).put("instruction",m.instruction).put("method",m.method).put("category",m.category).put("mealTiming",m.mealTiming)
+            val item=JSONObject().put("name",m.name).put("instruction",m.instruction).put("method",m.method)
+                .put("category",m.category).put("mealTiming",m.mealTiming)
                 .put("morning",m.morning).put("afternoon",m.afternoon).put("evening",m.evening)
-            if(!m.imageUri.isNullOrBlank()) try {
-                val imageUri=android.net.Uri.parse(m.imageUri)
-                val bytes=if(imageUri.scheme=="file") File(imageUri.path!!).readBytes() else contentResolver.openInputStream(imageUri)!!.use{it.readBytes()}
-                item.put("image",Base64.encodeToString(bytes,Base64.NO_WRAP))
-            } catch(_:Exception){}
+                .put("syncId",db.syncIdForMedicine(m.id))
+            if(!m.imageUri.isNullOrBlank()) {
+                try {
+                    val imageUri=android.net.Uri.parse(m.imageUri)
+                    val bytes=if(imageUri.scheme=="file") File(imageUri.path!!).readBytes()
+                        else contentResolver.openInputStream(imageUri)?.use{it.readBytes()}
+                            ?: throw IllegalStateException("Photo stream is unavailable")
+                    require(bytes.isNotEmpty()) { "Photo file is empty" }
+                    item.put("image",Base64.encodeToString(bytes,Base64.NO_WRAP))
+                } catch(e:Exception) {
+                    throw IllegalStateException("Could not include the photo for ${m.name}: ${e.message}",e)
+                }
+            }
             item.put("morningTaken",db.taken(m.id,0)).put("afternoonTaken",db.taken(m.id,1)).put("eveningTaken",db.taken(m.id,2))
                 .put("morningMissed",db.missed(m.id,0)).put("afternoonMissed",db.missed(m.id,1)).put("eveningMissed",db.missed(m.id,2))
             meds.put(item)
         }
-        data.put("format","MedTimeBackup").put("version",1).put("medicines",meds)
+        data.put("format","MedTimeBackup").put("version",2).put("medicines",meds)
+        data.put("history",db.exportHistoryForBackup())
         val prefs=Alarms.prefs(this)
         data.put("morningTime",prefs.getString("time0","08:00")).put("afternoonTime",prefs.getString("time1","13:00"))
             .put("eveningTime",prefs.getString("time2","19:00")).put("gap",Alarms.gap(this)).put("gapEnabled",Alarms.gapEnabled(this))
         contentResolver.openOutputStream(uri)?.use{it.write(data.toString(2).toByteArray(Charsets.UTF_8))}
             ?: throw IllegalStateException("Could not write backup")
-        Toast.makeText(this,"Backup saved. Keep this file somewhere safe.",Toast.LENGTH_LONG).show()
+        Toast.makeText(this,"Backup saved with medicines, photos and six-day dose history.",Toast.LENGTH_LONG).show()
     }
     private fun restoreBackup(uri:android.net.Uri){
         val data=contentResolver.openInputStream(uri)?.bufferedReader()?.use{JSONObject(it.readText())}
             ?: throw IllegalArgumentException("Backup could not be opened")
         require(data.optString("format")=="MedTimeBackup"){"This is not a MedTime backup"}
         val medicines=data.getJSONArray("medicines")
+        val morningTime=data.optString("morningTime","08:00")
+        val afternoonTime=data.optString("afternoonTime","13:00")
+        val eveningTime=data.optString("eveningTime","19:00")
+        LocalTime.parse(morningTime);LocalTime.parse(afternoonTime);LocalTime.parse(eveningTime)
+        val gap=data.optInt("gap",10)
+        require(gap in 1..120){"Backup contains an invalid Ayurvedic interval"}
+        val stagedImages=HashMap<Int,File>()
+        val imageDir=File(filesDir,"medicine_photos").apply{mkdirs()}
+        for(i in 0 until medicines.length()){
+            val item=medicines.getJSONObject(i)
+            require(item.optString("name").isNotBlank()){"A medicine in this backup has no name"}
+            val encoded=item.optString("image","")
+            if(encoded.isNotBlank()){
+                val bytes=Base64.decode(encoded,Base64.DEFAULT)
+                val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size)
+                require(bytes.isNotEmpty() && decoded!=null) {
+                    "The photo for ${item.optString("name")} is damaged"
+                }
+                decoded.recycle()
+                val staged=File(imageDir,"restore_stage_${System.currentTimeMillis()}_${i}.img")
+                staged.writeBytes(bytes)
+                stagedImages[i]=staged
+            }
+        }
+        val history=data.optJSONArray("history") ?: JSONArray()
+        val restoredIds=HashMap<String,Long>()
         Alarms.clearForRestore(this,db.all())
         db.clearAll()
         for(i in 0 until medicines.length()){
             val item=medicines.getJSONObject(i)
-            var image:String?=null
-            val encoded=item.optString("image","")
-            if(encoded.isNotBlank()){
-                val dir=File(filesDir,"medicine_photos").apply{mkdirs()}
-                val file=File(dir,"restored_${System.currentTimeMillis()}_${i}.png")
-                file.writeBytes(Base64.decode(encoded,Base64.DEFAULT))
-                image=android.net.Uri.fromFile(file).toString()
-            }
+            val image=stagedImages[i]?.let{android.net.Uri.fromFile(it).toString()}
             val restoredId=db.add(item.getString("name"),item.optString("instruction",""),item.optString("method","DIRECT"),
-                item.optBoolean("morning"),item.optBoolean("afternoon"),item.optBoolean("evening"),image,item.optString("category","AYURVEDIC"),item.optString("mealTiming",""))
-            if(restoredId!=null){
-                if(item.optBoolean("morningTaken"))db.mark(restoredId,0)
-                if(item.optBoolean("afternoonTaken"))db.mark(restoredId,1)
-                if(item.optBoolean("eveningTaken"))db.mark(restoredId,2)
-                if(item.optBoolean("morningMissed"))db.markMissed(restoredId,0)
-                if(item.optBoolean("afternoonMissed"))db.markMissed(restoredId,1)
-                if(item.optBoolean("eveningMissed"))db.markMissed(restoredId,2)
-            }
+                item.optBoolean("morning"),item.optBoolean("afternoon"),item.optBoolean("evening"),image,
+                item.optString("category","AYURVEDIC"),item.optString("mealTiming",""),item.optString("syncId","").takeIf{it.isNotBlank()})
+            val syncId=item.optString("syncId","")
+            if(syncId.isNotBlank()) restoredIds[syncId]=restoredId
+            if(item.optBoolean("morningTaken"))db.mark(restoredId,0)
+            if(item.optBoolean("afternoonTaken"))db.mark(restoredId,1)
+            if(item.optBoolean("eveningTaken"))db.mark(restoredId,2)
+            if(item.optBoolean("morningMissed"))db.markMissed(restoredId,0)
+            if(item.optBoolean("afternoonMissed"))db.markMissed(restoredId,1)
+            if(item.optBoolean("eveningMissed"))db.markMissed(restoredId,2)
         }
-        val prefs=Alarms.prefs(this).edit().putString("time0",data.optString("morningTime","08:00"))
-            .putString("time1",data.optString("afternoonTime","13:00")).putString("time2",data.optString("eveningTime","19:00"))
-            .putInt("gap",data.optInt("gap",10)).putBoolean("gap_enabled",data.optBoolean("gapEnabled",true))
-        prefs.apply()
+        if(history.length()>0) db.restoreHistoryFromBackup(history,restoredIds)
+        Alarms.prefs(this).edit().putString("time0",morningTime).putString("time1",afternoonTime)
+            .putString("time2",eveningTime).putInt("gap",gap)
+            .putBoolean("gap_enabled",data.optBoolean("gapEnabled",true)).apply()
         Alarms.schedule(this);render()
-        Toast.makeText(this,"Medicines and photos restored.",Toast.LENGTH_LONG).show()
+        Toast.makeText(this,"Medicines, photos and six-day dose history restored.",Toast.LENGTH_LONG).show()
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)

@@ -42,6 +42,7 @@ Status meanings:
 - [ ] Test Taken, Undo, Missed, repeated taps, multiple sessions, app resume and Vault sync with 10-minute and 30-minute saved intervals.
 - [ ] Verify a Pharmacy completion never changes the Ayurvedic queue unexpectedly.
 - [ ] Verify edits, deletes and restoring backups do not leave stale due timestamps or alarms.
+- [x] OneVault medicine merge now resolves conflicts by the newest `updatedAt` timestamp rather than always preferring local data (PR #42).
 
 ## D. Notifications, alarms and Android permissions
 
@@ -59,21 +60,26 @@ Status meanings:
 
 ## E. Camera and medicine photographs
 
-- [x] In-app Camera2 preview and visible CAPTURE PHOTO control exist.
+- [x] In-app Camera2 preview and a large, high-contrast CAPTURE PHOTO shutter exist; the shutter becomes active only when the camera preview session is ready (PR #42).
 - [x] Captured image is rotated upright and physically cropped to a horizontal 2:1 frame.
+- [x] Captured-photo review now offers Retake and Use this photo before returning to the medicine form (PR #42).
 - [x] Camera torch is explicitly switched off on pause/destruction/disconnect/error (PR #32).
-- [ ] Verify preview controls remain visible and capture works on the user's phone.
-- [ ] Verify capture result is copied into the medicine form and persists after app restart.
+- [ ] Verify preview controls remain visible, shutter works, review/retake/confirm flow works on the user's phone.
+- [ ] Verify confirmed capture is copied into the medicine form and persists after app restart.
 - [ ] Verify camera Back, Cancel, app backgrounding and torch shutdown on device.
 - [ ] Perspective correction/manual image straightening is not implemented; only sensor/display rotation and centre crop exist.
 
 ## F. Backup, restore and cloud sync
 
-- [x] Manual JSON backup exports medicine details, meal timing, session times, Ayurvedic gap settings, current-day Taken/Missed markers and embedded image bytes as Base64.
-- [x] Restore recreates medicine entries and image files from the JSON backup.
-- [ ] Test a real backup/restore round trip with several medicines and photographs.
-- [ ] Current manual backup stores only current-day Taken/Missed booleans, not the complete six-day searchable history. Decide whether full history is required in backup.
-- [ ] Current OneVault medicine export omits image URI/image bytes; medicine photographs are not included in cloud medicine sync. Manual JSON backup is the only evidenced photo-backup path.
+- [x] Manual JSON backup v2 exports medicine details, meal timing, session times, Ayurvedic gap settings, current-day markers, embedded image bytes and the complete retained six-day Taken/Missed history with original timestamps (PR #42).
+- [x] Restore recreates medicine entries and photos, preserves medicine sync IDs, and restores history to its original dates/times; v1 backups remain supported (PR #42).
+- [x] Backup now reports a photo-read failure instead of silently producing a backup that omits an unreadable image (PR #42).
+- [x] Restore validates schedule times, interval, medicine names and embedded photo data before clearing the existing medicine database (PR #42).
+- [ ] Test a real backup/restore round trip with several medicines, photos and history entries on device.
+- [x] OneVault photo sync code now compresses photos to at most 480 KB, stores them in a separate per-medicine collection and restores them on another installation using stable medicine sync IDs (PR #42).
+- [x] Owner-only MedTime Firestore rules merged into NIR8 (PR #25); the rules now restrict MedTime documents to the authenticated account UID and enforce a 700,000-character payload limit.
+- [ ] Publish the merged `firestore.rules` to Firebase project `onekey-5067d`; GitHub merge does not deploy Firebase rules, so OneVault medicine/history/settings/photo sync remains blocked until this deployment.
+- [ ] Test cloud photo upload/download across two installations after Firestore rules are published.
 - [x] Backup restore now clears old medicine/session alarms, notification IDs, due timestamps and pause/defer flags before replacing the medicine database (PR #40; CI/device verification pending).
 - [ ] Test restore failure handling, malformed files, large photos, duplicate files, and alarm state after restore.
 
@@ -90,7 +96,7 @@ Status meanings:
 - [x] Six-day history retention exists.
 - [x] Searchable starter tablet catalogue includes common uses, plain-language mechanism summaries, cautions and information links.
 - [ ] Verify history timestamps, grouping, filters, six-day cleanup and Vault sync on device.
-- [ ] Review whether the requested compact tables/graphs are adequately represented; current history is a grouped list with summary metrics, not a graph.
+- [x] Six-day Taken/Missed visual summary chart added to the history screen (PR #42); physical-device layout verification remains pending.
 - [ ] Verify the catalogue is clearly educational and does not prescribe doses.
 
 ## I. Anatomy Explorer and visual design

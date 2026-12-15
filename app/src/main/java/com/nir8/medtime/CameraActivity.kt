@@ -23,10 +23,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.Gravity
+import android.view.View
 import android.view.Surface
 import android.view.TextureView
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -37,6 +39,11 @@ import java.util.Arrays
 /** In-app medicine photo capture: torch remains enabled while preview is active. */
 class CameraActivity : Activity() {
     private lateinit var preview: TextureView
+    private lateinit var root: FrameLayout
+    private lateinit var controls: LinearLayout
+    private lateinit var captureButton: Button
+    private var reviewOverlay: View?=null
+    private var capturedFile: File?=null
     private var camera: CameraDevice?=null
     private var session: CameraCaptureSession?=null
     private var reader: ImageReader?=null
@@ -52,14 +59,27 @@ class CameraActivity : Activity() {
         super.onCreate(state)
         window.statusBarColor=Color.BLACK
         window.navigationBarColor=Color.BLACK
-        val root=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
+        root=FrameLayout(this).apply{setBackgroundColor(Color.BLACK)}
         preview=TextureView(this)
         root.addView(preview,FrameLayout.LayoutParams(-1,-1))
         root.addView(AlignmentGuide(this),FrameLayout.LayoutParams(-1,-1))
-        val controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(20,18,20,24);setBackgroundColor(0xAA000000.toInt())}
+        controls=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(18),dp(14),dp(18),dp(20));setBackgroundColor(0xCC101B17.toInt())}
         controls.addView(TextView(this).apply{text="Keep the full medicine strip inside the horizontal frame";textSize=14f;setTextColor(Color.WHITE);gravity=Gravity.CENTER})
-        controls.addView(Button(this).apply{text="CAPTURE PHOTO";isAllCaps=false;setOnClickListener{capture()}},LinearLayout.LayoutParams(-1,56).apply{topMargin=14})
-        controls.addView(Button(this).apply{text="Cancel";isAllCaps=false;setOnClickListener{setResult(RESULT_CANCELED);finish()}},LinearLayout.LayoutParams(-1,48).apply{topMargin=6})
+        captureButton=Button(this).apply{
+            text="CAPTURE PHOTO"
+            isAllCaps=false
+            textSize=16f
+            isEnabled=false
+            contentDescription="Capture medicine photo"
+            setOnClickListener{capture()}
+            background=android.graphics.drawable.GradientDrawable().apply{
+                setColor(0xFF26745A.toInt());cornerRadius=dp(14).toFloat()
+            }
+            setTextColor(Color.WHITE)
+            elevation=dp(4).toFloat()
+        }
+        controls.addView(captureButton,LinearLayout.LayoutParams(-1,dp(58)).apply{topMargin=dp(14)})
+        controls.addView(Button(this).apply{text="Cancel";isAllCaps=false;setOnClickListener{setResult(RESULT_CANCELED);finish()}},LinearLayout.LayoutParams(-1,dp(48)).apply{topMargin=dp(6)})
         root.addView(controls,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM))
         setContentView(root)
         preview.surfaceTextureListener=object:TextureView.SurfaceTextureListener{
@@ -87,6 +107,8 @@ class CameraActivity : Activity() {
         resumed=false
         forceTorchOff()
         closeCamera()
+        capturedFile?.delete()
+        capturedFile=null
         super.onDestroy()
     }
     private fun forceTorchOff(){
@@ -96,11 +118,12 @@ class CameraActivity : Activity() {
             if(flashAvailable) manager.setTorchMode(id,false)
         } catch(_:Exception) {}
     }
+    private fun dp(value:Int)=(value*resources.displayMetrics.density).toInt()
     private fun startThread(){if(thread==null){thread=HandlerThread("MedTimeCamera").also{it.start()};handler=Handler(thread!!.looper)}}
     private fun stopThread(){thread?.quitSafely();try{thread?.join()}catch(_:InterruptedException){};thread=null;handler=null}
 
     private fun openCamera(){
-        if(isFinishing || camera!=null || !preview.isAvailable) return
+        if(isFinishing || capturedFile!=null || camera!=null || !preview.isAvailable) return
         if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){requestPermissions(arrayOf(Manifest.permission.CAMERA),71);return}
         try{
             val manager=getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -135,8 +158,9 @@ class CameraActivity : Activity() {
                         val file=File(folder,"medicine_camera_${System.currentTimeMillis()}.jpg")
                         FileOutputStream(file).use{crop.compress(Bitmap.CompressFormat.JPEG,92,it)}
                         crop.recycle()
-                        runOnUiThread{setResult(RESULT_OK,Intent().putExtra("image_uri",android.net.Uri.fromFile(file).toString()));finish()}
-                    }catch(e:Exception){runOnUiThread{capturing=false;Toast.makeText(this,"Could not save photo: ${e.message}",Toast.LENGTH_LONG).show()}}
+                        capturedFile=file
+                        runOnUiThread{showCapturedPhoto(file)}
+                    }catch(e:Exception){runOnUiThread{capturing=false;captureButton.isEnabled=true;Toast.makeText(this,"Could not save photo: ${e.message}",Toast.LENGTH_LONG).show()}}
                     finally{image.close()}
                 },handler)
             }
@@ -180,6 +204,7 @@ class CameraActivity : Activity() {
                         return
                     }
                     session=value
+                    runOnUiThread { if(capturedFile==null) captureButton.isEnabled=true }
                     try{
                         val request=device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply{
                             addTarget(surface)
@@ -201,6 +226,7 @@ class CameraActivity : Activity() {
         val output=reader ?: return
         try{
             capturing=true
+            captureButton.isEnabled=false
             val request=device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply{
                 addTarget(output.surface)
                 set(CaptureRequest.CONTROL_MODE,CaptureRequest.CONTROL_MODE_AUTO)
@@ -208,9 +234,72 @@ class CameraActivity : Activity() {
                 set(CaptureRequest.JPEG_ORIENTATION,jpegRotation)
             }.build()
             active.capture(request,object:CameraCaptureSession.CaptureCallback(){
-                override fun onCaptureFailed(s:CameraCaptureSession,r:CaptureRequest,f:android.hardware.camera2.CaptureFailure){capturing=false;runOnUiThread{Toast.makeText(this@CameraActivity,"Photo capture failed. Try again.",Toast.LENGTH_SHORT).show()}}
+                override fun onCaptureFailed(s:CameraCaptureSession,r:CaptureRequest,f:android.hardware.camera2.CaptureFailure){capturing=false;runOnUiThread{captureButton.isEnabled=true;Toast.makeText(this@CameraActivity,"Photo capture failed. Try again.",Toast.LENGTH_SHORT).show()}}
             },handler)
-        }catch(e:Exception){capturing=false;Toast.makeText(this,"Could not capture photo: ${e.message}",Toast.LENGTH_LONG).show()}
+        }catch(e:Exception){capturing=false;captureButton.isEnabled=true;Toast.makeText(this,"Could not capture photo: ${e.message}",Toast.LENGTH_LONG).show()}
+    }
+
+    private fun showCapturedPhoto(file:File) {
+        if(isFinishing || !file.exists()) return
+        controls.visibility=View.GONE
+        val image=ImageView(this).apply {
+            setImageBitmap(BitmapFactory.decodeFile(file.absolutePath))
+            scaleType=ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            contentDescription="Captured medicine photo preview"
+        }
+        val panel=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            gravity=Gravity.CENTER
+            setPadding(dp(16),dp(16),dp(16),dp(20))
+            setBackgroundColor(0xFF101B17.toInt())
+        }
+        panel.addView(TextView(this).apply {
+            text="Review your medicine photo"
+            textSize=18f
+            setTextColor(Color.WHITE)
+            gravity=Gravity.CENTER
+            setPadding(0,0,0,dp(12))
+        })
+        val actions=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL
+            gravity=Gravity.CENTER
+        }
+        actions.addView(Button(this).apply {
+            text="Retake"
+            isAllCaps=false
+            setOnClickListener {
+                file.delete()
+                capturedFile=null
+                reviewOverlay?.let{root.removeView(it)}
+                reviewOverlay=null
+                controls.visibility=View.VISIBLE
+                capturing=false
+                if(camera==null) openCamera() else captureButton.isEnabled=true
+            }
+        },LinearLayout.LayoutParams(0,dp(52),1f).apply{marginEnd=dp(8)})
+        actions.addView(Button(this).apply {
+            text="Use this photo"
+            isAllCaps=false
+            setTextColor(Color.WHITE)
+            background=android.graphics.drawable.GradientDrawable().apply{
+                setColor(0xFF26745A.toInt());cornerRadius=dp(12).toFloat()
+            }
+            setOnClickListener {
+                capturedFile=null
+                setResult(RESULT_OK,Intent().putExtra("image_uri",android.net.Uri.fromFile(file).toString()))
+                finish()
+            }
+        },LinearLayout.LayoutParams(0,dp(52),1f).apply{marginStart=dp(8)})
+        panel.addView(actions,LinearLayout.LayoutParams(-1,dp(56)))
+        val overlay=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            addView(image,LinearLayout.LayoutParams(-1,0,1f))
+            addView(panel,LinearLayout.LayoutParams(-1,-2))
+        }
+        reviewOverlay=overlay
+        root.addView(overlay,FrameLayout.LayoutParams(-1,-1))
     }
 
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
