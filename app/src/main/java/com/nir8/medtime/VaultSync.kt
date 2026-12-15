@@ -41,6 +41,7 @@ object VaultSync {
         val p=c.getSharedPreferences(PREFS,0)
         return p.getString("connection_status",if(loadRefresh(c)!=null) "connected" else "disconnected") ?: "disconnected"
     }
+    fun hasAccount(c:Context):Boolean = loadRefresh(c)!=null
 
     fun connectAndSync(c: Context, userId: String, password: String, done: (Boolean,String)->Unit) {
         val app=c.applicationContext
@@ -85,7 +86,16 @@ object VaultSync {
                 syncNow(app)
                 setConnectionStatus(app,"synced")
                 done(true,"OneVault connected. Medicines, photos, dose history and session timings synced.")
-            } catch(e:Exception) { setConnectionStatus(app,"error",e.message ?: "Vault sync failed."); done(false,e.message ?: "Vault sync failed.") }
+            } catch(e:Exception) {
+                val detail=e.message ?: "Cloud sync could not finish."
+                if(loadRefresh(app)!=null) {
+                    setConnectionStatus(app,"error",detail)
+                    done(true,"OneVault sign-in succeeded. Cloud sync needs attention: $detail")
+                } else {
+                    setConnectionStatus(app,"error",detail)
+                    done(false,detail)
+                }
+            }
         }
     }
 
