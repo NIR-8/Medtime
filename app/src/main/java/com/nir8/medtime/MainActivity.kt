@@ -321,6 +321,35 @@ object Alarms {
         AlarmAudio.stopIfNoActive(c)
         MedTimeWidget.updateAll(c)
     }
+    /** Remove alarms, notifications and per-dose flags before replacing the medicine database. */
+    fun clearForRestore(c:Context,medicines:List<Medicine>) {
+        val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val edit=prefs(c).edit()
+        medicines.forEach { medicine ->
+            for(slot in 0..2) {
+                medicinePending(c,medicine.id,slot,PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it);it.cancel() }
+                nm.cancel(requestCode(medicine.id,slot))
+                edit.remove("due_${medicine.id}_${slot}")
+                    .remove("lastFired_${medicine.id}_${slot}")
+                    .remove("paused_${medicine.id}_${slot}")
+                    .remove("remembered_${medicine.id}_${slot}")
+            }
+        }
+        for(slot in 0..2) {
+            val sessionIntent=Intent(c,SessionStartReceiver::class.java).putExtra("slot",slot)
+            PendingIntent.getBroadcast(c,sessionAlarmCode(slot),sessionIntent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let { am.cancel(it);it.cancel() }
+            nm.cancel(sessionNotificationId(slot))
+            nm.cancel(56000+slot)
+            listOf("BEFORE_FOOD","AFTER_FOOD","").forEach { nm.cancel(pharmacyNotificationId(slot,it)) }
+            edit.remove(startedKey(slot)).remove(deferredKey(slot))
+                .remove("session_notice_${slot}").remove("nextAt_${slot}").remove("nextId_${slot}")
+        }
+        edit.apply()
+        AlarmAudio.stopIfNoActive(c)
+    }
+
     fun schedule(c:Context,reset:Boolean=false) {
         val db=Store(c)
         val all=db.all()
@@ -477,7 +506,7 @@ object Alarms {
         MedTimeWidget.updateAll(c)
     }
     private fun showPharmacyReminder(c:Context,slot:Int,db:Store) {
-        val pharmacy=db.all().filter { enabled(it,slot) && it.category=="PHARMACY" && !db.isDone(it.id,slot) }
+        val pharmacy=db.all().filter { enabled(it,slot) && it.category=="PHARMACY" && !db.isDone(it.id,slot) && !isPaused(c,it.id,slot) && !prefs(c).contains("remembered_${it.id}_${slot}") }
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         // Remove the previous combined notification and rebuild three independent
         // meal groups. Each group has its own ID and its own completion action.
@@ -1765,6 +1794,7 @@ class MainActivity:Activity() {
             ?: throw IllegalArgumentException("Backup could not be opened")
         require(data.optString("format")=="MedTimeBackup"){"This is not a MedTime backup"}
         val medicines=data.getJSONArray("medicines")
+        Alarms.clearForRestore(this,db.all())
         db.clearAll()
         for(i in 0 until medicines.length()){
             val item=medicines.getJSONObject(i)
