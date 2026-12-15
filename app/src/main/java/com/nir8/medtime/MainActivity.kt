@@ -1117,6 +1117,7 @@ class MainActivity:Activity() {
         root.addView(titleRow,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(24);bottomMargin=dp(4)})
         root.addView(action("My medicine library  ·  View all ${medicines.size} medicines"){showMedicineLibrary()},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
         root.addView(action("Search tablet library  ·  Uses, how it works and cautions"){tabletLibraryDialog()},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
+        root.addView(action("3D Anatomy Explorer  ·  See medicine target organs"){anatomyExplorerDialog()},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(7)})
         if(medicines.isEmpty()){
             val empty=LinearLayout(this).apply{orientation=1;gravity=Gravity.CENTER;setPadding(dp(22),dp(28),dp(22),dp(28));background=shape(Palette.white,20f,Palette.line)}
             empty.addView(txt("＋",32f,Palette.green,true));empty.addView(txt("Start with your first medicine",16f,Palette.ink,true).apply{setPadding(0,dp(8),0,dp(5))})
@@ -1397,6 +1398,31 @@ class MainActivity:Activity() {
             "NHS","https://www.nhs.uk/medicines/amoxicillin/"
         )
     )
+
+    /** Opens the shared NIR8 3D anatomy model inside MedTime without duplicating its large model assets. */
+    private fun anatomyExplorerDialog(){
+        val dialog=Dialog(this)
+        val shell=LinearLayout(this).apply{orientation=1;setBackgroundColor(Palette.paper)}
+        val header=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(8),dp(12),dp(8));setBackgroundColor(Palette.ink)}
+        header.addView(txt("3D ANATOMY EXPLORER",14f,Palette.white,true),LinearLayout.LayoutParams(0,dp(48),1f))
+        header.addView(Button(this).apply{text="Close";isAllCaps=false;setOnClickListener{dialog.dismiss()}})
+        val web=android.webkit.WebView(this).apply{
+            settings.javaScriptEnabled=true
+            settings.domStorageEnabled=true
+            settings.allowFileAccess=false
+            settings.allowContentAccess=false
+            webChromeClient=android.webkit.WebChromeClient()
+            webViewClient=android.webkit.WebViewClient()
+            loadUrl("https://nir-8.github.io/NIR8/anatomy.html")
+        }
+        shell.addView(header)
+        shell.addView(web,LinearLayout.LayoutParams(-1,0,1f))
+        dialog.setContentView(shell)
+        dialog.setOnDismissListener{web.stopLoading();web.destroy()}
+        dialog.show()
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.window?.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT,android.view.WindowManager.LayoutParams.MATCH_PARENT)
+    }
 
     private fun tabletLibraryDialog(){
         val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(16),0,dp(16),0)}
