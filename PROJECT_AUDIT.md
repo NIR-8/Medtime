@@ -55,7 +55,7 @@ Status meanings:
 - [ ] Verify notification delivery, sound, full-screen display, lock-screen behaviour and group actions on the user's device.
 - [ ] Verify notification actions affect only the intended medicine/group and preserve the schedule.
 - [x] Pharmacy Pause / Remind Me Later entries are now excluded from grouped Pharmacy notifications in PR #40 (Android CI build passed; physical-device verification pending).
-- [x] Pharmacy group-level Taken action now also skips paused and postponed medicines, matching the displayed notification group (v1.8.4; Android CI build passed; device verification pending).
+- [x] Pharmacy group-level Taken action now also skips paused and postponed medicines, matching the displayed notification group (v1.8.4 branch; CI/device verification pending).
 - [ ] The request to eliminate every status-bar/shade notification cannot be guaranteed on Android: full-screen alarm delivery relies on a notification, and Android may show the notification fallback if full-screen-intent access is denied. Current code cancels the entry after the full-screen activity opens.
 - [ ] Test Android 13+ notification permission, Android 14+ full-screen-intent permission, exact-alarm access and vendor battery restrictions.
 
@@ -116,7 +116,7 @@ Status meanings:
 - [x] v1.8.3 GitHub release is published with an APK asset.
 - [x] v1.8.5 signed APK build, six scheduling unit tests and GitHub release completed successfully (workflow run #49497413671).
 - [ ] Install v1.8.5 on the user's Android device and complete the physical-device regression checklist.
-- [x] Add pure Kotlin regression tests for first-dose timing, 30-minute sequential gaps, Undo not firing immediately, disabled gaps, interval bounds and empty queues; CI now runs `:app:testDebugUnitTest` before assembling the APK (v1.8.5; CI passed).
+- [x] Add pure Kotlin regression tests for first-dose timing, 30-minute sequential gaps, Undo not firing immediately, disabled gaps, interval bounds and empty queues; CI now runs `:app:testDebugUnitTest` before assembling the APK (v1.8.5 branch).
 - [ ] Extend automated tests to Android alarm delivery, Pharmacy group actions, pause/resume, backup/restore and database migrations.
 - [ ] Run a complete source review for resource leaks, stale alarms, race conditions, data migration issues and notification PendingIntent collisions.
 - [ ] Run full Android build and available checks after every code change.
