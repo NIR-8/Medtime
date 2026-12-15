@@ -910,7 +910,17 @@ class MainActivity:Activity() {
     private fun action(t:String,primary:Boolean=false,onClick:()->Unit)=TextView(this).apply{text=t;textSize=14f;typeface=Typeface.DEFAULT_BOLD;gravity=Gravity.CENTER;setTextColor(if(primary)Palette.white else Palette.green);background=shape(if(primary)Palette.green else Palette.mint,14f);setPadding(dp(16),dp(12),dp(16),dp(12));setOnClickListener{onClick()}}
     private fun section(t:String)=txt(t.uppercase(Locale.getDefault()),11f,Palette.muted,true).apply{letterSpacing=.12f;setPadding(0,dp(22),0,dp(10))}
     override fun onCreate(b:Bundle?){
-        super.onCreate(b);db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
+        super.onCreate(b)
+        // Widgets and reminder notifications can target MainActivity directly.
+        // Enforce the mandatory OneVault login here as well as at the launcher gate.
+        if(!VaultSync.hasAccount(this)) {
+            startActivity(Intent(this,LoginGateActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            finish()
+            return
+        }
+        db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
         // The first-run OneVault page must be the launch screen, never an overlay
