@@ -13,7 +13,7 @@ Status meanings:
 
 - [x] Full-screen OneVault sign-in / guest entry UI exists (PR #30).
 - [x] First-launch ordering was corrected so the welcome screen precedes dashboard rendering (PR #34).
-- [x] **Mandatory first screen on every app-icon launch, including returning guests and connected accounts.** Dedicated `LoginGateActivity` is now the launcher; guest continuation and connected-account continuation are preserved (PR #40; Android CI build passed; physical-device verification pending).
+- [x] **Mandatory OneVault login on every app-icon launch.** Dedicated `LoginGateActivity` is the launcher; returning users must authenticate or continue with their already-connected OneVault account. The guest bypass has been removed to honour the user's explicit mandatory-login decision (v1.8.4 branch; CI/device verification pending).
 - [x] Approved capsule-and-clock launcher artwork merged (PR #36).
 - [ ] Verify launcher icon, login screen, splash/entry screen and other app surfaces use the same approved artwork on an installed device.
 - [ ] Compare the full-screen login layout against the One Call Pilot login-screen reference and refine the visual hierarchy while retaining approved MedTime branding.
