@@ -134,6 +134,7 @@ object VaultSync {
     private fun syncNow(c:Context) {
         require(uid.isNotBlank()) { "Sign in to OneVault first." }
         val store=Store(c)
+        try {
         val local=store.exportForVault()
         val remote=readRemote()
         val merged=JSONArray()
@@ -166,7 +167,9 @@ object VaultSync {
         syncHistory(c,store)
         syncPhotos(c,store)
         saveRefresh(c,refreshToken)
-        store.close()
+        } finally {
+            store.close()
+        }
         syncSettings(c)
     }
 

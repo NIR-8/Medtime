@@ -17,8 +17,8 @@ android {
         applicationId = "com.nir8.medtime"
         minSdk = 23
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.8.4"
+        versionCode = 36
+        versionName = "1.8.5"
     }
     buildTypes {
         getByName("debug") {
@@ -32,4 +32,5 @@ android {
     kotlinOptions { jvmTarget = "17" }
 }
 dependencies {
+    testImplementation("junit:junit:4.13.2")
 }

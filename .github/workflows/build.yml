@@ -51,6 +51,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.14.4'
+      - name: Run unit tests
+        run: gradle :app:testDebugUnitTest
       - name: Build signed MedTime APK
         env:
           MEDTIME_KEYSTORE_PASSWORD: ${{ secrets.MEDTIME_KEYSTORE_PASSWORD }}
