@@ -1,7 +1,7 @@
 # MedTime complete change register
 
 Audit baseline: `main` at commit `83ec09349e8da80eea7b69024aa66589fa2430a6` (2026-12-15).
-Latest published baseline: MedTime v1.8.2. The signed Android build and release workflow for v1.8.2 completed successfully.
+Latest published baseline: MedTime v1.8.3. The signed Android build and release workflow for v1.8.3 completed successfully.
 
 Status meanings:
 - **Merged/source present**: implementation is visible in the current source or a merged PR; this is not proof of real-device behaviour.
@@ -13,7 +13,7 @@ Status meanings:
 
 - [x] Full-screen OneVault sign-in / guest entry UI exists (PR #30).
 - [x] First-launch ordering was corrected so the welcome screen precedes dashboard rendering (PR #34).
-- [x] **Mandatory first screen on every app-icon launch, including returning guests and connected accounts.** Dedicated `LoginGateActivity` is now the launcher; guest continuation and connected-account continuation are preserved (PR #40; CI/device verification pending).
+- [x] **Mandatory first screen on every app-icon launch, including returning guests and connected accounts.** Dedicated `LoginGateActivity` is now the launcher; guest continuation and connected-account continuation are preserved (PR #40; Android CI build passed; physical-device verification pending).
 - [x] Approved capsule-and-clock launcher artwork merged (PR #36).
 - [ ] Verify launcher icon, login screen, splash/entry screen and other app surfaces use the same approved artwork on an installed device.
 - [ ] Compare the full-screen login layout against the One Call Pilot login-screen reference and refine the visual hierarchy while retaining approved MedTime branding.
@@ -105,8 +105,9 @@ Status meanings:
 
 ## J. Repository quality, testing and release
 
-- [x] v1.8.2 signed APK build completed successfully in GitHub Actions.
-- [x] v1.8.2 GitHub release is published with an APK asset.
+- [x] v1.8.3 signed APK build completed successfully in GitHub Actions (workflow run #49487020037).
+- [x] v1.8.3 GitHub release is published with an APK asset.
+- [ ] Install v1.8.3 on the user's Android device and complete the physical-device regression checklist.
 - [ ] Add automated tests for scheduling, Taken/Undo, Pharmacy group actions, pause/resume, backup/restore and data migrations. No automated test suite was found in the inspected repository tree.
 - [ ] Run a complete source review for resource leaks, stale alarms, race conditions, data migration issues and notification PendingIntent collisions.
 - [ ] Run full Android build and available checks after every code change.
@@ -117,9 +118,10 @@ Status meanings:
 
 - Repository: https://github.com/NIR-8/Medtime
 - Default branch: `main`
-- Baseline commit: `83ec09349e8da80eea7b69024aa66589fa2430a6`
-- Baseline release: https://github.com/NIR-8/Medtime/releases/tag/v1.8.2
-- Baseline APK: https://github.com/NIR-8/Medtime/releases/download/v1.8.2/app-debug.apk
-- Baseline workflow run: https://github.com/NIR-8/Medtime/actions/runs/49462569853
+- Original source audit commit: `83ec09349e8da80eea7b69024aa66589fa2430a6`
+- Current release commit: `0c486a6a8fc5ba42ba0057336f78b2aa5e807aee`
+- Latest release: https://github.com/NIR-8/Medtime/releases/tag/v1.8.3
+- Latest APK: https://github.com/NIR-8/Medtime/releases/download/v1.8.3/app-debug.apk
+- Latest build/release workflow: https://github.com/NIR-8/Medtime/actions/runs/49487020037
 
 This register must be updated with evidence, not assumptions. A merged PR or successful compile must never be marked as device-verified.
