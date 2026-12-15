@@ -136,7 +136,10 @@ object VaultSync {
         for(i in 0 until local.length()) {
             val j=local.getJSONObject(i)
             val id=j.optString("syncId")
-            if(id.isNotBlank()) map[id]=j
+            if(id.isNotBlank()) {
+                val remoteItem=map[id]
+                if(remoteItem==null || j.optLong("updatedAt",0L)>=remoteItem.optLong("updatedAt",0L)) map[id]=j
+            }
         }
         map.values.forEach { merged.put(it) }
         store.mergeFromVault(merged)
