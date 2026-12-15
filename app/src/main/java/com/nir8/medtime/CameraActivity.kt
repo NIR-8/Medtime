@@ -157,7 +157,7 @@ class CameraActivity : Activity() {
                         crop.recycle()
                         capturedFile=file
                         runOnUiThread{showCapturedPhoto(file)}
-                    }catch(e:Exception){runOnUiThread{capturing=false;Toast.makeText(this,"Could not save photo: ${e.message}",Toast.LENGTH_LONG).show()}}
+                    }catch(e:Exception){runOnUiThread{capturing=false;captureButton.isEnabled=true;Toast.makeText(this,"Could not save photo: ${e.message}",Toast.LENGTH_LONG).show()}}
                     finally{image.close()}
                 },handler)
             }
@@ -231,7 +231,7 @@ class CameraActivity : Activity() {
                 set(CaptureRequest.JPEG_ORIENTATION,jpegRotation)
             }.build()
             active.capture(request,object:CameraCaptureSession.CaptureCallback(){
-                override fun onCaptureFailed(s:CameraCaptureSession,r:CaptureRequest,f:android.hardware.camera2.CaptureFailure){capturing=false;runOnUiThread{Toast.makeText(this@CameraActivity,"Photo capture failed. Try again.",Toast.LENGTH_SHORT).show()}}
+                override fun onCaptureFailed(s:CameraCaptureSession,r:CaptureRequest,f:android.hardware.camera2.CaptureFailure){capturing=false;runOnUiThread{captureButton.isEnabled=true;Toast.makeText(this@CameraActivity,"Photo capture failed. Try again.",Toast.LENGTH_SHORT).show()}}
             },handler)
         }catch(e:Exception){capturing=false;captureButton.isEnabled=true;Toast.makeText(this,"Could not capture photo: ${e.message}",Toast.LENGTH_LONG).show()}
     }
