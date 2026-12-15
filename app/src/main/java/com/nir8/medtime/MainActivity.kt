@@ -301,7 +301,8 @@ object Alarms {
     private fun medicinePending(c:Context,id:Long,slot:Int,flags:Int):PendingIntent? =
         PendingIntent.getBroadcast(c,requestCode(id,slot),Intent(c,ReminderReceiver::class.java),flags or PendingIntent.FLAG_IMMUTABLE)
     private fun sessionNotificationId(slot:Int)=51000+slot
-    private fun pharmacyNotificationId(slot:Int)=56000+slot
+    private fun pharmacyNotificationId(slot:Int,mealTiming:String)=56500+slot*10+when(mealTiming){"BEFORE_FOOD"->0;"AFTER_FOOD"->1;else->2}
+    private fun pharmacyActionRequestCode(slot:Int,mealTiming:String)=57500+slot*10+when(mealTiming){"BEFORE_FOOD"->0;"AFTER_FOOD"->1;else->2}
     private fun sessionAlarmCode(slot:Int)=52000+slot
     private fun cancelMedicineAlarm(c:Context,id:Long,slot:Int) {
         val am=c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
@@ -478,17 +479,35 @@ object Alarms {
     private fun showPharmacyReminder(c:Context,slot:Int,db:Store) {
         val pharmacy=db.all().filter { enabled(it,slot) && it.category=="PHARMACY" && !db.isDone(it.id,slot) }
         val nm=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if(pharmacy.isEmpty()) { nm.cancel(pharmacyNotificationId(slot)); return }
+        // Remove the previous combined notification and rebuild three independent
+        // meal groups. Each group has its own ID and its own completion action.
+        nm.cancel(56000+slot)
         if(Build.VERSION.SDK_INT>=26) nm.createNotificationChannel(NotificationChannel("medtime_pharmacy","Pharmacy tablet reminders",NotificationManager.IMPORTANCE_HIGH))
-        val names=pharmacy.joinToString(", ") { m -> m.name + when(m.mealTiming){"BEFORE_FOOD"->" (Before food)";"AFTER_FOOD"->" (After food)";else->""} }
-        val taken=PendingIntent.getBroadcast(c,57000+slot,Intent(c,PharmacyTakenReceiver::class.java).putExtra("slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val open=PendingIntent.getActivity(c,58000+slot,Intent(c,MainActivity::class.java).putExtra("session_slot",slot),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_pharmacy") else Notification.Builder(c)
-        val notification=builder.setSmallIcon(R.drawable.ic_notification).setContentTitle("${listOf("Morning","Afternoon","Evening")[slot]} • Pharmacy tablets")
-            .setContentText(names).setStyle(Notification.BigTextStyle().bigText(names))
-            .setContentIntent(open).setCategory(Notification.CATEGORY_REMINDER).setPriority(Notification.PRIORITY_HIGH)
-            .setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true).addAction(android.R.drawable.checkbox_on_background,"All taken",taken).build()
-        nm.notify(pharmacyNotificationId(slot),notification)
+        val sessionName=listOf("Morning","Afternoon","Evening")[slot]
+        listOf("BEFORE_FOOD","AFTER_FOOD","").forEach { mealTiming ->
+            val group=pharmacy.filter { it.mealTiming==mealTiming }
+                .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            val notificationId=pharmacyNotificationId(slot,mealTiming)
+            if(group.isEmpty()) {
+                nm.cancel(notificationId)
+            } else {
+                val mealLabel=when(mealTiming){"BEFORE_FOOD"->"Before food";"AFTER_FOOD"->"After food";else->"Meal timing not set"}
+                val names=group.joinToString("\\n") { "• " + it.name }
+                val taken=PendingIntent.getBroadcast(c,pharmacyActionRequestCode(slot,mealTiming),
+                    Intent(c,PharmacyTakenReceiver::class.java).putExtra("slot",slot).putExtra("mealTiming",mealTiming),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val builder=if(Build.VERSION.SDK_INT>=26) Notification.Builder(c,"medtime_pharmacy") else Notification.Builder(c)
+                val notification=builder.setSmallIcon(R.drawable.ic_notification)
+                    .setContentTitle("$sessionName • $mealLabel")
+                    .setContentText(group.joinToString(", ") { it.name })
+                    .setStyle(Notification.BigTextStyle().bigText(names))
+                    .setContentIntent(open).setCategory(Notification.CATEGORY_REMINDER).setPriority(Notification.PRIORITY_HIGH)
+                    .setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true)
+                    .addAction(android.R.drawable.checkbox_on_background,"Mark this group taken",taken).build()
+                nm.notify(notificationId,notification)
+            }
+        }
     }
     @Synchronized fun onAlarmFired(c:Context,id:Long,slot:Int):Boolean {
         if(slot !in 0..2 || !sessionStarted(c,slot)) return false
@@ -560,11 +579,13 @@ class PharmacyTakenReceiver:BroadcastReceiver() {
     override fun onReceive(context:Context,intent:Intent) {
         val slot=intent.getIntExtra("slot",-1)
         if(slot !in 0..2) return
+        val mealTiming=intent.getStringExtra("mealTiming") ?: ""
         val db=Store(context)
-        db.all().filter { Alarms.enabledForSession(it,slot) && it.category=="PHARMACY" && !db.isDone(it.id,slot) }
-            .forEach { db.mark(it.id,slot) }
+        db.all().filter {
+            Alarms.enabledForSession(it,slot) && it.category=="PHARMACY" &&
+                it.mealTiming==mealTiming && !db.isDone(it.id,slot)
+        }.forEach { db.mark(it.id,slot) }
         db.close()
-        (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(56000+slot)
         Alarms.refreshAfterPharmacyTaken(context,slot)
     }
 }
@@ -1090,7 +1111,11 @@ class MainActivity:Activity() {
         val pendingMedicines=medicines.filter { m ->
             val scheduled=when(displaySlot){0->m.morning;1->m.afternoon;else->m.evening}
             scheduled && !db.isDone(m.id,displaySlot)
-        }
+        }.sortedWith(compareBy<Medicine>(
+            { if(it.category=="PHARMACY") 1 else 0 },
+            { if(it.category!="PHARMACY") 0 else when(it.mealTiming){"BEFORE_FOOD"->0;"AFTER_FOOD"->1;else->2} },
+            { it.name.lowercase(Locale.getDefault()) }
+        ))
         val completedDoses=db.completedToday().filter { it.slot==displaySlot }
         root.addView(section("To take • $sessionName session"))
         pendingMedicines.forEachIndexed{medicineNumber,m->
