@@ -1119,6 +1119,13 @@ class MainActivity:Activity() {
         val completedDoses=db.completedToday().filter { it.slot==displaySlot }
         root.addView(section("To take • $sessionName session"))
         pendingMedicines.forEachIndexed{medicineNumber,m->
+            if(m.category=="PHARMACY") {
+                val previous=pendingMedicines.getOrNull(medicineNumber-1)
+                if(previous?.category!="PHARMACY" || previous.mealTiming!=m.mealTiming) {
+                    val mealHeading=when(m.mealTiming){"BEFORE_FOOD"->"PHARMACY • BEFORE FOOD";"AFTER_FOOD"->"PHARMACY • AFTER FOOD";else->"PHARMACY • MEAL TIMING NOT SET"}
+                    root.addView(txt(mealHeading,11f,Palette.green,true).apply{setPadding(dp(4),dp(12),dp(4),dp(2))})
+                }
+            }
             val card=LinearLayout(this).apply{orientation=1;setPadding(dp(16),dp(15),dp(16),dp(12));background=shape(Palette.white,20f,Palette.line)}
             val top=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
             top.addView(TextView(this).apply{
