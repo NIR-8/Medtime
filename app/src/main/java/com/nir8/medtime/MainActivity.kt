@@ -1413,7 +1413,7 @@ class MainActivity:Activity() {
             settings.allowContentAccess=false
             webChromeClient=android.webkit.WebChromeClient()
             webViewClient=android.webkit.WebViewClient()
-            loadUrl("https://nir-8.github.io/NIR8/anatomy.html")
+            loadUrl("https://nir8.pages.dev/anatomy.html")
         }
         shell.addView(header)
         shell.addView(web,LinearLayout.LayoutParams(-1,0,1f))
