@@ -1,7 +1,7 @@
 # MedTime complete change register
 
 Audit baseline: `main` at commit `83ec09349e8da80eea7b69024aa66589fa2430a6` (2026-12-15).
-Latest published baseline: MedTime v1.8.5. The signed Android build, scheduling unit tests and release workflow for v1.8.5 completed successfully.
+Latest published baseline: MedTime v1.8.6. The signed Android build, scheduling unit tests and release workflow for v1.8.6 completed successfully.
 
 Status meanings:
 - **Merged/source present**: implementation is visible in the current source or a merged PR; this is not proof of real-device behaviour.
@@ -114,8 +114,8 @@ Status meanings:
 
 - [x] v1.8.3 signed APK build completed successfully in GitHub Actions (workflow run #49487020037).
 - [x] v1.8.3 GitHub release is published with an APK asset.
-- [x] v1.8.5 signed APK build, six scheduling unit tests and GitHub release completed successfully (workflow run #49497413671).
-- [ ] Install v1.8.5 on the user's Android device and complete the physical-device regression checklist.
+- [x] v1.8.6 signed APK build, six scheduling unit tests and GitHub release completed successfully (workflow run #49498514035).
+- [ ] Install v1.8.6 on the user's Android device and complete the physical-device regression checklist.
 - [x] Add pure Kotlin regression tests for first-dose timing, 30-minute sequential gaps, Undo not firing immediately, disabled gaps, interval bounds and empty queues; CI now runs `:app:testDebugUnitTest` before assembling the APK (v1.8.5 branch).
 - [ ] Extend automated tests to Android alarm delivery, Pharmacy group actions, pause/resume, backup/restore and database migrations.
 - [ ] Run a complete source review for resource leaks, stale alarms, race conditions, data migration issues and notification PendingIntent collisions.
@@ -129,8 +129,8 @@ Status meanings:
 - Default branch: `main`
 - Original source audit commit: `83ec09349e8da80eea7b69024aa66589fa2430a6`
 - Current release commit: `0c486a6a8fc5ba42ba0057336f78b2aa5e807aee`
-- Latest release: https://github.com/NIR-8/Medtime/releases/tag/v1.8.5
-- Latest APK: https://github.com/NIR-8/Medtime/releases/download/v1.8.5/app-debug.apk
-- Latest build/release workflow: https://github.com/NIR-8/Medtime/actions/runs/49497413671
+- Latest release: https://github.com/NIR-8/Medtime/releases/tag/v1.8.6
+- Latest APK: https://github.com/NIR-8/Medtime/releases/download/v1.8.6/app-debug.apk
+- Latest build/release workflow: https://github.com/NIR-8/Medtime/actions/runs/49498514035
 
 This register must be updated with evidence, not assumptions. A merged PR or successful compile must never be marked as device-verified.
