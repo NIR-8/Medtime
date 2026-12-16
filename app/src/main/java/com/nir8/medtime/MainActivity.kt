@@ -1293,6 +1293,63 @@ class MainActivity:Activity() {
         val bar=ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal).apply{max=doses.coerceAtLeast(1);progress=done;progressTintList=android.content.res.ColorStateList.valueOf(0xFFB8E2C7.toInt());progressBackgroundTintList=android.content.res.ColorStateList.valueOf(0xFF527466.toInt())}
         progressCard.addView(bar,LinearLayout.LayoutParams(-1,dp(6)));header.addView(progressCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(18)})
         root.addView(header)
+
+        // Make Android's delivery gates visible: exact-alarm denial silently
+        // degrades to inexact alarms, which can arrive late under Doze.
+        val alarmManager = getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val exactAllowed = Build.VERSION.SDK_INT < 31 || try {
+            alarmManager.canScheduleExactAlarms()
+        } catch (_: Exception) { false }
+        val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val notificationsAllowed = Build.VERSION.SDK_INT < 24 || notificationManager.areNotificationsEnabled()
+        val fullScreenAllowed = Build.VERSION.SDK_INT < 34 || try {
+            notificationManager.canUseFullScreenIntent()
+        } catch (_: Exception) { false }
+        if (!exactAllowed || !notificationsAllowed || !fullScreenAllowed) {
+            val warning = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(15), dp(13), dp(15), dp(13))
+                background = shape(0xFFFFF2D9.toInt(), 16f, 0xFFE9C77D.toInt())
+            }
+            warning.addView(txt("REMINDER DELIVERY NEEDS ATTENTION", 11f, 0xFF805313.toInt(), true))
+            val details = buildList {
+                if (!exactAllowed) add("Exact alarms are off. Android may delay medicine reminders.")
+                if (!notificationsAllowed) add("MedTime notifications are blocked. Reminder alerts may not appear.")
+                if (!fullScreenAllowed) add("Full-screen alarm access is off. Alarms may appear only as notifications.")
+            }
+            warning.addView(txt(details.joinToString("\n"), 12f, Palette.ink).apply {
+                setPadding(0, dp(6), 0, dp(9))
+            })
+            if (!notificationsAllowed) warning.addView(action("Enable MedTime notifications", true) {
+                try {
+                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            if (!exactAllowed && Build.VERSION.SDK_INT >= 31) warning.addView(action("Allow exact alarms", true) {
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            if (!fullScreenAllowed && Build.VERSION.SDK_INT >= 34) warning.addView(action("Allow full-screen alarms") {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            warning.addView(action("Refresh reminder schedule") {
+                Alarms.schedule(this@MainActivity)
+                Toast.makeText(this@MainActivity, "Pending reminders refreshed", Toast.LENGTH_SHORT).show()
+                render()
+            })
+            root.addView(warning, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        }
+
         val sessionSlot=Alarms.currentOrNextSlot(this)
         val sessionGroup=medicines.filter { (when(sessionSlot){0->it.morning;1->it.afternoon;else->it.evening}) && !db.isDone(it.id,sessionSlot) }
         if(sessionGroup.isNotEmpty()) {
