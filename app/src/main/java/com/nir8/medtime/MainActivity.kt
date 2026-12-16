@@ -1136,7 +1136,11 @@ class MainActivity:Activity() {
         super.onResume()
         // Existing activities can survive sign-out; enforce the gate on every resume.
         if(requireLogin()) return
-        if(::root.isInitialized){render();Alarms.schedule(this)}
+        if(::root.isInitialized){
+            render()
+            Alarms.schedule(this)
+            autoCheckForUpdates()
+        }
     }
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
@@ -1770,6 +1774,58 @@ class MainActivity:Activity() {
         })
         AlertDialog.Builder(this).setTitle(item.name).setView(panel).setNegativeButton("Back",null)
             .setPositiveButton("Add to MedTime"){_,_->addDialog(prefillName=item.name)}.show()
+    }
+
+    /** Automatically checks GitHub at most twice a day; only interrupts the user when a newer release exists. */
+    private fun autoCheckForUpdates() {
+        val prefs = getSharedPreferences("medtime_app_updates", MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong("last_checked", 0L) < 12 * 60 * 60 * 1000L) return
+        prefs.edit().putLong("last_checked", now).apply()
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("https://api.github.com/repos/NIR-8/Medtime/releases/latest").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "MedTime-Android")
+                }
+                if (connection.responseCode !in 200..299) return@Thread
+                val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                val tag = release.optString("tag_name").removePrefix("v")
+                val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+                fun parts(value: String) = value.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+                val remoteParts = parts(tag)
+                val currentParts = parts(current)
+                val firstDifference = (0 until maxOf(remoteParts.size, currentParts.size)).firstOrNull {
+                    (remoteParts.getOrElse(it) { 0 }) != (currentParts.getOrElse(it) { 0 })
+                }
+                val newer = firstDifference != null &&
+                    remoteParts.getOrElse(firstDifference) { 0 } > currentParts.getOrElse(firstDifference) { 0 }
+                if (!newer) return@Thread
+                val releaseUri = Uri.parse(release.optString("html_url"))
+                if (releaseUri.scheme != "https" || releaseUri.host != "github.com") return@Thread
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        AlertDialog.Builder(this)
+                            .setTitle("MedTime update available: $tag")
+                            .setMessage("Installed version: $current. A newer release is ready.")
+                            .setNegativeButton("Later", null)
+                            .setPositiveButton("Download update") { _, _ ->
+                                startActivity(Intent(Intent.ACTION_VIEW, releaseUri))
+                            }
+                            .show()
+                    }
+                }
+            } catch (_: Exception) {
+                // An unavailable update service must never block medication reminders.
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
     }
 
     private fun checkForUpdates(){
