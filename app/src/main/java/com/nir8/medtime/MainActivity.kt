@@ -963,9 +963,13 @@ class MainActivity:Activity() {
 
     private fun enterDashboard(){
         render()
-        Alarms.schedule(this)
-        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)
+        // Ask for notification permission before relying on scheduled reminders.
+        // Rebuild all pending alarms immediately after the user grants permission.
+        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),8)
+        } else {
+            Alarms.schedule(this)
+        }
         requestExactAlarmAccessIfNeeded()
         requestFullScreenAlarmAccessIfNeeded()
         VaultSync.restoreAndSync(this) { ok, _ ->
@@ -1133,6 +1137,25 @@ class MainActivity:Activity() {
         // Existing activities can survive sign-out; enforce the gate on every resume.
         if(requireLogin()) return
         if(::root.isInitialized){render();Alarms.schedule(this)}
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray){
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        if(requestCode==8){
+            // Re-schedule after permission resolution; a denied permission is
+            // surfaced clearly instead of silently treating reminders as active.
+            if(grantResults.isNotEmpty() && grantResults[0]==PackageManager.PERMISSION_GRANTED){
+                Alarms.schedule(this)
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Medicine notifications are turned off")
+                    .setMessage("Android is blocking MedTime notifications. Enable notifications for MedTime in Settings to receive session and dose reminders.")
+                    .setPositiveButton("Open settings"){_,_->try{
+                        startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))
+                    }catch(_:Exception){}}
+                    .setNegativeButton("Later",null)
+                    .show()
+            }
+        }
     }
     private fun requestExactAlarmAccessIfNeeded(){
         if(Build.VERSION.SDK_INT>=31){
