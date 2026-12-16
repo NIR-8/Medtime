@@ -18,7 +18,7 @@ android {
         minSdk = 23
         targetSdk = 35
         versionCode = 1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
-        versionName = "1.8.8"
+        versionName = "1.8.9"
     }
     buildTypes {
         getByName("debug") {
