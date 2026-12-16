@@ -1309,7 +1309,10 @@ class MainActivity:Activity() {
         val fullScreenAllowed = Build.VERSION.SDK_INT < 34 || try {
             notificationManager.canUseFullScreenIntent()
         } catch (_: Exception) { false }
-        if (!exactAllowed || !notificationsAllowed || !fullScreenAllowed) {
+        val batteryUnrestricted = Build.VERSION.SDK_INT < 23 || try {
+            getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
+        } catch (_: Exception) { false }
+        if (!exactAllowed || !notificationsAllowed || !fullScreenAllowed || !batteryUnrestricted) {
             val warning = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(15), dp(13), dp(15), dp(13))
@@ -1320,6 +1323,7 @@ class MainActivity:Activity() {
                 if (!exactAllowed) add("Exact alarms are off. Android may delay medicine reminders.")
                 if (!notificationsAllowed) add("MedTime notifications are blocked. Reminder alerts may not appear.")
                 if (!fullScreenAllowed) add("Full-screen alarm access is off. Alarms may appear only as notifications.")
+                if (!batteryUnrestricted) add("Battery optimization may restrict background reminder delivery on this phone.")
             }
             warning.addView(txt(details.joinToString("\n"), 12f, Palette.ink).apply {
                 setPadding(0, dp(6), 0, dp(9))
@@ -1344,6 +1348,13 @@ class MainActivity:Activity() {
                     startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
                 } catch (_: Exception) {
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            if (!batteryUnrestricted && Build.VERSION.SDK_INT >= 23) warning.addView(action("Allow unrestricted background activity") {
+                try {
+                    startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {
+                    startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 }
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             warning.addView(action("Refresh reminder schedule") {
