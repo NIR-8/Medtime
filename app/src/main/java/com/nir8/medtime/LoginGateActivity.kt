@@ -41,6 +41,12 @@ class LoginGateActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = paper
         window.navigationBarColor = paper
+        // A returning user with a saved refresh token goes straight to MedTime.
+        // The full-screen sign-in is shown only until the first successful login.
+        if (VaultSync.hasAccount(this)) {
+            enterDashboard()
+            return
+        }
         renderGate()
     }
 
