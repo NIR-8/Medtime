@@ -241,6 +241,10 @@ class CameraActivity : Activity() {
 
     private fun showCapturedPhoto(file:File) {
         if(isFinishing || !file.exists()) return
+        // Stop the live preview and turn the torch off while the user reviews
+        // the captured image; Retake will reopen the camera on demand.
+        forceTorchOff()
+        closeCamera()
         controls.visibility=View.GONE
         val image=ImageView(this).apply {
             setImageBitmap(BitmapFactory.decodeFile(file.absolutePath))
