@@ -8,6 +8,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 val releaseDate = LocalDate.now(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
+val buildNumber = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0).coerceAtLeast(0)
 android {
     buildFeatures { buildConfig = true }
     namespace = "com.nir8.medtime"
@@ -25,8 +26,9 @@ android {
         applicationId = "com.nir8.medtime"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1000 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0)
-        versionName = "1.8.10"
+        versionCode = 1000 + buildNumber
+        // Unique patch version per GitHub build so the release checker sees every published APK.
+        versionName = "1.8.$buildNumber"
     }
     buildTypes {
         getByName("debug") {
