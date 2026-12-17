@@ -67,7 +67,7 @@ jobs:
           test -x "$APK_SIGNER"
           "$APK_SIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee /tmp/apk-signing.txt
           ACTUAL="$(awk '/certificate SHA-256 digest:/ {print tolower($NF); exit}' /tmp/apk-signing.txt | tr -d ':[:space:]')"
-          EXPECTED="f1e7c3d5a8defc0c68696bec303465ec9ffe3a2226d867bae965921fed5a47d"
+          EXPECTED="f1e7c3d5a8defc0c68696bec303465ec9ffe3a2226d867bae965921fed5a47d0"
           if [ "$ACTUAL" != "$EXPECTED" ]; then
             echo "::error::APK signing certificate changed. Expected $EXPECTED, got $ACTUAL. Do not publish this build."
             exit 1
