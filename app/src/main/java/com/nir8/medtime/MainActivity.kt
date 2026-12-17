@@ -1787,43 +1787,84 @@ class MainActivity:Activity() {
             .setPositiveButton("Add to MedTime"){_,_->addDialog(prefillName=item.name)}.show()
     }
 
-    /** Automatically checks GitHub at most twice a day; only interrupts the user when a newer release exists. */
+    /** Fetch the public signed-APK manifest first; use GitHub Releases during migration. */
+    private fun fetchReleaseInfo(): JSONObject {
+        try {
+            val feed = (URL("https://nir8-releases.tvk-manojkumar.workers.dev/medtime/latest.json").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10000
+                readTimeout = 10000
+                useCaches = false
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("User-Agent", "MedTime-Android")
+            }
+            try {
+                if (feed.responseCode !in 200..299) throw java.io.IOException("Feed HTTP ${feed.responseCode}")
+                val info = JSONObject(feed.inputStream.bufferedReader().use { it.readText() })
+                val apk = URL(info.optString("apkUrl"))
+                if (info.optString("app") != "medtime" || info.optString("version").isBlank() ||
+                    apk.protocol != "https" || apk.host != "nir8-releases.tvk-manojkumar.workers.dev" ||
+                    !apk.path.startsWith("/medtime/")) throw java.io.IOException("Invalid MedTime release manifest")
+                return info
+            } finally { feed.disconnect() }
+        } catch (_: Exception) {
+            // Until every release is mirrored, the public GitHub release remains a fallback.
+        }
+
+        val github = (URL("https://api.github.com/repos/NIR-8/Medtime/releases/latest").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15000
+            readTimeout = 15000
+            useCaches = false
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "MedTime-Android")
+        }
+        try {
+            if (github.responseCode !in 200..299) throw java.io.IOException("GitHub HTTP ${github.responseCode}")
+            val release = JSONObject(github.inputStream.bufferedReader().use { it.readText() })
+            val version = release.optString("tag_name").removePrefix("v")
+            val assets = release.optJSONArray("assets") ?: throw java.io.IOException("No APK asset")
+            var apkUrl = ""
+            for (i in 0 until assets.length()) {
+                val asset = assets.getJSONObject(i)
+                if (asset.optString("name").endsWith(".apk")) { apkUrl = asset.optString("browser_download_url"); break }
+            }
+            val apk = URL(apkUrl)
+            if (version.isBlank() || apk.protocol != "https" || apk.host != "github.com" || !apk.path.contains("/releases/download/"))
+                throw java.io.IOException("Invalid GitHub release asset")
+            return JSONObject().put("app", "medtime").put("version", version)
+                .put("releaseDate", release.optString("published_at").take(10)).put("apkUrl", apkUrl)
+        } finally { github.disconnect() }
+    }
+
+    private fun isNewerVersion(remote: String, current: String): Boolean {
+        fun parts(value: String) = value.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+        val a = parts(remote)
+        val b = parts(current)
+        val firstDifference = (0 until maxOf(a.size, b.size)).firstOrNull {
+            a.getOrElse(it) { 0 } != b.getOrElse(it) { 0 }
+        } ?: return false
+        return a.getOrElse(firstDifference) { 0 } > b.getOrElse(firstDifference) { 0 }
+    }
+
+    /** Automatically checks twice a day; update failures never block medicine reminders. */
     private fun autoCheckForUpdates() {
         val prefs = getSharedPreferences("medtime_app_updates", MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (now - prefs.getLong("last_checked", 0L) < 12 * 60 * 60 * 1000L) return
         prefs.edit().putLong("last_checked", now).apply()
         Thread {
-            var connection: HttpURLConnection? = null
             try {
-                connection = (URL("https://api.github.com/repos/NIR-8/Medtime/releases/latest").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 8000
-                    readTimeout = 8000
-                    useCaches = false
-                    setRequestProperty("Accept", "application/vnd.github+json")
-                    setRequestProperty("User-Agent", "MedTime-Android")
-                }
-                if (connection.responseCode !in 200..299) return@Thread
-                val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-                val tag = release.optString("tag_name").removePrefix("v")
+                val release = fetchReleaseInfo()
+                val version = release.optString("version")
                 val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
-                fun parts(value: String) = value.split(".").map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
-                val remoteParts = parts(tag)
-                val currentParts = parts(current)
-                val firstDifference = (0 until maxOf(remoteParts.size, currentParts.size)).firstOrNull {
-                    (remoteParts.getOrElse(it) { 0 }) != (currentParts.getOrElse(it) { 0 })
-                }
-                val newer = firstDifference != null &&
-                    remoteParts.getOrElse(firstDifference) { 0 } > currentParts.getOrElse(firstDifference) { 0 }
-                if (!newer) return@Thread
-                val releaseUri = Uri.parse(release.optString("html_url"))
-                if (releaseUri.scheme != "https" || releaseUri.host != "github.com") return@Thread
+                if (!isNewerVersion(version, current)) return@Thread
+                val releaseUri = Uri.parse(release.optString("apkUrl"))
                 runOnUiThread {
                     if (!isFinishing && !isDestroyed) {
                         AlertDialog.Builder(this)
-                            .setTitle("MedTime update available: $tag")
-                            .setMessage("Installed version: $current. A newer release is ready.")
+                            .setTitle("MedTime update available: $version")
+                            .setMessage("Installed version: $current. Released: ${release.optString("releaseDate")}.")
                             .setNegativeButton("Later", null)
                             .setPositiveButton("Download update") { _, _ ->
                                 startActivity(Intent(Intent.ACTION_VIEW, releaseUri))
@@ -1833,68 +1874,40 @@ class MainActivity:Activity() {
                 }
             } catch (_: Exception) {
                 // An unavailable update service must never block medication reminders.
-            } finally {
-                connection?.disconnect()
             }
         }.start()
     }
 
-    private fun checkForUpdates(){
-        Toast.makeText(this,"Checking for updates…",Toast.LENGTH_SHORT).show()
+    private fun checkForUpdates() {
+        Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
         Thread {
-            var connection:HttpURLConnection?=null
             try {
-                connection=(URL("https://api.github.com/repos/NIR-8/Medtime/releases/latest").openConnection() as HttpURLConnection).apply {
-                    requestMethod="GET"
-                    connectTimeout=15000
-                    readTimeout=15000
-                    useCaches=false
-                    setRequestProperty("Accept","application/vnd.github+json")
-                    setRequestProperty("User-Agent","MedTime-Android")
-                    setRequestProperty("X-GitHub-Api-Version","2022-11-28")
-                    setRequestProperty("Cache-Control","no-cache")
-                }
-                val status=connection.responseCode
-                val stream=if(status in 200..299) connection.inputStream else connection.errorStream
-                val body=stream?.bufferedReader()?.use{it.readText()}.orEmpty()
-                if(status !in 200..299) throw java.io.IOException(
-                    when(status){
-                        404 -> "No published release was found (HTTP 404)."
-                        403,429 -> "GitHub temporarily rate-limited the request (HTTP $status). Try again in a minute."
-                        else -> "GitHub returned HTTP $status."
-                    }
-                )
-                val release=JSONObject(body)
-                val tag=release.optString("tag_name")
-                val htmlUrl=release.optString("html_url")
-                if(tag.isBlank() || htmlUrl.isBlank()) throw java.io.IOException("GitHub returned incomplete release information.")
-                val releaseUri=Uri.parse(htmlUrl)
-                if(releaseUri.scheme!="https" || releaseUri.host!="github.com") {
-                    throw java.io.IOException("The release link returned by GitHub was invalid.")
-                }
-                val current=packageManager.getPackageInfo(packageName,0).versionName ?: "0"
+                val release = fetchReleaseInfo()
+                val version = release.optString("version")
+                val current = packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+                val releaseUri = Uri.parse(release.optString("apkUrl"))
                 runOnUiThread {
-                    if(tag.removePrefix("v")==current){
+                    if (version == current || !isNewerVersion(version, current)) {
                         AlertDialog.Builder(this).setTitle("MedTime is up to date")
                             .setMessage("Installed version: $current")
-                            .setPositiveButton("OK",null).show()
+                            .setPositiveButton("OK", null).show()
                     } else {
-                        AlertDialog.Builder(this).setTitle("Update available: $tag")
-                            .setMessage("Installed version: $current\\nOpen the official MedTime release page to review and download the update?")
-                            .setNegativeButton("Later",null)
-                            .setPositiveButton("Open release"){_,_->startActivity(Intent(Intent.ACTION_VIEW,releaseUri))}
+                        AlertDialog.Builder(this).setTitle("Update available: $version")
+                            .setMessage("Installed version: $current\nReleased: ${release.optString("releaseDate")}.")
+                            .setNegativeButton("Later", null)
+                            .setPositiveButton("Download update") { _, _ ->
+                                startActivity(Intent(Intent.ACTION_VIEW, releaseUri))
+                            }
                             .show()
                     }
                 }
-            } catch(e:Exception) {
-                val reason=e.message?.takeIf{it.isNotBlank()} ?: e.javaClass.simpleName
+            } catch (e: Exception) {
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 runOnUiThread {
                     AlertDialog.Builder(this).setTitle("Update check failed")
                         .setMessage("Could not reach the MedTime release service. $reason")
-                        .setPositiveButton("OK",null).show()
+                        .setPositiveButton("OK", null).show()
                 }
-            } finally {
-                connection?.disconnect()
             }
         }.start()
     }
