@@ -3,6 +3,7 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
+    buildFeatures { buildConfig = true }
     namespace = "com.nir8.medtime"
     compileSdk = 35
     signingConfigs {
@@ -14,6 +15,7 @@ android {
         }
     }
     defaultConfig {
+        buildConfigField("String", "RELEASE_DATE", "\"$releaseDate\"")
         applicationId = "com.nir8.medtime"
         minSdk = 23
         targetSdk = 35
