@@ -1720,7 +1720,7 @@ class MainActivity:Activity() {
             settings.allowContentAccess=false
             webChromeClient=android.webkit.WebChromeClient()
             webViewClient=android.webkit.WebViewClient()
-            loadUrl("https://nir8.pages.dev/anatomy.html?v=20261215-vibrant")
+            loadUrl("https://nir8.pages.dev/anatomy.html?v=20261217-organ-colors")
         }
         shell.addView(header)
         shell.addView(web,LinearLayout.LayoutParams(-1,0,1f))
