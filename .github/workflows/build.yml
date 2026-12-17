@@ -81,6 +81,19 @@ jobs:
         with:
           name: medtime-${{ needs.build.outputs.version }}-apk
           path: dist
+      - name: Publish latest MedTime release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="v$VERSION"
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/app-debug.apk --clobber --repo "$GH_REPO"
+          else
+            gh release create "$TAG" dist/app-debug.apk \
+              --title "MedTime $TAG" --generate-notes --target main --latest --repo "$GH_REPO"
+          fi
       - name: Publish APK to public NIR8 distribution
         env:
           VERSION: ${{ needs.build.outputs.version }}
@@ -98,16 +111,3 @@ jobs:
             -H "Content-Type: application/vnd.android.package-archive" \
             --data-binary @dist/app-debug.apk \
             "https://nir8-releases.tvk-manojkumar.workers.dev/upload/medtime/$VERSION"
-      - name: Publish latest MedTime release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          TAG="v$VERSION"
-          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/app-debug.apk --clobber --repo "$GH_REPO"
-          else
-            gh release create "$TAG" dist/app-debug.apk \
-              --title "MedTime $TAG" --generate-notes --target main --latest --repo "$GH_REPO"
-          fi
