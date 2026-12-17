@@ -1285,7 +1285,7 @@ class MainActivity:Activity() {
         header.addView(vaultStatusBadge(),LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
         header.addView(txt(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM",Locale.getDefault())),13f,0xFFE2EEE7.toInt()).apply{setPadding(0,dp(18),0,0)})
         val appInfo = packageManager.getPackageInfo(packageName, 0)
-        header.addView(txt("Version ${appInfo.versionName}  •  Released 16 Dec 2026",11f,0xFFBBD5C7.toInt()).apply{setPadding(0,dp(7),0,0)})
+        header.addView(txt("Version ${appInfo.versionName}  •  Released ${BuildConfig.RELEASE_DATE}",11f,0xFFBBD5C7.toInt()).apply{setPadding(0,dp(7),0,0)})
         val guestMode = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).getBoolean("skipped", false)
         header.addView(action(if (guestMode) "Stay connected & sync your data" else "OneVault sync"){openVaultConnection()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
         val medicines=db.all()
