@@ -957,7 +957,8 @@ class MainActivity:Activity() {
     private fun dp(n:Int)= (n*resources.displayMetrics.density).toInt()
     // Shared by onCreate and onResume so every dashboard entry uses one policy.
     private fun requireLogin():Boolean {
-        if(VaultSync.hasAccount(this)) return false
+        if(VaultSync.hasAccount(this) ||
+            getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).getBoolean("skipped", false)) return false
         if(!redirectingToLogin) {
             redirectingToLogin=true
             startActivity(Intent(this,LoginGateActivity::class.java).apply {
