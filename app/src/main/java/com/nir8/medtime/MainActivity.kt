@@ -110,6 +110,18 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 9) {
             arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis()))
         trimHistory()
     }
+    fun markLateTaken(id:Long,s:Int) {
+        val db=writableDatabase
+        val day=LocalDate.now().toString()
+        db.beginTransaction()
+        try {
+            db.delete("missed","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",day))
+            db.execSQL("INSERT OR IGNORE INTO taken(medicine_id,slot,day,taken_at) VALUES(?,?,?,?)",
+                arrayOf(id,s,day,System.currentTimeMillis()))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        trimHistory()
+    }
     private fun trimHistory() {
         val cutoff=System.currentTimeMillis()-6L*24L*60L*60L*1000L
         val db=writableDatabase
@@ -1511,7 +1523,21 @@ class MainActivity:Activity() {
                     row.addView(txt(scheduleLabel,if(firstInSlot)14f else 11f,Palette.ink,firstInSlot).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
                     val nextForSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull { !db.isDone(it.id,s) }
                     if(db.taken(m.id,s)) row.addView(txt("✓ Taken",12f,Palette.green,true))
-                    else if(db.missed(m.id,s)) row.addView(txt("! Missed",12f,Palette.amberInk,true))
+                    else if(db.missed(m.id,s)) {
+                        val missedActions=LinearLayout(this@MainActivity).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+                        missedActions.addView(txt("! Missed",12f,Palette.amberInk,true))
+                        missedActions.addView(action("Taken later"){AlertDialog.Builder(this@MainActivity)
+                            .setMessage("Only confirm this if you actually took this medicine. This records it as taken now; it does not advise taking an extra or catch-up dose. Follow your healthcare professional's instructions.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Yes, taken"){_,_->
+                                db.markLateTaken(m.id,s)
+                                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((m.id*10+s).toInt())
+                                AlarmAudio.stopIfNoActive(this@MainActivity)
+                                MedTimeWidget.updateAll(this@MainActivity)
+                                render()
+                            }.show()},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
+                        row.addView(missedActions)
+                    }
                     else if(s==0 && displaySlot>=1) row.addView(txt("Morning session closed",11f,Palette.muted,true))
                     else {
                         val buttons=LinearLayout(this@MainActivity).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
