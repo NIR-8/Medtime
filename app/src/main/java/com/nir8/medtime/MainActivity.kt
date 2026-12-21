@@ -611,8 +611,20 @@ object Alarms {
         scheduleNextSessionStart(c,slot,LocalDateTime.now())
         showSessionNotification(c,slot,true)
     }
+    fun markMorningMissed(c:Context) {
+        val db=Store(c)
+        db.all().filter { it.morning && !db.isDone(it.id,0) }.forEach { medicine ->
+            db.markMissed(medicine.id,0)
+            cancelMedicineAlarm(c,medicine.id,0)
+            (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((medicine.id*10).toInt())
+            prefs(c).edit().remove("remembered_${medicine.id}_0").remove("paused_${medicine.id}_0").apply()
+        }
+        db.close()
+        MedTimeWidget.updateAll(c)
+    }
     fun startSession(c:Context,slot:Int) {
         if(slot !in 0..2) return
+        if(slot>=1) markMorningMissed(c)
         prefs(c).edit().putString(startedKey(slot),today()).remove(deferredKey(slot)).apply()
         (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(sessionNotificationId(slot))
         val db=Store(c)
@@ -904,7 +916,9 @@ class BootReceiver:BroadcastReceiver(){
 class SessionStartReceiver:BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val slot=i.getIntExtra("slot",-1)
-        if(slot !in 0..2 || Alarms.sessionStarted(c,slot) || Alarms.sessionDeferred(c,slot)) return
+        if(slot !in 0..2) return
+        if(slot>=1) Alarms.markMorningMissed(c)
+        if(Alarms.sessionStarted(c,slot) || Alarms.sessionDeferred(c,slot)) return
         val db=Store(c)
         val hasPending=db.all().any { medicine ->
             (when(slot) { 0->medicine.morning;1->medicine.afternoon;else->medicine.evening }) && !db.isDone(medicine.id,slot)
@@ -1288,6 +1302,7 @@ class MainActivity:Activity() {
         header.addView(txt("Version ${appInfo.versionName}  •  Released ${BuildConfig.RELEASE_DATE}",11f,0xFFBBD5C7.toInt()).apply{setPadding(0,dp(7),0,0)})
         val guestMode = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).getBoolean("skipped", false)
         header.addView(action(if (guestMode) "Stay connected & sync your data" else "OneVault sync"){openVaultConnection()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
+        if(LocalTime.now()>=Alarms.time(this,1) || intent.getIntExtra("session_slot",-1)>=1) Alarms.markMorningMissed(this)
         val medicines=db.all()
         val doses=medicines.sumOf{listOf(it.morning,it.afternoon,it.evening).count{v->v}}
         val done=medicines.sumOf{m->(0..2).count{s->(when(s){0->m.morning;1->m.afternoon;else->m.evening}) && db.taken(m.id,s)}}
@@ -1497,6 +1512,7 @@ class MainActivity:Activity() {
                     val nextForSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull { !db.isDone(it.id,s) }
                     if(db.taken(m.id,s)) row.addView(txt("✓ Taken",12f,Palette.green,true))
                     else if(db.missed(m.id,s)) row.addView(txt("! Missed",12f,Palette.amberInk,true))
+                    else if(s==0 && displaySlot>=1) row.addView(txt("Morning session closed",11f,Palette.muted,true))
                     else {
                         val buttons=LinearLayout(this@MainActivity).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
                         buttons.addView(action("Taken",true){Alarms.afterTaken(this@MainActivity,m.id,s);(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((m.id*10+s).toInt());AlarmAudio.stopIfNoActive(this@MainActivity);render()})
