@@ -1538,7 +1538,8 @@ class MainActivity:Activity() {
                             }.show()},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
                         row.addView(missedActions)
                     }
-                    else if(s==0 && displaySlot>=1) row.addView(txt("Morning session closed",11f,Palette.muted,true))
+                    else if(s>displaySlot) row.addView(txt("Scheduled",11f,Palette.muted,true))
+                    else if(s<displaySlot) row.addView(txt("${n} session closed",11f,Palette.muted,true))
                     else {
                         val buttons=LinearLayout(this@MainActivity).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
                         buttons.addView(action("Taken",true){Alarms.afterTaken(this@MainActivity,m.id,s);(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((m.id*10+s).toInt());AlarmAudio.stopIfNoActive(this@MainActivity);render()})
