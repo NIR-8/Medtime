@@ -628,7 +628,15 @@ object Alarms {
         if(slot !in 0..2) return
         val db=Store(c)
         val notifications=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        db.all().filter { enabled(it,slot) && !db.isDone(it.id,slot) }.forEach { medicine ->
+        val all=db.all()
+        val pending=all.filter { enabled(it,slot) && !db.isDone(it.id,slot) }
+        val wasStarted=prefs(c).getString(startedKey(slot),null)==today()
+        val wasDeferred=prefs(c).getString(deferredKey(slot),null)==today()
+        if(pending.isEmpty() && !wasStarted && !wasDeferred) {
+            db.close()
+            return
+        }
+        pending.forEach { medicine ->
             db.markMissed(medicine.id,slot)
             cancelMedicineAlarm(c,medicine.id,slot)
             notifications.cancel(requestCode(medicine.id,slot))
@@ -642,7 +650,8 @@ object Alarms {
         // Close the session card and every grouped Pharmacy/session reminder.
         notifications.cancel(sessionNotificationId(slot))
         listOf("BEFORE_FOOD","AFTER_FOOD","").forEach { notifications.cancel(pharmacyNotificationId(slot,it)) }
-        prefs(c).edit().remove(deferredKey(slot)).apply()
+        prefs(c).edit().remove(startedKey(slot)).remove(deferredKey(slot))
+            .putString("session_notice_${slot}",today()).apply()
         db.close()
         AlarmAudio.stopIfNoActive(c)
         MedTimeWidget.updateAll(c)
