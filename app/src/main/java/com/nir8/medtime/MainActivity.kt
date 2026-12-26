@@ -657,9 +657,9 @@ object Alarms {
         MedTimeWidget.updateAll(c)
     }
     fun markPreviousSessionsMissed(c:Context) {
-        val now=LocalTime.now()
-        if(now>=time(c,1)) markSessionMissed(c,0)
-        if(now>=time(c,2)) markSessionMissed(c,1)
+        SessionMath.expiredSlots(LocalTime.now(),time(c,1),time(c,2)).forEach { slot ->
+            markSessionMissed(c,slot)
+        }
     }
     fun startSession(c:Context,slot:Int) {
         if(slot !in 0..2) return
