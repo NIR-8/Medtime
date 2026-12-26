@@ -1859,29 +1859,8 @@ class MainActivity:Activity() {
     }
 
     /** Fetch the public signed-APK manifest first; use GitHub Releases during migration. */
+    /** Fetch the latest APK directly from GitHub Releases; no secondary feed is used. */
     private fun fetchReleaseInfo(): JSONObject {
-        try {
-            val feed = (URL("https://nir8-releases.tvk-manojkumar.workers.dev/medtime/latest.json").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10000
-                readTimeout = 10000
-                useCaches = false
-                setRequestProperty("Cache-Control", "no-cache")
-                setRequestProperty("User-Agent", "MedTime-Android")
-            }
-            try {
-                if (feed.responseCode !in 200..299) throw java.io.IOException("Feed HTTP ${feed.responseCode}")
-                val info = JSONObject(feed.inputStream.bufferedReader().use { it.readText() })
-                val apk = URL(info.optString("apkUrl"))
-                if (info.optString("app") != "medtime" || info.optString("version").isBlank() ||
-                    apk.protocol != "https" || apk.host != "nir8-releases.tvk-manojkumar.workers.dev" ||
-                    !apk.path.startsWith("/medtime/")) throw java.io.IOException("Invalid MedTime release manifest")
-                return info
-            } finally { feed.disconnect() }
-        } catch (_: Exception) {
-            // Until every release is mirrored, the public GitHub release remains a fallback.
-        }
-
         val github = (URL("https://api.github.com/repos/NIR-8/Medtime/releases/latest").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15000
@@ -1898,14 +1877,21 @@ class MainActivity:Activity() {
             var apkUrl = ""
             for (i in 0 until assets.length()) {
                 val asset = assets.getJSONObject(i)
-                if (asset.optString("name").endsWith(".apk")) { apkUrl = asset.optString("browser_download_url"); break }
+                if (asset.optString("name").endsWith(".apk")) {
+                    apkUrl = asset.optString("browser_download_url")
+                    break
+                }
             }
             val apk = URL(apkUrl)
-            if (version.isBlank() || apk.protocol != "https" || apk.host != "github.com" || !apk.path.contains("/releases/download/"))
+            if (version.isBlank() || apk.protocol != "https" || apk.host != "github.com" ||
+                !apk.path.startsWith("/NIR-8/Medtime/releases/download/")) {
                 throw java.io.IOException("Invalid GitHub release asset")
+            }
             return JSONObject().put("app", "medtime").put("version", version)
                 .put("releaseDate", release.optString("published_at").take(10)).put("apkUrl", apkUrl)
-        } finally { github.disconnect() }
+        } finally {
+            github.disconnect()
+        }
     }
 
     private fun isNewerVersion(remote: String, current: String): Boolean {
