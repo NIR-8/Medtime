@@ -16,8 +16,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 
 /**
- * Branded first-run entry screen. A remembered guest choice bypasses the gate
- * on later launches; users can connect OneVault later from Settings.
+ * Mandatory OneVault entry screen. No guest or skip path is available.
  */
 class LoginGateActivity : Activity() {
     private val ink = 0xFF183B32.toInt()
@@ -41,9 +40,10 @@ class LoginGateActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = paper
         window.navigationBarColor = paper
-        // Connected users and users who chose guest mode go straight to MedTime.
-        val onboarding = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
-        if (VaultSync.hasAccount(this) || onboarding.getBoolean("skipped", false)) {
+        // Returning Vault users continue; clear any legacy guest flag from older builds.
+        if (VaultSync.hasAccount(this)) {
+            getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
+                .edit().putBoolean("skipped", false).apply()
             enterDashboard()
             return
         }
@@ -196,21 +196,10 @@ class LoginGateActivity : Activity() {
                 setOnClickListener { showRegistration() }
             }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
 
-            page.addView(Button(this).apply {
-                text = "Skip for now"
-                isAllCaps = false
-                textSize = 15f
-                setTextColor(green)
-                background = panel(white, 14f, line)
-                setOnClickListener {
-                    prefs.edit().putBoolean("skipped", true).putInt("onboarding_version", 2).apply()
-                    enterDashboard()
-                }
-            }, LinearLayout.LayoutParams(-1, dp(50)))
         }
 
         page.addView(TextView(this).apply {
-            text = "You can use MedTime on this device without connecting OneVault. Connect later from Settings to enable sync."
+            text = "A OneVault sign-in is required to open MedTime. Your medicine schedule is also stored securely on this device."
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(muted)
