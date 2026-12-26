@@ -175,7 +175,6 @@ class LoginGateActivity : Activity() {
                         runOnUiThread {
                             Toast.makeText(this@LoginGateActivity, message, Toast.LENGTH_LONG).show()
                             if (ok) {
-                                prefs.edit().putBoolean("skipped", false).putInt("onboarding_version", 2).apply()
                                 enterDashboard()
                             } else {
                                 isEnabled = true
