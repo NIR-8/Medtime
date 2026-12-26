@@ -53,8 +53,6 @@ class LoginGateActivity : Activity() {
     private fun renderGate() {
         val status = VaultSync.connectionStatus(this)
         val connected = VaultSync.hasAccount(this)
-        val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
-
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
