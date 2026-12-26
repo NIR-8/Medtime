@@ -16,8 +16,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 
 /**
- * Mandatory branded entry screen. The dashboard is never the launcher activity:
- * every icon launch first passes through this gate, including returning guests.
+ * Mandatory OneVault entry screen. No guest or skip path is available.
  */
 class LoginGateActivity : Activity() {
     private val ink = 0xFF183B32.toInt()
@@ -41,9 +40,10 @@ class LoginGateActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = paper
         window.navigationBarColor = paper
-        // A returning user with a saved refresh token goes straight to MedTime.
-        // The full-screen sign-in is shown only until the first successful login.
+        // Returning Vault users continue; clear any legacy guest flag from older builds.
         if (VaultSync.hasAccount(this)) {
+            getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
+                .edit().putBoolean("skipped", false).apply()
             enterDashboard()
             return
         }
@@ -53,8 +53,6 @@ class LoginGateActivity : Activity() {
     private fun renderGate() {
         val status = VaultSync.connectionStatus(this)
         val connected = VaultSync.hasAccount(this)
-        val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
-
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -177,7 +175,6 @@ class LoginGateActivity : Activity() {
                         runOnUiThread {
                             Toast.makeText(this@LoginGateActivity, message, Toast.LENGTH_LONG).show()
                             if (ok) {
-                                prefs.edit().putBoolean("skipped", false).putInt("onboarding_version", 2).apply()
                                 enterDashboard()
                             } else {
                                 isEnabled = true

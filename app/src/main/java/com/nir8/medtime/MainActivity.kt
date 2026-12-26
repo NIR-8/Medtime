@@ -110,6 +110,18 @@ class Store(c: Context) : SQLiteOpenHelper(c, "medtime.db", null, 9) {
             arrayOf(id,s,LocalDate.now().toString(),System.currentTimeMillis()))
         trimHistory()
     }
+    fun markLateTaken(id:Long,s:Int) {
+        val db=writableDatabase
+        val day=LocalDate.now().toString()
+        db.beginTransaction()
+        try {
+            db.delete("missed","medicine_id=? AND slot=? AND day=?",arrayOf("$id","$s",day))
+            db.execSQL("INSERT OR IGNORE INTO taken(medicine_id,slot,day,taken_at) VALUES(?,?,?,?)",
+                arrayOf(id,s,day,System.currentTimeMillis()))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        trimHistory()
+    }
     private fun trimHistory() {
         val cutoff=System.currentTimeMillis()-6L*24L*60L*60L*1000L
         val db=writableDatabase
@@ -488,6 +500,7 @@ object Alarms {
     }
 
     fun schedule(c:Context,reset:Boolean=false) {
+        markPreviousSessionsMissed(c)
         val db=Store(c)
         val all=db.all()
         val now=LocalDateTime.now()
@@ -611,8 +624,46 @@ object Alarms {
         scheduleNextSessionStart(c,slot,LocalDateTime.now())
         showSessionNotification(c,slot,true)
     }
+    private fun markSessionMissed(c:Context,slot:Int) {
+        if(slot !in 0..2) return
+        val db=Store(c)
+        val notifications=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val all=db.all()
+        val pending=all.filter { enabled(it,slot) && !db.isDone(it.id,slot) }
+        val wasStarted=prefs(c).getString(startedKey(slot),null)==today()
+        val wasDeferred=prefs(c).getString(deferredKey(slot),null)==today()
+        if(pending.isEmpty() && !wasStarted && !wasDeferred) {
+            db.close()
+            return
+        }
+        pending.forEach { medicine ->
+            db.markMissed(medicine.id,slot)
+            cancelMedicineAlarm(c,medicine.id,slot)
+            notifications.cancel(requestCode(medicine.id,slot))
+            prefs(c).edit()
+                .remove("due_${medicine.id}_${slot}")
+                .remove("lastFired_${medicine.id}_${slot}")
+                .remove("remembered_${medicine.id}_${slot}")
+                .remove("paused_${medicine.id}_${slot}")
+                .apply()
+        }
+        // Close the session card and every grouped Pharmacy/session reminder.
+        notifications.cancel(sessionNotificationId(slot))
+        listOf("BEFORE_FOOD","AFTER_FOOD","").forEach { notifications.cancel(pharmacyNotificationId(slot,it)) }
+        prefs(c).edit().remove(startedKey(slot)).remove(deferredKey(slot))
+            .putString("session_notice_${slot}",today()).apply()
+        db.close()
+        AlarmAudio.stopIfNoActive(c)
+        MedTimeWidget.updateAll(c)
+    }
+    fun markPreviousSessionsMissed(c:Context) {
+        SessionMath.expiredSlots(LocalTime.now(),time(c,1),time(c,2)).forEach { slot ->
+            markSessionMissed(c,slot)
+        }
+    }
     fun startSession(c:Context,slot:Int) {
         if(slot !in 0..2) return
+        markPreviousSessionsMissed(c)
         prefs(c).edit().putString(startedKey(slot),today()).remove(deferredKey(slot)).apply()
         (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(sessionNotificationId(slot))
         val db=Store(c)
@@ -904,7 +955,9 @@ class BootReceiver:BroadcastReceiver(){
 class SessionStartReceiver:BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val slot=i.getIntExtra("slot",-1)
-        if(slot !in 0..2 || Alarms.sessionStarted(c,slot) || Alarms.sessionDeferred(c,slot)) return
+        if(slot !in 0..2) return
+        Alarms.markPreviousSessionsMissed(c)
+        if(Alarms.sessionStarted(c,slot) || Alarms.sessionDeferred(c,slot)) return
         val db=Store(c)
         val hasPending=db.all().any { medicine ->
             (when(slot) { 0->medicine.morning;1->medicine.afternoon;else->medicine.evening }) && !db.isDone(medicine.id,slot)
@@ -950,13 +1003,11 @@ class MainActivity:Activity() {
         // Widgets and reminder notifications can target MainActivity directly.
         // Enforce the mandatory OneVault login here as well as at the launcher gate.
         if(requireLogin()) return
+        getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).edit().putBoolean("skipped", false).apply()
         db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
-        // The first-run OneVault page must be the launch screen, never an overlay
-        // displayed after the dashboard. Permission prompts and background sync
-        // are deferred until the user enters the app.
-        if(showVaultWelcomeIfNeeded()) return
+        // LoginGateActivity owns first-run entry; this dashboard is Vault-only.
 
         enterDashboard()
     }
@@ -977,159 +1028,8 @@ class MainActivity:Activity() {
         }
     }
 
-    /** First launch is a full-screen OneVault sign-in, with a persistent guest option. */
-    private fun showVaultWelcomeIfNeeded(): Boolean {
-        val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
-        val state = VaultSync.connectionStatus(this)
-        if (VaultSync.hasAccount(this) || state == "connected" || state == "synced" ||
-            prefs.getBoolean("skipped", false) || prefs.getInt("onboarding_version", 0) >= 2) return false
-
-        val dialog = Dialog(this)
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(26), dp(28), dp(26), dp(24))
-            setBackgroundColor(Palette.paper)
-        }
-        val scroll = ScrollView(this).apply { isFillViewport = true; addView(page) }
-        val icon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_medtime)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }
-        page.addView(icon, LinearLayout.LayoutParams(dp(76), dp(76)).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-            bottomMargin = dp(16)
-        })
-        page.addView(TextView(this).apply {
-            text = "WELCOME TO MEDTIME"
-            textSize = 24f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Palette.ink)
-        })
-        page.addView(TextView(this).apply {
-            text = "Right Medicine. Right Time. Every Time."
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTextColor(Palette.muted)
-            setPadding(0, dp(7), 0, dp(20))
-        })
-
-        val intro = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            background = shape(Palette.white, 18f, Palette.line)
-        }
-        intro.addView(TextView(this).apply {
-            text = "Your routine, connected."
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Palette.ink)
-        })
-        intro.addView(TextView(this).apply {
-            text = "Sign in with your OneVault ID to securely sync your medicines and session timings across supported NIR8 apps. OneVault does not need to be installed."
-            textSize = 13f
-            setTextColor(Palette.muted)
-            setPadding(0, dp(7), 0, dp(14))
-        })
-        val user = EditText(this).apply {
-            hint = "OneVault ID"
-            setSingleLine(true)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setPadding(dp(14), 0, dp(14), 0)
-            background = shape(Palette.paper, 12f, Palette.line)
-        }
-        val pass = EditText(this).apply {
-            hint = "OneVault password"
-            setSingleLine(true)
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setPadding(dp(14), 0, dp(14), 0)
-            background = shape(Palette.paper, 12f, Palette.line)
-        }
-        intro.addView(user, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(10) })
-        intro.addView(pass, LinearLayout.LayoutParams(-1, dp(52)))
-        page.addView(intro, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
-
-        val signIn = Button(this).apply {
-            text = "Sign in & sync securely"
-            isAllCaps = false
-            textSize = 15f
-            setTextColor(Palette.white)
-            background = shape(Palette.green, 14f)
-        }
-        page.addView(signIn, LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(9) })
-        page.addView(Button(this).apply {
-            text = "Create a new Vault ID"
-            isAllCaps = false
-            textSize = 14f
-            setTextColor(Palette.green)
-            background = shape(Palette.mint, 14f)
-            setOnClickListener { dialog.dismiss(); showVaultRegistration() }
-        }, LinearLayout.LayoutParams(-1, dp(50)).apply { bottomMargin = dp(8) })
-        page.addView(TextView(this).apply {
-            text = "Continue without login"
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Palette.muted)
-            setPadding(dp(12), dp(14), dp(12), dp(14))
-            setOnClickListener {
-                prefs.edit().putBoolean("skipped", true).putInt("onboarding_version", 2).apply()
-                dialog.dismiss()
-                render()
-            }
-        }, LinearLayout.LayoutParams(-1, dp(50)))
-        page.addView(TextView(this).apply {
-            text = "Your medicines and reminders stay on this device when you continue as a guest. You can connect later at any time."
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setTextColor(Palette.muted)
-            setPadding(dp(8), dp(8), dp(8), 0)
-        })
-
-        signIn.setOnClickListener {
-            val id = user.text.toString().trim()
-            val password = pass.text.toString()
-            if (id.isBlank() || password.isBlank()) {
-                Toast.makeText(this, "Enter your OneVault ID and password.", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
-            }
-            signIn.isEnabled = false
-            signIn.text = "Connecting…"
-            VaultSync.connectAndSync(this, id, password) { ok, message ->
-                runOnUiThread {
-                    if (ok) {
-                        prefs.edit().putBoolean("skipped", false).putInt("onboarding_version", 2).apply()
-                        dialog.dismiss()
-                        Alarms.schedule(this)
-                        render()
-                    } else {
-                        signIn.isEnabled = true
-                        signIn.text = "Sign in & sync securely"
-                    }
-                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-
-        dialog.setContentView(scroll)
-        dialog.setCancelable(false)
-        dialog.setCanceledOnTouchOutside(false)
-        dialog.show()
-        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
-        dialog.window?.setLayout(
-            android.view.WindowManager.LayoutParams.MATCH_PARENT,
-            android.view.WindowManager.LayoutParams.MATCH_PARENT
-        )
-        dialog.window?.setStatusBarColor(Palette.paper)
-        dialog.window?.setNavigationBarColor(Palette.paper)
-        return true
-    }
-
-    /** Guest users are not interrupted again; this CTA takes them straight to OneVault registration. */
     private fun openVaultConnection() {
-        val prefs = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE)
-        if (prefs.getBoolean("skipped", false)) showVaultRegistration() else vaultDialog()
+        vaultDialog()
     }
 
     override fun onResume(){
@@ -1286,8 +1186,8 @@ class MainActivity:Activity() {
         header.addView(txt(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM",Locale.getDefault())),13f,0xFFE2EEE7.toInt()).apply{setPadding(0,dp(18),0,0)})
         val appInfo = packageManager.getPackageInfo(packageName, 0)
         header.addView(txt("Version ${appInfo.versionName}  •  Released ${BuildConfig.RELEASE_DATE}",11f,0xFFBBD5C7.toInt()).apply{setPadding(0,dp(7),0,0)})
-        val guestMode = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).getBoolean("skipped", false)
-        header.addView(action(if (guestMode) "Stay connected & sync your data" else "OneVault sync"){openVaultConnection()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
+        header.addView(action("OneVault sync"){openVaultConnection()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
+        Alarms.markPreviousSessionsMissed(this)
         val medicines=db.all()
         val doses=medicines.sumOf{listOf(it.morning,it.afternoon,it.evening).count{v->v}}
         val done=medicines.sumOf{m->(0..2).count{s->(when(s){0->m.morning;1->m.afternoon;else->m.evening}) && db.taken(m.id,s)}}
@@ -1496,7 +1396,23 @@ class MainActivity:Activity() {
                     row.addView(txt(scheduleLabel,if(firstInSlot)14f else 11f,Palette.ink,firstInSlot).apply{setPadding(dp(10),0,0,0)},LinearLayout.LayoutParams(0,-2,1f))
                     val nextForSlot=medicines.filter { when(s){0->it.morning;1->it.afternoon;else->it.evening} }.firstOrNull { !db.isDone(it.id,s) }
                     if(db.taken(m.id,s)) row.addView(txt("✓ Taken",12f,Palette.green,true))
-                    else if(db.missed(m.id,s)) row.addView(txt("! Missed",12f,Palette.amberInk,true))
+                    else if(db.missed(m.id,s)) {
+                        val missedActions=LinearLayout(this@MainActivity).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+                        missedActions.addView(txt("! Missed",12f,Palette.amberInk,true))
+                        missedActions.addView(action("Taken later"){AlertDialog.Builder(this@MainActivity)
+                            .setMessage("Only confirm this if you actually took this medicine. This records it as taken now; it does not advise taking an extra or catch-up dose. Follow your healthcare professional's instructions.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Yes, taken"){_,_->
+                                db.markLateTaken(m.id,s)
+                                (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((m.id*10+s).toInt())
+                                AlarmAudio.stopIfNoActive(this@MainActivity)
+                                MedTimeWidget.updateAll(this@MainActivity)
+                                render()
+                            }.show()},LinearLayout.LayoutParams(-2,-2).apply{marginStart=dp(8)})
+                        row.addView(missedActions)
+                    }
+                    else if(s>displaySlot) row.addView(txt("Scheduled",11f,Palette.muted,true))
+                    else if(s<displaySlot) row.addView(txt("${n} session closed",11f,Palette.muted,true))
                     else {
                         val buttons=LinearLayout(this@MainActivity).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
                         buttons.addView(action("Taken",true){Alarms.afterTaken(this@MainActivity,m.id,s);(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((m.id*10+s).toInt());AlarmAudio.stopIfNoActive(this@MainActivity);render()})
@@ -1788,29 +1704,8 @@ class MainActivity:Activity() {
     }
 
     /** Fetch the public signed-APK manifest first; use GitHub Releases during migration. */
+    /** Fetch the latest APK directly from GitHub Releases; no secondary feed is used. */
     private fun fetchReleaseInfo(): JSONObject {
-        try {
-            val feed = (URL("https://nir8-releases.tvk-manojkumar.workers.dev/medtime/latest.json").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10000
-                readTimeout = 10000
-                useCaches = false
-                setRequestProperty("Cache-Control", "no-cache")
-                setRequestProperty("User-Agent", "MedTime-Android")
-            }
-            try {
-                if (feed.responseCode !in 200..299) throw java.io.IOException("Feed HTTP ${feed.responseCode}")
-                val info = JSONObject(feed.inputStream.bufferedReader().use { it.readText() })
-                val apk = URL(info.optString("apkUrl"))
-                if (info.optString("app") != "medtime" || info.optString("version").isBlank() ||
-                    apk.protocol != "https" || apk.host != "nir8-releases.tvk-manojkumar.workers.dev" ||
-                    !apk.path.startsWith("/medtime/")) throw java.io.IOException("Invalid MedTime release manifest")
-                return info
-            } finally { feed.disconnect() }
-        } catch (_: Exception) {
-            // Until every release is mirrored, the public GitHub release remains a fallback.
-        }
-
         val github = (URL("https://api.github.com/repos/NIR-8/Medtime/releases/latest").openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 15000
@@ -1827,14 +1722,21 @@ class MainActivity:Activity() {
             var apkUrl = ""
             for (i in 0 until assets.length()) {
                 val asset = assets.getJSONObject(i)
-                if (asset.optString("name").endsWith(".apk")) { apkUrl = asset.optString("browser_download_url"); break }
+                if (asset.optString("name").endsWith(".apk")) {
+                    apkUrl = asset.optString("browser_download_url")
+                    break
+                }
             }
             val apk = URL(apkUrl)
-            if (version.isBlank() || apk.protocol != "https" || apk.host != "github.com" || !apk.path.contains("/releases/download/"))
+            if (version.isBlank() || apk.protocol != "https" || apk.host != "github.com" ||
+                !apk.path.startsWith("/NIR-8/Medtime/releases/download/")) {
                 throw java.io.IOException("Invalid GitHub release asset")
+            }
             return JSONObject().put("app", "medtime").put("version", version)
                 .put("releaseDate", release.optString("published_at").take(10)).put("apkUrl", apkUrl)
-        } finally { github.disconnect() }
+        } finally {
+            github.disconnect()
+        }
     }
 
     private fun isNewerVersion(remote: String, current: String): Boolean {
