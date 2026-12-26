@@ -625,18 +625,24 @@ object Alarms {
     }
     fun markMorningMissed(c:Context) {
         val db=Store(c)
+        val notifications=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         db.all().filter { it.morning && !db.isDone(it.id,0) }.forEach { medicine ->
             db.markMissed(medicine.id,0)
             cancelMedicineAlarm(c,medicine.id,0)
-            (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel((medicine.id*10).toInt())
+            notifications.cancel((medicine.id*10).toInt())
             prefs(c).edit().remove("remembered_${medicine.id}_0").remove("paused_${medicine.id}_0").apply()
         }
+        // Also clear the session-level and grouped Pharmacy reminders.
+        notifications.cancel(sessionNotificationId(0))
+        listOf("BEFORE_FOOD","AFTER_FOOD","").forEach { notifications.cancel(pharmacyNotificationId(0,it)) }
+        prefs(c).edit().remove(deferredKey(0)).apply()
         db.close()
+        AlarmAudio.stopIfNoActive(c)
         MedTimeWidget.updateAll(c)
     }
     fun startSession(c:Context,slot:Int) {
         if(slot !in 0..2) return
-        if(slot>=1) markMorningMissed(c)
+        if(slot>=1 && LocalTime.now()>=time(c,1)) markMorningMissed(c)
         prefs(c).edit().putString(startedKey(slot),today()).remove(deferredKey(slot)).apply()
         (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(sessionNotificationId(slot))
         val db=Store(c)
@@ -929,7 +935,7 @@ class SessionStartReceiver:BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val slot=i.getIntExtra("slot",-1)
         if(slot !in 0..2) return
-        if(slot>=1) Alarms.markMorningMissed(c)
+        if(slot>=1 && LocalTime.now()>=Alarms.time(c,1)) Alarms.markMorningMissed(c)
         if(Alarms.sessionStarted(c,slot) || Alarms.sessionDeferred(c,slot)) return
         val db=Store(c)
         val hasPending=db.all().any { medicine ->
@@ -957,8 +963,7 @@ class MainActivity:Activity() {
     private fun dp(n:Int)= (n*resources.displayMetrics.density).toInt()
     // Shared by onCreate and onResume so every dashboard entry uses one policy.
     private fun requireLogin():Boolean {
-        if(VaultSync.hasAccount(this) ||
-            getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).getBoolean("skipped", false)) return false
+        if(VaultSync.hasAccount(this)) return false
         if(!redirectingToLogin) {
             redirectingToLogin=true
             startActivity(Intent(this,LoginGateActivity::class.java).apply {
@@ -977,6 +982,7 @@ class MainActivity:Activity() {
         // Widgets and reminder notifications can target MainActivity directly.
         // Enforce the mandatory OneVault login here as well as at the launcher gate.
         if(requireLogin()) return
+        getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).edit().putBoolean("skipped", false).apply()
         db=Store(this);window.statusBarColor=Palette.ink;window.navigationBarColor=Palette.paper
         if(Build.VERSION.SDK_INT>=23)window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
@@ -1315,7 +1321,7 @@ class MainActivity:Activity() {
         header.addView(txt("Version ${appInfo.versionName}  •  Released ${BuildConfig.RELEASE_DATE}",11f,0xFFBBD5C7.toInt()).apply{setPadding(0,dp(7),0,0)})
         val guestMode = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).getBoolean("skipped", false)
         header.addView(action(if (guestMode) "Stay connected & sync your data" else "OneVault sync"){openVaultConnection()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
-        if(LocalTime.now()>=Alarms.time(this,1) || intent.getIntExtra("session_slot",-1)>=1) Alarms.markMorningMissed(this)
+        if(LocalTime.now()>=Alarms.time(this,1)) Alarms.markMorningMissed(this)
         val medicines=db.all()
         val doses=medicines.sumOf{listOf(it.morning,it.afternoon,it.evening).count{v->v}}
         val done=medicines.sumOf{m->(0..2).count{s->(when(s){0->m.morning;1->m.afternoon;else->m.evening}) && db.taken(m.id,s)}}
