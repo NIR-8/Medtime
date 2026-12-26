@@ -500,6 +500,7 @@ object Alarms {
     }
 
     fun schedule(c:Context,reset:Boolean=false) {
+        markPreviousSessionsMissed(c)
         val db=Store(c)
         val all=db.all()
         val now=LocalDateTime.now()
@@ -623,26 +624,37 @@ object Alarms {
         scheduleNextSessionStart(c,slot,LocalDateTime.now())
         showSessionNotification(c,slot,true)
     }
-    fun markMorningMissed(c:Context) {
+    private fun markSessionMissed(c:Context,slot:Int) {
+        if(slot !in 0..2) return
         val db=Store(c)
         val notifications=c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        db.all().filter { it.morning && !db.isDone(it.id,0) }.forEach { medicine ->
-            db.markMissed(medicine.id,0)
-            cancelMedicineAlarm(c,medicine.id,0)
-            notifications.cancel((medicine.id*10).toInt())
-            prefs(c).edit().remove("remembered_${medicine.id}_0").remove("paused_${medicine.id}_0").apply()
+        db.all().filter { enabled(it,slot) && !db.isDone(it.id,slot) }.forEach { medicine ->
+            db.markMissed(medicine.id,slot)
+            cancelMedicineAlarm(c,medicine.id,slot)
+            notifications.cancel(requestCode(medicine.id,slot))
+            prefs(c).edit()
+                .remove("due_${medicine.id}_${slot}")
+                .remove("lastFired_${medicine.id}_${slot}")
+                .remove("remembered_${medicine.id}_${slot}")
+                .remove("paused_${medicine.id}_${slot}")
+                .apply()
         }
-        // Also clear the session-level and grouped Pharmacy reminders.
-        notifications.cancel(sessionNotificationId(0))
-        listOf("BEFORE_FOOD","AFTER_FOOD","").forEach { notifications.cancel(pharmacyNotificationId(0,it)) }
-        prefs(c).edit().remove(deferredKey(0)).apply()
+        // Close the session card and every grouped Pharmacy/session reminder.
+        notifications.cancel(sessionNotificationId(slot))
+        listOf("BEFORE_FOOD","AFTER_FOOD","").forEach { notifications.cancel(pharmacyNotificationId(slot,it)) }
+        prefs(c).edit().remove(deferredKey(slot)).apply()
         db.close()
         AlarmAudio.stopIfNoActive(c)
         MedTimeWidget.updateAll(c)
     }
+    fun markPreviousSessionsMissed(c:Context) {
+        val now=LocalTime.now()
+        if(now>=time(c,1)) markSessionMissed(c,0)
+        if(now>=time(c,2)) markSessionMissed(c,1)
+    }
     fun startSession(c:Context,slot:Int) {
         if(slot !in 0..2) return
-        if(slot>=1 && LocalTime.now()>=time(c,1)) markMorningMissed(c)
+        markPreviousSessionsMissed(c)
         prefs(c).edit().putString(startedKey(slot),today()).remove(deferredKey(slot)).apply()
         (c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(sessionNotificationId(slot))
         val db=Store(c)
@@ -935,7 +947,7 @@ class SessionStartReceiver:BroadcastReceiver() {
     override fun onReceive(c:Context,i:Intent) {
         val slot=i.getIntExtra("slot",-1)
         if(slot !in 0..2) return
-        if(slot>=1 && LocalTime.now()>=Alarms.time(c,1)) Alarms.markMorningMissed(c)
+        Alarms.markPreviousSessionsMissed(c)
         if(Alarms.sessionStarted(c,slot) || Alarms.sessionDeferred(c,slot)) return
         val db=Store(c)
         val hasPending=db.all().any { medicine ->
@@ -1321,7 +1333,7 @@ class MainActivity:Activity() {
         header.addView(txt("Version ${appInfo.versionName}  •  Released ${BuildConfig.RELEASE_DATE}",11f,0xFFBBD5C7.toInt()).apply{setPadding(0,dp(7),0,0)})
         val guestMode = getSharedPreferences("medtime_vault_onboarding", MODE_PRIVATE).getBoolean("skipped", false)
         header.addView(action(if (guestMode) "Stay connected & sync your data" else "OneVault sync"){openVaultConnection()},LinearLayout.LayoutParams(-2,-2).apply{topMargin=dp(12)})
-        if(LocalTime.now()>=Alarms.time(this,1)) Alarms.markMorningMissed(this)
+        Alarms.markPreviousSessionsMissed(this)
         val medicines=db.all()
         val doses=medicines.sumOf{listOf(it.morning,it.afternoon,it.evening).count{v->v}}
         val done=medicines.sumOf{m->(0..2).count{s->(when(s){0->m.morning;1->m.afternoon;else->m.evening}) && db.taken(m.id,s)}}
