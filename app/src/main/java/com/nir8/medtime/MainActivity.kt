@@ -657,6 +657,8 @@ object Alarms {
         MedTimeWidget.updateAll(c)
     }
     fun markPreviousSessionsMissed(c:Context) {
+        // Invalid custom times must never cause a later session to be marked missed early.
+        if (!SessionMath.isChronological(time(c,0),time(c,1),time(c,2))) return
         SessionMath.expiredSlots(LocalTime.now(),time(c,1),time(c,2)).forEach { slot ->
             markSessionMissed(c,slot)
         }
@@ -1314,7 +1316,20 @@ class MainActivity:Activity() {
             tile.addView(txt(listOf("☀","◷","☾")[s],18f,Palette.green,true))
             tile.addView(txt(n,11f,Palette.muted,true).apply{setPadding(0,dp(4),0,dp(3))})
             tile.addView(txt(Alarms.time(this@MainActivity,s).toString(),14f,Palette.ink,true))
-            tile.setOnClickListener{val t=Alarms.time(this@MainActivity,s);TimePickerDialog(this@MainActivity,{_,h,m->Alarms.prefs(this@MainActivity).edit().putString("time$s","%02d:%02d".format(h,m)).apply();Alarms.schedule(this@MainActivity,true);render()},t.hour,t.minute,false).show()}
+            tile.setOnClickListener{
+                val t=Alarms.time(this@MainActivity,s)
+                TimePickerDialog(this@MainActivity,{_,h,m->
+                    val proposed=LocalTime.of(h,m)
+                    val candidate=(0..2).map { slot -> if(slot==s) proposed else Alarms.time(this@MainActivity,slot) }
+                    if(SessionMath.isChronological(candidate[0],candidate[1],candidate[2])) {
+                        Alarms.prefs(this@MainActivity).edit().putString("time$s","%02d:%02d".format(h,m)).apply()
+                        Alarms.schedule(this@MainActivity,true)
+                        render()
+                    } else {
+                        Toast.makeText(this@MainActivity,"Keep the order Morning → Afternoon → Evening.",Toast.LENGTH_LONG).show()
+                    }
+                },t.hour,t.minute,false).show()
+            }
             times.addView(tile,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(if(s<2)8 else 0)})
         }
         root.addView(times)
