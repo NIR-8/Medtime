@@ -23,7 +23,6 @@ class SessionMathTest {
     @Test fun eveningStartClosesMorningAndAfternoon() {
         assertEquals(listOf(0, 1), SessionMath.expiredSlots(evening, afternoon, evening))
     }
-}
 
     @Test fun sessionTimesMustBeStrictlyChronological() {
         assertEquals(true, SessionMath.isChronological(
@@ -36,3 +35,4 @@ class SessionMathTest {
             LocalTime.of(8, 0), LocalTime.of(8, 0), LocalTime.of(19, 0)
         ))
     }
+}
